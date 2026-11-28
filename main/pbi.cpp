@@ -31,6 +31,7 @@
 #include "soc/system_reg.h"
 #include "esp_partition.h"
 #include "soc/assist_debug_reg.h"
+#include "soc/rtc_cntl_reg.h"
 #include "esp_spiffs.h"
 #include "esp_mac.h"
 #include "esp_err.h"
@@ -729,28 +730,35 @@ struct BurstWatch {
     static constexpr int kPins = 4;
     static constexpr int kPinBits[kPins] = {35 - 32, 37 - 32, 46 - 32, 47 - 32};
     uint32_t lowBefore[kPins] = {}, lowDuring[kPins] = {}, samples = 0;
+    // The brownout detector's live comparator (RTC_CNTL_BROWN_OUT_DET), per
+    // sample, and its interrupt's raw latch before and after (IDF's handler
+    // would panic and reset on a filtered trip; a brief one may only latch).
+    uint32_t bodBefore = 0, bodDuring = 0, bodRawBegin = 0, bodRawEnd = 0;
     unsigned firstLowOp[kPins] = {}, firstLowUs[kPins] = {};
     unsigned rdTail = 0, wrStart = 0, offStack = 0, departOp = 0, departUs = 0, writes = 0, firstAt = 0;
     bool departed = false;
     uint32_t rd[64] = {}, wr[16] = {};
-    void sample(uint32_t (&low)[kPins]) {
+    void sample(uint32_t (&low)[kPins], uint32_t &bod) {
         const uint32_t g = REG_READ(GPIO_IN1_REG);
         for (int i = 0; i < kPins; i++) low[i] += ((g >> kPinBits[i]) & 1) == 0;
+        bod += (REG_READ(RTC_CNTL_BROWN_OUT_REG) & RTC_CNTL_BROWN_OUT_DET) != 0;
     }
+    static uint32_t bodRaw() { return (REG_READ(RTC_CNTL_INT_RAW_REG) & RTC_CNTL_BROWN_OUT_INT_RAW) != 0; }
     void begin() {
         for (int i = 0; i < 1000; i++) {
-            sample(lowBefore);
+            sample(lowBefore, bodBefore);
             const uint32_t t = XTHAL_GET_CCOUNT();
             while (XTHAL_GET_CCOUNT() - t < 240u * 40u) {}   // ~40 ms in all
         }
         rdTail = bmonRdHead;
         wrStart = bmonHead;
+        bodRawBegin = bodRaw();
     }
     // Left the loop: a read's worth of new entries (~80 bus cycles) with no
     // stack loop read at all (ANTIC's display DMA takes at most about half).
     void check(unsigned op, uint32_t us) {
         const uint32_t before[kPins] = {lowDuring[0], lowDuring[1], lowDuring[2], lowDuring[3]};
-        sample(lowDuring);
+        sample(lowDuring, bodDuring);
         samples++;
         for (int i = 0; i < kPins; i++)
             if (lowDuring[i] == 1 && before[i] == 0) { firstLowOp[i] = op; firstLowUs[i] = us; }
@@ -774,6 +782,10 @@ struct BurstWatch {
         }
     }
     void report() {
+        bodRawEnd = bodRaw();
+        LOG("SIO_FIRST_TEST %d: brownout detector: live comparator set before %u of 1000, during %u of %u; "
+            "interrupt raw latch %u at the burst's start, %u at its end\n", SIO_FIRST_TEST, (unsigned)bodBefore,
+            (unsigned)bodDuring, (unsigned)samples, (unsigned)bodRawBegin, (unsigned)bodRawEnd);
         LOG("SIO_FIRST_TEST %d: GPIO_IN1 low (halt_ irq_ mpd_ extSel_): before %u %u %u %u of 1000, "
             "during %u %u %u %u of %u\n", SIO_FIRST_TEST, (unsigned)lowBefore[0], (unsigned)lowBefore[1], (unsigned)lowBefore[2],
             (unsigned)lowBefore[3], (unsigned)lowDuring[0], (unsigned)lowDuring[1], (unsigned)lowDuring[2],
