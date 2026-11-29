@@ -1433,11 +1433,12 @@ static void chooseBootConfig()
     std::string text;
     switch (sidecarHost.fetchConfig(text)) {
     case SidecarHost::ConfigFetch::Got: {
-        AtariConfig chosen;
-        std::vector<AtariConfig::Error> errors;
+        BootConfig chosen;
+        std::vector<BootConfig::Error> errors;
         chosen.fromText(text.c_str(), &errors);
         for (const auto &e : errors) LOG("boot config: line %d: %s\n", e.line, e.msg.c_str());
-        static_cast<AtariConfig &>(config) = chosen;
+        static_cast<BootConfig &>(config) = chosen;
+        config.applyBuildOverrides();
         const size_t nl = text.find('\n');
         static constexpr const char kHeader[] = "# boot config: ";   // bootConfigChoose()'s first line
         const size_t skip = text.rfind(kHeader, 0) == 0 ? sizeof(kHeader) - 1 : 0;
@@ -1453,7 +1454,7 @@ static void chooseBootConfig()
         break;   // main's own files
     }
 #endif
-    AtariConfig chosen;
+    BootConfig chosen;
     BootConfigChoice choice;
     const bool ok = bootConfigFiles::choose("/spiffs/config", chosen, choice);
     for (const auto &e : choice.errors) LOG("boot config: line %d: %s\n", e.line, e.msg.c_str());
@@ -1462,7 +1463,8 @@ static void chooseBootConfig()
         LOG("boot config: %s\n", bootConfigSummary.c_str());
         return;
     }
-    static_cast<AtariConfig &>(config) = chosen;
+    static_cast<BootConfig &>(config) = chosen;
+    config.applyBuildOverrides();
     bootConfigSummary = choice.name + " (" + choice.how + ", /spiffs/config)";
     LOG("boot config: %s\n", bootConfigSummary.c_str());
 }

@@ -1,4 +1,4 @@
-// AtariConfig's text form (sysConfig.h): a boot configuration as a file a
+// BootConfig's text form (sysConfig.h): a boot configuration as a file a
 // person reads and edits. Built by both apps, like sysConfig.cpp. Cold code
 // only (heap, stdio): never called with the bus hot.
 //
@@ -36,18 +36,18 @@
 
 namespace {
 
-enum class Kind : uint8_t { Str, Hot, Bool, Int, Size, ExtMem, Interrupt };
+enum class Kind : uint8_t { Str, Hot, Bool, Int, Size, ExtMem, Interrupt, U16 };
 
 struct Field {
     const char *key;
     Kind kind;
-    void *(*at)(AtariConfig &);
+    void *(*at)(BootConfig &);
     const char *help;
     bool emit;   // written by toText() (INTERRUPT_TICKS: only when INTERRUPT_HZ can't say it)
 };
 
 #define CFG_FIELD(key, kind, member, help) \
-    { key, Kind::kind, [](AtariConfig &c) -> void * { return (void *)&c.member; }, help, true }
+    { key, Kind::kind, [](BootConfig &c) -> void * { return (void *)&c.member; }, help, true }
 #define CFG_DISK(n) CFG_FIELD("D" #n, Str, diskSpec[n - 1], nullptr)
 
 const Field fields[] = {
@@ -64,7 +64,7 @@ const Field fields[] = {
     CFG_FIELD("AUTO_MEM", Bool, autoMem, "size base RAM and banks from the boot-time memory probe"),
     CFG_FIELD("AUTO_MIN_BASE_RAM", Size, autoMinBaseRam, "AUTO_MEM's base RAM when native RAM reaches 48K"),
     CFG_FIELD("INTERRUPT_HZ", Interrupt, interruptTicks, "PBI interrupts per second (0: none)"),
-    { "INTERRUPT_TICKS", Kind::Int, [](AtariConfig &c) -> void * { return (void *)&c.interruptTicks; },
+    { "INTERRUPT_TICKS", Kind::Int, [](BootConfig &c) -> void * { return (void *)&c.interruptTicks; },
       "the interrupt period in 240 MHz ticks (<= 0: none)", false },
     CFG_FIELD("INTERRUPT_START_SEC", Int, interruptStartDelay, "seconds before interrupts start without I/O"),
     CFG_FIELD("SYSMON_SEC", Int, sysMonitorSec, "open the system monitor every N seconds (0: never)"),
@@ -74,6 +74,25 @@ const Field fields[] = {
     CFG_FIELD("PAGE6_FILE", Str, page6BinFile, "a binary loaded into page 6"),
     CFG_FIELD("FAKE_CIO", Bool, fakeCio, "test: the fake CIO handler"),
     CFG_FIELD("DISABLE_PBI", Bool, disablePbi, "test: no PBI device"),
+    // The boards' environment.
+    CFG_FIELD("RUN_SEC", Int, runSec, "end the run after N seconds (-1: never; the build's RUN_SEC wins)"),
+    CFG_FIELD("STARTUP_DELAY_MS", Int, startupDelayMs, "main waits this long at its start"),
+    CFG_FIELD("IO_TIMEOUT_SEC", Int, ioTimeoutSec, "end the run after N seconds without I/O (<= 0: never)"),
+    CFG_FIELD("WATCHDOG_SEC", Int, wdTimeoutSec, "end the run after N seconds without the 6502 watchdog (<= 0: never)"),
+    CFG_FIELD("WATCHDOG_ADDR", U16, wdMemLoc, "the 6502 watchdog's address (0xFFFF: none)"),
+    CFG_FIELD("AUTO_MIN_FREE_SRAM", Size, autoMinFreeSram, "AUTO_MEM leaves at least this much internal RAM free"),
+    CFG_FIELD("WIFI", Bool, enableWifi, "start WiFi"),
+    CFG_FIELD("WIFI_SSID", Str, wifiSSID, "the network"),
+    CFG_FIELD("WIFI_PASSWORD", Str, wifiPassword, "its password (plain text, for now)"),
+    CFG_FIELD("WIFI_HOSTNAME", Str, wifiHostname, "the host name ($MAC: the MAC address)"),
+    CFG_FIELD("WIFI_CONNECT_DELAY_SEC", Int, wifiConnectDelay, "wait before connecting"),
+    CFG_FIELD("MDNS", Bool, enableMdns, "announce the host name over mDNS"),
+    CFG_FIELD("TELNET_PORT", U16, telnetServerPort, "the telnet server's port"),
+    CFG_FIELD("TELNET_READONLY", Bool, telnetServerReadonly, "telnet watches only"),
+    CFG_FIELD("HTTP_PORT", U16, httpServerPort, "the Sidecar's web server's port (0: none)"),
+    CFG_FIELD("SERIAL_STATUS_SEC", Int, serialStatusSec, "an io: status line every N seconds"),
+    CFG_FIELD("SERIAL_SCREEN_DUMP_SEC", Int, serialScreenDumpSec, "the screen to the console every N seconds (<= 0: never)"),
+    CFG_FIELD("LOG_SCREEN", Bool, logScreen, "log the screen's text"),
 };
 
 const struct { const char *name; ExtMemLayout::ExtMemConfig value; } extMemNames[] = {
@@ -114,8 +133,8 @@ string formatInt(int v, bool size) {
 }
 
 // The key and value toText() writes for f.
-void formatField(const Field &f, const AtariConfig &cc, string &key, string &value) {
-    AtariConfig &c = const_cast<AtariConfig &>(cc);
+void formatField(const Field &f, const BootConfig &cc, string &key, string &value) {
+    BootConfig &c = const_cast<BootConfig &>(cc);
     void *p = f.at(c);
     key = f.key;
     switch (f.kind) {
@@ -124,6 +143,12 @@ void formatField(const Field &f, const AtariConfig &cc, string &key, string &val
     case Kind::Bool: value = *(bool *)p ? "YES" : "NO"; break;
     case Kind::Int: value = formatInt(*(int *)p, false); break;
     case Kind::Size: value = formatInt(*(int *)p, true); break;
+    case Kind::U16: {
+        char buf[8];
+        snprintf(buf, sizeof(buf), *(uint16_t *)p > 255 ? "0x%04X" : "%u", (unsigned)*(uint16_t *)p);
+        value = buf;
+        break;
+    }
     case Kind::ExtMem:
         value = formatInt(*(int *)p, false);
         for (auto &e : extMemNames)
@@ -140,13 +165,14 @@ void formatField(const Field &f, const AtariConfig &cc, string &key, string &val
     }
 }
 
-bool fieldEqual(const Field &f, const AtariConfig &a, const AtariConfig &b) {
-    void *p = f.at(const_cast<AtariConfig &>(a)), *q = f.at(const_cast<AtariConfig &>(b));
+bool fieldEqual(const Field &f, const BootConfig &a, const BootConfig &b) {
+    void *p = f.at(const_cast<BootConfig &>(a)), *q = f.at(const_cast<BootConfig &>(b));
     switch (f.kind) {
     case Kind::Str: return *(string *)p == *(string *)q;
     case Kind::Hot: return strcmp(((HotStr *)p)->c_str(), ((HotStr *)q)->c_str()) == 0;
     case Kind::Bool: return *(bool *)p == *(bool *)q;
     case Kind::ExtMem: return *(ExtMemLayout::ExtMemConfig *)p == *(ExtMemLayout::ExtMemConfig *)q;
+    case Kind::U16: return *(uint16_t *)p == *(uint16_t *)q;
     default: return *(volatile int *)p == *(volatile int *)q;
     }
 }
@@ -169,7 +195,7 @@ bool parseBool(const string &s, bool &out) {
 }
 
 // Apply one value; an error message, or "" if it took.
-string applyField(const Field &f, const string &v, AtariConfig &c) {
+string applyField(const Field &f, const string &v, BootConfig &c) {
     void *p = f.at(c);
     int n;
     switch (f.kind) {
@@ -180,6 +206,10 @@ string applyField(const Field &f, const string &v, AtariConfig &c) {
     case Kind::Size:
         if (!parseInt(v, n)) return "not a number: " + v;
         *(volatile int *)p = n;
+        return "";
+    case Kind::U16:
+        if (!parseInt(v, n) || n < 0 || n > 0xffff) return "not a number 0-65535: " + v;
+        *(uint16_t *)p = (uint16_t)n;
         return "";
     case Kind::ExtMem:
         for (auto &e : extMemNames)
@@ -231,7 +261,7 @@ string parseValue(const string &raw, string &out) {
     return "";
 }
 
-bool builtinBase(const string &name, AtariConfig &out) {
+bool builtinBase(const string &name, BootConfig &out) {
     SysConfig profile;
     if (!profile.loadBuiltin(name)) return false;
     out = profile;
@@ -240,13 +270,13 @@ bool builtinBase(const string &name, AtariConfig &out) {
 
 }  // namespace
 
-bool AtariConfig::operator==(const AtariConfig &o) const {
+bool BootConfig::operator==(const BootConfig &o) const {
     for (const Field &f : fields)
         if (!fieldEqual(f, *this, o)) return false;
     return true;
 }
 
-string AtariConfig::toText(bool comments, const AtariConfig *base, const char *baseName) const {
+string BootConfig::toText(bool comments, const BootConfig *base, const char *baseName) const {
     string out;
     if (comments)
         out += "# A boot configuration (main/configText.cpp): KEY=VALUE, '#' comments;\n"
@@ -266,7 +296,7 @@ string AtariConfig::toText(bool comments, const AtariConfig *base, const char *b
     return out;
 }
 
-bool AtariConfig::fromText(const char *text, std::vector<Error> *errors, BaseResolver resolveBase) {
+bool BootConfig::fromText(const char *text, std::vector<Error> *errors, BaseResolver resolveBase) {
     bool ok = true, anySetting = false;
     auto fail = [&](int line, const string &msg) {
         ok = false;
@@ -286,7 +316,7 @@ bool AtariConfig::fromText(const char *text, std::vector<Error> *errors, BaseRes
         if (!err.empty()) { fail(lineNo, key + ": " + err); continue; }
         if (strcasecmp(key.c_str(), "BASE") == 0) {
             if (anySetting) { fail(lineNo, "BASE must be the first setting"); continue; }
-            AtariConfig base;
+            BootConfig base;
             if (!(resolveBase ? resolveBase : builtinBase)(value, base)) { fail(lineNo, "no configuration " + value); continue; }
             *this = base;
             anySetting = true;
@@ -301,7 +331,7 @@ bool AtariConfig::fromText(const char *text, std::vector<Error> *errors, BaseRes
     return ok;
 }
 
-bool AtariConfig::saveFile(const char *path, bool comments, const AtariConfig *base, const char *baseName) const {
+bool BootConfig::saveFile(const char *path, bool comments, const BootConfig *base, const char *baseName) const {
     const string text = toText(comments, base, baseName);
     const string part = string(path) + ".part";
     FILE *f = fopen(part.c_str(), "w");
@@ -312,7 +342,7 @@ bool AtariConfig::saveFile(const char *path, bool comments, const AtariConfig *b
     return rename(part.c_str(), path) == 0;
 }
 
-bool AtariConfig::loadFile(const char *path, std::vector<Error> *errors, BaseResolver resolveBase) {
+bool BootConfig::loadFile(const char *path, std::vector<Error> *errors, BaseResolver resolveBase) {
     constexpr size_t kMaxBytes = 16 * 1024;   // a configuration is a page or two of text
     FILE *f = fopen(path, "r");
     if (!f) {
@@ -366,8 +396,8 @@ bool writeName(const string &path, const string &name) {
 
 // The named configuration, BASE= chains resolved in dir (at most 4 deep:
 // a loop is an error, not a hang).
-static bool loadDepth(const string &dir, const string &name, AtariConfig &out,
-                      std::vector<AtariConfig::Error> *errors, int depth) {
+static bool loadDepth(const string &dir, const string &name, BootConfig &out,
+                      std::vector<BootConfig::Error> *errors, int depth) {
     if (!validName(name)) {
         if (errors) errors->push_back({ 0, "not a configuration name: " + name });
         return false;
@@ -379,9 +409,9 @@ static bool loadDepth(const string &dir, const string &name, AtariConfig &out,
         if (errors) errors->push_back({ 0, name + ": BASE= nested too deep (a loop?)" });
         return false;
     }
-    AtariConfig c;
-    std::vector<AtariConfig::Error> mine;
-    const bool ok = c.loadFile(path.c_str(), &mine, [&](const string &base, AtariConfig &o) {
+    BootConfig c;
+    std::vector<BootConfig::Error> mine;
+    const bool ok = c.loadFile(path.c_str(), &mine, [&](const string &base, BootConfig &o) {
         return loadDepth(dir, base, o, errors, depth + 1);
     });
     if (errors)
@@ -391,11 +421,11 @@ static bool loadDepth(const string &dir, const string &name, AtariConfig &out,
     return true;
 }
 
-bool load(const string &dir, const string &name, AtariConfig &out, std::vector<AtariConfig::Error> *errors) {
+bool load(const string &dir, const string &name, BootConfig &out, std::vector<BootConfig::Error> *errors) {
     return loadDepth(dir, name, out, errors, 0);
 }
 
-bool choose(const string &dir, AtariConfig &out, BootConfigChoice &choice) {
+bool choose(const string &dir, BootConfig &out, BootConfigChoice &choice) {
     string name;
     const string next = dir + "/" + kNext;
     if (readName(next, name)) {

@@ -53,6 +53,16 @@ void SysConfig::load(string configName /*= ""*/)  {
     } else if (!loadBuiltin(configName)) {
         printf("SysConfig: no built-in profile %s: the defaults\n", configName.c_str());
     }
+    applyBuildOverrides();
+    loaded = true;
+}
+
+// What the build and the run say, over any configuration: applied again
+// after each one a boot takes on (a file, the Sidecar's choice).
+void SysConfig::applyBuildOverrides() {
+#ifdef RUN_SEC
+    runSec = RUN_SEC;   // boot.sh -t
+#endif
 #ifdef CSIM
     // CSIM_RUN_SEC=<n>: this run's length, over the build's RUN_SEC (so
     // many runs can share one binary).
@@ -66,16 +76,14 @@ void SysConfig::load(string configName /*= ""*/)  {
         httpServerPort = atoi(port);
 #endif
 #ifdef CART_IMAGE
-    // -DCART_IMAGE=\"<spec>\": this build's cartridge, whatever the profile
-    // says (e.g. \"sidecar!/sd/SDX451_atarimax128.car.gz\"; "" none).
+    // -DCART_IMAGE=\"<spec>\": this build's cartridge, whatever the
+    // configuration says (e.g. \"sidecar!/sd/SDX451_atarimax128.car.gz\"; "" none).
     cartImage = CART_IMAGE;
 #endif
-    loaded = true;
 }
 
 bool SysConfig::loadBuiltin(const string &configName) {
-    static_cast<AtariConfig &>(*this) = AtariConfig();
-    static_cast<EspConfig &>(*this) = EspConfig();
+    static_cast<BootConfig &>(*this) = BootConfig();
     runSec = 600;
 #ifdef RUN_SEC
     runSec = RUN_SEC;

@@ -950,7 +950,7 @@ esp_err_t configTextHandler(httpd_req_t *req)
         if (!profile.loadBuiltin(name)) return fail(req, "404 Not Found", "no configuration " + name);
         text = "# The built-in profile " + name + ", written out whole. Delete what you\n"
                "# don't change, or start a new file with BASE=" + name + " and only your changes.\n" +
-               static_cast<const AtariConfig &>(profile).toText();
+               static_cast<const BootConfig &>(profile).toText();
     }
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -971,9 +971,9 @@ esp_err_t configCheckHandler(httpd_req_t *req)
         got += static_cast<size_t>(n);
     }
     const std::string dir = sidecarConfigDir();
-    AtariConfig c;
-    std::vector<AtariConfig::Error> errors;
-    const bool ok = c.fromText(body.c_str(), &errors, [&](const std::string &base, AtariConfig &out) {
+    BootConfig c;
+    std::vector<BootConfig::Error> errors;
+    const bool ok = c.fromText(body.c_str(), &errors, [&](const std::string &base, BootConfig &out) {
         return bootConfigFiles::load(dir, base, out, &errors);
     });
     std::string json = std::string("{\"ok\":") + (ok && errors.empty() ? "true" : "false") + ",\"errors\":[";

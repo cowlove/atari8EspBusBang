@@ -410,7 +410,7 @@ namespace {
 // compiled into this app, else config/next (once), else config/default.
 void bootConfigChoose()
 {
-    AtariConfig chosen;
+    BootConfig chosen;
     std::string header;
     if (!config.bootConfig.empty()) {
         chosen = config;
@@ -2946,27 +2946,27 @@ static void configCommand(const char *args)
 #endif
     };
     const std::string dir = sidecarConfigDir();
-    auto loadNamed = [&](const char *name, AtariConfig &out) {
-        std::vector<AtariConfig::Error> errors;
+    auto loadNamed = [&](const char *name, BootConfig &out) {
+        std::vector<BootConfig::Error> errors;
         const bool ok = bootConfigFiles::load(dir, name, out, &errors);
         for (const auto &e : errors) printf("Sidecar: config: %s\n", e.msg.c_str());
         if (!ok) printf("Sidecar: config: no configuration %s\n", name);
         return ok;
     };
     if (n >= 1 && !strcmp(verb, "show")) {
-        AtariConfig named;
+        BootConfig named;
         if (*path && !loadNamed(path, named)) return;
-        const std::string text = (*path ? named : static_cast<const AtariConfig &>(config)).toText();
+        const std::string text = (*path ? named : static_cast<const BootConfig &>(config)).toText();
         fwrite(text.data(), 1, text.size(), stdout);
     } else if (n >= 2 && !strcmp(verb, "save")) {
-        AtariConfig named;
+        BootConfig named;
         if (*profile && !loadNamed(profile, named)) return;
-        const bool ok = (*profile ? named : static_cast<const AtariConfig &>(config)).saveFile(hostPath(path).c_str());
+        const bool ok = (*profile ? named : static_cast<const BootConfig &>(config)).saveFile(hostPath(path).c_str());
         printf("Sidecar: config: %s %s\n", ok ? "saved" : "couldn't save", path);
     } else if (n >= 2 && !strcmp(verb, "check")) {
-        AtariConfig c;
-        std::vector<AtariConfig::Error> errors;
-        const bool ok = c.loadFile(hostPath(path).c_str(), &errors, [&](const std::string &base, AtariConfig &o) {
+        BootConfig c;
+        std::vector<BootConfig::Error> errors;
+        const bool ok = c.loadFile(hostPath(path).c_str(), &errors, [&](const std::string &base, BootConfig &o) {
             return bootConfigFiles::load(dir, base, o, &errors);
         });
         for (const auto &e : errors) printf("Sidecar: config: %s line %d: %s\n", path, e.line, e.msg.c_str());
@@ -2994,7 +2994,7 @@ static void configCommand(const char *args)
         printf("\n");
     } else if (n >= 2 && (!strcmp(verb, "default") || !strcmp(verb, "next"))) {
         const bool none = !strcmp(verb, "default") && !strcmp(path, "none");
-        AtariConfig check;
+        BootConfig check;
         if (!none && !loadNamed(path, check)) return;
         const bool ok = bootConfigFiles::writeName(dir + "/" + verb, none ? "" : path);
         printf("Sidecar: config: %s %s%s\n", verb, none ? "cleared" : path, ok ? "" : ": couldn't write it");
@@ -3156,8 +3156,8 @@ static void quickPickCommand(const char *arg)
         printf("Sidecar: quickpick: couldn't write %s\n", file.c_str());
         return;
     }
-    AtariConfig check;
-    std::vector<AtariConfig::Error> errors;
+    BootConfig check;
+    std::vector<BootConfig::Error> errors;
     const bool ok = bootConfigFiles::load(dir, quickpick::kPickName, check, &errors);
     for (const auto &e : errors) printf("Sidecar: quickpick: %s line %d: %s\n", quickpick::kPickName, e.line, e.msg.c_str());
     if (!ok) return;

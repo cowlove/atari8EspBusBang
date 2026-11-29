@@ -4,14 +4,13 @@
 // build sysConfig.cpp and configText.cpp, and both load the same BOOT_CONFIG
 // profile.
 //
-// The configuration is two halves:
-//   AtariConfig: what the Atari sees (cartridge, disks, memory layout, boot
-//     keys, interrupts). The user's half: configText.cpp writes and reads it
-//     as a text file ("key = value" lines), one file per configuration.
-//   EspConfig: the boards' own environment (WiFi, servers, consoles, test
-//     timeouts). Never in a configuration file; set by the build and the
-//     built-in profiles only.
-// SysConfig inherits both, so code reads config.<field> whichever half it's in.
+// BootConfig: everything a boot is configured with, what the Atari sees
+// (cartridge, disks, memory layout, boot keys, interrupts) and the boards'
+// own environment (timeouts, WiFi, servers, consoles). configText.cpp
+// writes and reads it as a text file ("KEY=VALUE" lines), one file per
+// configuration; every field is in its table. The member defaults below are
+// the minimal configuration a boot falls back to with no file at all.
+// SysConfig adds the build's overrides (applyBuildOverrides()).
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -40,7 +39,7 @@ public:
     operator const char *() const { return c_str(); }
 };
 
-struct AtariConfig {
+struct BootConfig {
     string cartImage;
     string diskSpec[8];
     string page6BinFile;
@@ -66,35 +65,14 @@ struct AtariConfig {
     bool autoMem = false;
     int autoMinBaseRam = 2 * 1024;
 
-    // configText.cpp, which documents the text form: KEY=VALUE lines, '#'
-    // comments.
-    // toText(): every field (with a comment line each when `comments`), or
-    // with `base`, "base = <baseName>" and only the fields that differ from it.
-    string toText(bool comments = true, const AtariConfig *base = nullptr, const char *baseName = nullptr) const;
-    // Parse text over this object's current values. A "base = <name>" line
-    // (the first setting) first replaces them with resolveBase(name)'s, or
-    // the built-in profile's (SysConfig::loadBuiltin()) without one. Errors
-    // ("line <n>: ...") go to errors; the other lines still apply. True if none.
-    struct Error { int line; string msg; };
-    typedef std::function<bool(const string &name, AtariConfig &out)> BaseResolver;
-    bool fromText(const char *text, std::vector<Error> *errors = nullptr, BaseResolver resolveBase = nullptr);
-    // Files (VFS paths: the caller resolves them). saveFile() writes
-    // <path>.part, then renames it over <path>. loadFile(): fromText() of the
-    // file; false (with an Error, line 0) if it can't be read.
-    bool saveFile(const char *path, bool comments = true, const AtariConfig *base = nullptr, const char *baseName = nullptr) const;
-    bool loadFile(const char *path, std::vector<Error> *errors = nullptr, BaseResolver resolveBase = nullptr);
-    bool operator==(const AtariConfig &o) const;
-    bool operator!=(const AtariConfig &o) const { return !(*this == o); }
-};
-
-struct EspConfig {
-    static constexpr uint16_t WD_DISABLE = 0xffff;
+    // The boards' environment (until 2026-11-29 EspConfig, outside the files).
     int runSec = -1;
     int startupDelayMs = 0;
     int ioTimeoutSec = 120, wdTimeoutSec = 120;
     uint16_t telnetServerPort = 23;
     uint16_t httpServerPort = 80;   // the Sidecar's web server; 0: none
     bool telnetServerReadonly = false;
+    static constexpr uint16_t WD_DISABLE = 0xffff;
     uint16_t wdMemLoc = WD_DISABLE;
     bool enableWifi = true;
     int wifiConnectDelay = 0;
@@ -105,7 +83,27 @@ struct EspConfig {
     string wifiSSID = "ClemmyNet";
     string wifiPassword = "clementine is a cat";
     string wifiHostname = "busbang-$MAC";
-    int autoMinFreeSram = 16 * 1024;   // AUTO memory's internal RAM floor (AtariConfig::autoMem)
+    int autoMinFreeSram = 16 * 1024;   // AUTO memory's internal RAM floor (autoMem)
+
+    // configText.cpp, which documents the text form: KEY=VALUE lines, '#'
+    // comments.
+    // toText(): every field (with a comment line each when `comments`), or
+    // with `base`, "base = <baseName>" and only the fields that differ from it.
+    string toText(bool comments = true, const BootConfig *base = nullptr, const char *baseName = nullptr) const;
+    // Parse text over this object's current values. A "base = <name>" line
+    // (the first setting) first replaces them with resolveBase(name)'s, or
+    // the built-in profile's (SysConfig::loadBuiltin()) without one. Errors
+    // ("line <n>: ...") go to errors; the other lines still apply. True if none.
+    struct Error { int line; string msg; };
+    typedef std::function<bool(const string &name, BootConfig &out)> BaseResolver;
+    bool fromText(const char *text, std::vector<Error> *errors = nullptr, BaseResolver resolveBase = nullptr);
+    // Files (VFS paths: the caller resolves them). saveFile() writes
+    // <path>.part, then renames it over <path>. loadFile(): fromText() of the
+    // file; false (with an Error, line 0) if it can't be read.
+    bool saveFile(const char *path, bool comments = true, const BootConfig *base = nullptr, const char *baseName = nullptr) const;
+    bool loadFile(const char *path, std::vector<Error> *errors = nullptr, BaseResolver resolveBase = nullptr);
+    bool operator==(const BootConfig &o) const;
+    bool operator!=(const BootConfig &o) const { return !(*this == o); }
 };
 
 // Boot configuration files (configText.cpp), in a directory: main's
@@ -119,21 +117,21 @@ struct EspConfig {
 struct BootConfigChoice {
     string name;   // what was booted ("" none chosen)
     string how;    // "next, once", "default", or why it fell back
-    std::vector<AtariConfig::Error> errors;   // the file's, if any
+    std::vector<BootConfig::Error> errors;   // the file's, if any
 };
 namespace bootConfigFiles {
     constexpr const char *kDefault = "default", *kNext = "next", *kSuffix = ".cfg";
     bool validName(const string &name);   // [A-Za-z0-9_.-], 1-31 characters, no leading '.'
     // The named configuration: <dir>/<name>.cfg, else the built-in profile.
-    bool load(const string &dir, const string &name, AtariConfig &out, std::vector<AtariConfig::Error> *errors);
+    bool load(const string &dir, const string &name, BootConfig &out, std::vector<BootConfig::Error> *errors);
     // next (deleted), else default; false if neither names a configuration
     // that loads (out is untouched then).
-    bool choose(const string &dir, AtariConfig &out, BootConfigChoice &choice);
+    bool choose(const string &dir, BootConfig &out, BootConfigChoice &choice);
     bool readName(const string &path, string &name);
     bool writeName(const string &path, const string &name);   // "" removes the file
 }
 
-class SysConfig : public AtariConfig, public EspConfig {
+class SysConfig : public BootConfig {
 public:
     bool loaded = false;   // load() has run (csim: the Sidecar's coroutine waits for main's)
     // load()'s name: a -DBOOT_CONFIG profile (both halves, files never read)
@@ -147,6 +145,9 @@ public:
     // The built-in profile `name` over the defaults (both halves); false
     // (and the defaults) if there's no such profile.
     bool loadBuiltin(const string &name);
+    // The build's and the run's overrides (RUN_SEC, CART_IMAGE, csim's
+    // CSIM_RUN_SEC and web port), over whatever configuration is in.
+    void applyBuildOverrides();
     static const char *const builtinNames[];   // nullptr-terminated
 };
 

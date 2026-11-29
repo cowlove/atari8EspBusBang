@@ -11,11 +11,11 @@ static int failures = 0;
 static void roundTrip(const char *name) {
     SysConfig profile;
     CHECK(profile.loadBuiltin(name), "no built-in %s", name);
-    const AtariConfig &a = profile;
+    const BootConfig &a = profile;
     // Whole, with and without comments, read back over the defaults.
     for (bool comments : { true, false }) {
-        AtariConfig back;
-        std::vector<AtariConfig::Error> errors;
+        BootConfig back;
+        std::vector<BootConfig::Error> errors;
         string text = a.toText(comments);
         CHECK(back.fromText(text.c_str(), &errors), "%s: errors reading its own text", name);
         CHECK(back == a, "%s: whole text (comments %d) doesn't read back:\n%s", name, comments, text.c_str());
@@ -24,7 +24,7 @@ static void roundTrip(const char *name) {
     SysConfig stress;
     stress.loadBuiltin("STRESS");
     string diff = a.toText(false, &stress, "STRESS");
-    AtariConfig back;
+    BootConfig back;
     CHECK(back.fromText(diff.c_str()), "%s: errors reading its diff", name);
     CHECK(back == a, "%s: diff from STRESS doesn't read back:\n%s", name, diff.c_str());
 }
@@ -37,8 +37,8 @@ int main() {
     CHECK(!none.loadBuiltin("NO_SUCH_PROFILE"), "an unknown profile loaded");
 
     // Hand-written text: case, spaces, comments, quotes, escapes, K, hex.
-    AtariConfig c;
-    std::vector<AtariConfig::Error> errors;
+    BootConfig c;
+    std::vector<BootConfig::Error> errors;
     bool ok = c.fromText(
         "# a comment\n"
         "  base = SDX_AUTO  \n"
@@ -60,11 +60,11 @@ int main() {
           "numbers/enum/bool");
     CHECK(c.interruptTicks == 240 * 1001 * 1001 / 10, "INTERRUPT_HZ %d", (int)c.interruptTicks);
     CHECK(c.autoMem, "BASE=SDX_AUTO's AUTO_MEM lost");
-    AtariConfig back;
+    BootConfig back;
     CHECK(back.fromText(c.toText().c_str()) && back == c, "hand-written config doesn't round-trip:\n%s", c.toText().c_str());
 
     // Errors: line numbers, and the good lines still apply.
-    AtariConfig e;
+    BootConfig e;
     errors.clear();
     ok = e.fromText("CART=/x.car\nNOPE=1\nBASIC=maybe\nD1=\"open\nBASE_RAM=12Q\nno equals\nBASE=STRESS\nEXT_MEM=BIG\nD2=/ok.atr\n", &errors);
     CHECK(!ok && errors.size() == 7, "%d errors", (int)errors.size());
@@ -88,7 +88,7 @@ int main() {
         put("CHILD.cfg", "BASE=MINE\nD4=/child.atr\nBOGUS=1\n");
         put("LOOPA.cfg", "BASE=LOOPB\n");
         put("LOOPB.cfg", "BASE=LOOPA\n");
-        AtariConfig out;
+        BootConfig out;
         BootConfigChoice none;
         CHECK(!bootConfigFiles::choose(dir, out, none) && none.how == "none chosen", "empty dir: %s", none.how.c_str());
         CHECK(bootConfigFiles::writeName(dir + "/default", "CHILD"), "write default");
@@ -106,8 +106,8 @@ int main() {
               "CHILD's chain: %s %s %s", out.diskSpec[0].c_str(), out.diskSpec[2].c_str(), out.diskSpec[3].c_str());
         CHECK(c2.errors.size() == 1 && c2.errors[0].line == 3, "CHILD's BOGUS: %d errors", (int)c2.errors.size());
         for (auto &er : c2.errors) printf("  (expected) line %d: %s\n", er.line, er.msg.c_str());
-        std::vector<AtariConfig::Error> errs;
-        AtariConfig loop;
+        std::vector<BootConfig::Error> errs;
+        BootConfig loop;
         bootConfigFiles::load(dir, "LOOPA", loop, &errs);
         CHECK(!errs.empty(), "a BASE loop gave no error");
         for (auto &er : errs) printf("  (expected) %s\n", er.msg.c_str());
@@ -124,11 +124,11 @@ int main() {
 
     SysConfig sdx;
     sdx.loadBuiltin("SDX_AUTO");
-    printf("--- SDX_AUTO, whole:\n%s--- CONAN as a diff from STRESS:\n", sdx.AtariConfig::toText().c_str());
+    printf("--- SDX_AUTO, whole:\n%s--- CONAN as a diff from STRESS:\n", sdx.BootConfig::toText().c_str());
     SysConfig conan, stress;
     conan.loadBuiltin("CONAN");
     stress.loadBuiltin("STRESS");
-    printf("%s", conan.AtariConfig::toText(false, &stress, "STRESS").c_str());
+    printf("%s", conan.BootConfig::toText(false, &stress, "STRESS").c_str());
     printf("%s: %d profiles, %d failures\n", failures ? "FAIL" : "PASS", n, failures);
     return failures != 0;
 }
