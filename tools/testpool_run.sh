@@ -24,7 +24,13 @@ case "${HW_TYPE}" in
 "1") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 "2") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;; #800XL
 "3") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 800XL
-"4") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # main board version 2 (R/W on GPIO15)
+# .4 (main board version 2, R/W on GPIO15), 2026-11-29: an A/B at one
+# commit: core 1 stalled through cold sections (the default) vs left running,
+# 15 min (~15 soak boots) each. Stalled, .4 wedged after D1's first-use open
+# about one boot in ten (6f3fbb4..55a08ee); running, 0 in 156 (at e2dc23f and
+# before). A -3 prints STACKWAIT: (pbi.cpp).
+"4") tools/boot.sh -sc -p -t 900 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK}
+     tools/boot.sh -sc -p -t 900 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} -DCOLD_CORE1_STALL=0 ;;
 "5") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 "6") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 esac
