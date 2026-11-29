@@ -165,6 +165,18 @@ struct MmuState {
     // select is bits 2-6; the 8 values that differ only in bits 0, 1 and 7
     // share one L1Block, so a page table patch reaches all of them.
     L1Block *extBanks[256];
+    // As safeCopy(), one pointer every `pace` loopnez passes: core 0's
+    // stores (or loads) then never come in a burst at core 1's SRAM bank
+    // while core 1 serves the bus (coldAbMode's paced bit, pbi.h).
+    inline IRAM_ATTR void safeCopyPaced(MmuState &b, uint32_t pace) {
+        L1Block **dest = (L1Block **)&l1Blocks[0];
+        L1Block **end = (L1Block **)(this + 1);
+        L1Block **src = (L1Block **)&b.l1Blocks[0];
+        while(dest != end) {
+            *(dest++) = *(src++);
+            loopNezPasses(pace);
+        }
+    }
     inline IRAM_ATTR void safeCopy(MmuState &b) { 
         // The L1Block tables only, from l1Blocks to the end (not pinReleaseMask).
         L1Block **dest = (L1Block **)&l1Blocks[0];

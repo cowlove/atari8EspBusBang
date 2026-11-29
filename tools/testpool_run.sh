@@ -29,8 +29,9 @@ case "${HW_TYPE}" in
 # eight (6f3fbb4..f91d47e), running never (0 in ~230); with 208d07a/263cc08's
 # instrumentation the stalled wedges stopped (0 in ~64), so each arm was a
 # different image. Now one image, the variant chosen per soak boot
-# (-DCOLD_AB=1, pbi.cpp coldAbMode: boot mod 4, bit 0 core 1 running, bit 1
-# no cold instrumentation; COLD_AB: in the boot log). A -3 prints STACKWAIT:
+# (-DCOLD_AB=1, pbi.cpp coldAbMode: boot mod 8, bit 0 core 1 running, bit 1
+# no cold instrumentation, bit 2 paced bus-switch copies; COLD_AB: in the
+# boot log). A -3 prints STACKWAIT:
 # with the whole write ring and the write head at the cold section's edges.
 "4") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} -DCOLD_AB=1 ;;
 "5") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;

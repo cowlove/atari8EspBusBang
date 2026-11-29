@@ -27,7 +27,9 @@ int handlePbiRequestCold(PbiIocb *pbiRequest);   // flash: the bus detached
 void stackWaitTraceReport();   // cold: the exit report, after a -3 stackprog timeout
 // The cold-section variant (pbi.cpp): bit 0 core 1 running through cold
 // sections (else stalled), bit 1 without the cold instrumentation.
-static constexpr uint8_t kColdAbRunning = 1, kColdAbBare = 2;
+// Bit 2: the bus switches' table copies paced (busSwitchPace, main.cpp).
+static constexpr uint8_t kColdAbRunning = 1, kColdAbBare = 2, kColdAbPaced = 4;
+extern uint32_t busSwitchPace;
 extern uint8_t coldAbMode;
 void coldAbSelect(unsigned boot);   // setup(): logs it (-DCOLD_AB=1: by soak boot)
 extern int haltLineDetected;            // -1 untested, 0 no, 1 yes

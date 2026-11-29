@@ -1230,12 +1230,18 @@ static DRAM_ATTR uint8_t savedCartBank = 0;
 static constexpr DRAM_ATTR int page01 = pageNr(0x100);
 static constexpr DRAM_ATTR int l1Block01 = page2L1Block(page01);
 
+// The bus switches' copies into core 1's hot MMU state: paced (one pointer
+// every busSwitchPace loopnez passes) or a burst (0). Set by coldAbSelect()
+// (pbi.cpp). The burst's ~300 stores land in core 1's SRAM bank while it
+// serves the 6502 (.4's wedges leave the stack loop in this window).
+DRAM_ATTR uint32_t busSwitchPace = 0;
 IRAM_ATTR void enableBus() {
     //busWriteDisable = 0;
     //pinEnableMask = _0xffffffff;
     busyWait6502Ticks(20);
     cartBankLatch = savedCartBank;
-    mmuState.safeCopy(mmuStateSaved); 
+    if (busSwitchPace) mmuState.safeCopyPaced(mmuStateSaved, busSwitchPace);
+    else mmuState.safeCopy(mmuStateSaved); 
     busyWait6502Ticks(10);
 //#define STACKPROG_PLUS_HALT
 #ifdef STACKPROG_PLUS_HALT 
@@ -1259,7 +1265,8 @@ IRAM_ATTR void enableBus() {
 // replaced with dummy blocks.
 
 IRAM_ATTR void disableBus() {
-    mmuStateSaved.safeCopy(mmuState);
+    if (busSwitchPace) mmuStateSaved.safeCopyPaced(mmuState, busSwitchPace);
+    else mmuStateSaved.safeCopy(mmuState);
 #ifdef STACKPROG_PLUS_HALT 
     assert(config.haltAvailable == true);
     //mmuState.pinReleaseMask &= bus.halt_.maskInverse;
@@ -1275,7 +1282,8 @@ IRAM_ATTR void disableBus() {
     }
     //busyWait6502Ticks(120);  // why does this cause immediate 13.8sec stackprog timeouts?
 #endif    
-    mmuState.safeCopy(mmuStateDisabled);
+    if (busSwitchPace) mmuState.safeCopyPaced(mmuStateDisabled, busSwitchPace);
+    else mmuState.safeCopy(mmuStateDisabled);
     savedCartBank = cartBankLatch;
     //busWriteDisable = 1;
     //pinEnableMask = bus.halt_.mask;

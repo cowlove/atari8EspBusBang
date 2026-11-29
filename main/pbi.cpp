@@ -107,17 +107,18 @@ void IRAM_ATTR profileBus() {
 // bit 0 core 1 left running (else stalled), bit 1 without the cold
 // instrumentation (the sampler periods and the post-release ring wait).
 // From the build's knobs, or with -DCOLD_AB=1 (and a RESET_AFTER soak) the
-// soak's boot number mod 4: every variant from one image, so a code layout
+// soak's boot number mod 8 (bit 2: the bus switches' copies paced): every variant from one image, so a code layout
 // can't stand in for a variant (.4's wedges, 2026-11-29).
 DRAM_ATTR uint8_t coldAbMode = (COLD_CORE1_STALL ? 0 : kColdAbRunning)
                              | (COLD_SAMPLE_SECTIONS ? 0 : kColdAbBare);
 void coldAbSelect(unsigned boot) {
 #if defined(COLD_AB) && COLD_AB
-    coldAbMode = boot % 4;
+    coldAbMode = boot % 8;
 #endif
-    LOG("COLD_AB: mode %u: core 1 %s through cold sections, cold instrumentation %s%s\n",
+    busSwitchPace = (coldAbMode & kColdAbPaced) ? 40 : 0;
+    LOG("COLD_AB: mode %u: core 1 %s through cold sections, cold instrumentation %s, bus switch copies %s%s\n",
         (unsigned)coldAbMode, (coldAbMode & kColdAbRunning) ? "running" : "stalled",
-        (coldAbMode & kColdAbBare) ? "off" : "on",
+        (coldAbMode & kColdAbBare) ? "off" : "on", busSwitchPace ? "paced" : "in a burst",
 #if defined(COLD_AB) && COLD_AB
         " (-DCOLD_AB: by soak boot)"
 #else
