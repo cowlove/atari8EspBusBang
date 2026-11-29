@@ -412,31 +412,41 @@ void bootConfigChoose()
 {
     BootConfig chosen;
     std::string header;
+    BootConfigChoice choice;
+    mkdir(sidecarConfigDir().c_str(), 0755);   // (spiffs has no directories: harmless)
+    bool ok;
     if (!config.bootConfig.empty()) {
-        chosen = config;
-        header = "# boot config: " + config.bootConfig + " (built in: -DBOOT_CONFIG)";
+        // -DBOOT_CONFIG: that file, whatever next and default say.
+        ok = bootConfigFiles::load(sidecarConfigDir(), config.bootConfig, chosen, &choice.errors);
+        choice.name = config.bootConfig;
+        choice.how = "-DBOOT_CONFIG";
     } else {
-        mkdir(sidecarConfigDir().c_str(), 0755);   // (spiffs has no directories: harmless)
-        BootConfigChoice choice;
-        const bool ok = bootConfigFiles::choose(sidecarConfigDir(), chosen, choice);
-        for (const auto &e : choice.errors)
-            e.line ? printf("Sidecar: boot config: line %d: %s\n", e.line, e.msg.c_str())
-                   : printf("Sidecar: boot config: %s\n", e.msg.c_str());
-        if (!ok) {
-            bootConfigText.clear();
-            bootConfigName.clear();
-            bootConfigCrc = 0;
-            printf("Sidecar: boot config: %s: main boots its fallback (%s)\n", choice.how.c_str(),
-                   SysConfig::kFallback);
-            return;
-        }
-        header = "# boot config: " + choice.name + " (" + choice.how + ")";
-        bootConfigName = choice.name;
+        ok = bootConfigFiles::choose(sidecarConfigDir(), chosen, choice);
     }
-    if (!config.bootConfig.empty()) bootConfigName = config.bootConfig;
+    for (const auto &e : choice.errors)
+        e.line ? printf("Sidecar: boot config: line %d: %s\n", e.line, e.msg.c_str())
+               : printf("Sidecar: boot config: %s\n", e.msg.c_str());
+    if (!ok) {
+        bootConfigText.clear();
+        bootConfigName.clear();
+        bootConfigCrc = 0;
+        printf("Sidecar: boot config: %s%s: main boots the defaults\n",
+               choice.name.empty() ? "" : (choice.name + ": ").c_str(),
+               choice.name.empty() ? choice.how.c_str() : "didn't load");
+        return;
+    }
+    header = "# boot config: " + choice.name + " (" + choice.how + ")";
+    bootConfigName = choice.name;
     bootConfigText = header + "\n" + chosen.toText(false);
     bootConfigCrc = sidecarCrc32(0, reinterpret_cast<const uint8_t *>(bootConfigText.data()), bootConfigText.size());
     printf("Sidecar:%s, %u bytes for main\n", header.c_str() + 1, (unsigned)bootConfigText.size());
+#ifndef CSIM
+    // The Sidecar runs on it too: main's timeouts (its link watchdog), the
+    // network (from its next start). (csim: one config object, main's,
+    // which main sets from what it fetches.)
+    static_cast<BootConfig &>(config) = chosen;
+    config.applyBuildOverrides();
+#endif
 }
 
 }  // namespace
@@ -2927,11 +2937,11 @@ void flashCommand(const char *rawArgs)
 //   config show [<name>]          this boot's Atari settings, or a configuration's
 //   config save <path> [<name>]   write them to a file
 //   config check <path>           read a file: its errors, then what it sets
-//   config list                   the files in config/, default, next, the built-in profiles
+//   config list                   the files in config/, default, next
 //   config default <name>|none    what main boots (config/default)
 //   config next <name>            main's next boot only (config/next)
 //   config reselect               choose again now (main gets it at its next boot: "reset")
-// A <name> is config/<name>.cfg, else a built-in profile. csim: paths are
+// A <name> is config/<name>.cfg (csim: then the repo's spiffs/config). csim: paths are
 // under CSIM_WEB_ROOT (./webfs), as the web server's are.
 static void configCommand(const char *args)
 {
@@ -2980,18 +2990,18 @@ static void configCommand(const char *args)
         bootConfigFiles::readName(dir + "/" + bootConfigFiles::kNext, next);
         printf("Sidecar: config: default %s, next %s; this boot: %s\n", def.empty() ? "(none)" : def.c_str(),
                next.empty() ? "(none)" : next.c_str(),
-               bootConfigText.empty() ? "(fallback)" : bootConfigText.substr(15, bootConfigText.find('\n') - 15).c_str());
-        if (DIR *d = opendir(dir.c_str())) {
-            while (dirent *e = readdir(d)) {
-                const size_t len = strlen(e->d_name);
-                if (len > 4 && !strcmp(e->d_name + len - 4, bootConfigFiles::kSuffix))
-                    printf("  %.*s\n", (int)(len - 4), e->d_name);
+               bootConfigText.empty() ? "(the defaults)" : bootConfigText.substr(15, bootConfigText.find('\n') - 15).c_str());
+        for (const std::string &d : bootConfigFiles::searchDirs(dir)) {
+            if (DIR *dd = opendir(d.c_str())) {
+                printf("  in %s:\n", d.c_str());
+                while (dirent *e = readdir(dd)) {
+                    const size_t len = strlen(e->d_name);
+                    if (len > 4 && !strcmp(e->d_name + len - 4, bootConfigFiles::kSuffix))
+                        printf("    %.*s\n", (int)(len - 4), e->d_name);
+                }
+                closedir(dd);
             }
-            closedir(d);
         }
-        printf("  built in:");
-        for (const char *const *p = SysConfig::builtinNames; *p; p++) printf(" %s", *p);
-        printf("\n");
     } else if (n >= 2 && (!strcmp(verb, "default") || !strcmp(verb, "next"))) {
         const bool none = !strcmp(verb, "default") && !strcmp(path, "none");
         BootConfig check;
@@ -3010,8 +3020,8 @@ static void configCommand(const char *args)
 // ---- quick pick: one image, booted on QUICKPICK's settings ----
 // The QUICK PICK page (sidecarWeb.cpp) lists every cartridge and disk image
 // on the Sidecar's storage; a pick ("quickpick <path>", the page's BOOT NOW,
-// or typed) writes config/QUICKPICK_PICK.cfg whole: BASE=QUICKPICK (a file
-// of that name, else the built-in profile), then the cartridge (no disks)
+// or typed) writes config/QUICKPICK_PICK.cfg whole: BASE=QUICKPICK (the
+// repo's spiffs/config/QUICKPICK.cfg, or your edit of it), then the cartridge (no disks)
 // or the disks (no cartridge); makes it the default (it stays until the
 // next pick or a CONFIG page choice) and reboots main into it.
 // A disk set: "<stem>1.<ext>" with "<stem>2.<ext>"... beside it (same

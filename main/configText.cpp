@@ -261,12 +261,7 @@ string parseValue(const string &raw, string &out) {
     return "";
 }
 
-bool builtinBase(const string &name, BootConfig &out) {
-    SysConfig profile;
-    if (!profile.loadBuiltin(name)) return false;
-    out = profile;
-    return true;
-}
+bool noBase(const string &, BootConfig &) { return false; }   // BASE= without a directory
 
 }  // namespace
 
@@ -317,7 +312,7 @@ bool BootConfig::fromText(const char *text, std::vector<Error> *errors, BaseReso
         if (strcasecmp(key.c_str(), "BASE") == 0) {
             if (anySetting) { fail(lineNo, "BASE must be the first setting"); continue; }
             BootConfig base;
-            if (!(resolveBase ? resolveBase : builtinBase)(value, base)) { fail(lineNo, "no configuration " + value); continue; }
+            if (!(resolveBase ? resolveBase : noBase)(value, base)) { fail(lineNo, "no configuration " + value); continue; }
             *this = base;
             anySetting = true;
             continue;
@@ -402,9 +397,14 @@ static bool loadDepth(const string &dir, const string &name, BootConfig &out,
         if (errors) errors->push_back({ 0, "not a configuration name: " + name });
         return false;
     }
-    const string path = dir + "/" + name + kSuffix;
+    string path;
     struct stat st;
-    if (stat(path.c_str(), &st) != 0) return builtinBase(name, out);
+    for (const string &d : searchDirs(dir))
+        if (stat((d + "/" + name + kSuffix).c_str(), &st) == 0) { path = d + "/" + name + kSuffix; break; }
+    if (path.empty()) {
+        if (errors) errors->push_back({ 0, "no configuration " + name });
+        return false;
+    }
     if (depth >= 4) {
         if (errors) errors->push_back({ 0, name + ": BASE= nested too deep (a loop?)" });
         return false;
@@ -419,6 +419,16 @@ static bool loadDepth(const string &dir, const string &name, BootConfig &out,
     if (!ok && !mine.empty() && mine[0].line == 0) return false;   // unreadable
     out = c;   // the good lines, errors or not
     return true;
+}
+
+std::vector<string> searchDirs(const string &dir) {
+    std::vector<string> dirs{ dir };
+#ifdef CSIM
+    // csim runs in csim/a800: the repo's configurations, after the web root's.
+    const string repo = "../../spiffs/config";
+    if (dir != repo) dirs.push_back(repo);
+#endif
+    return dirs;
 }
 
 bool load(const string &dir, const string &name, BootConfig &out, std::vector<BootConfig::Error> *errors) {

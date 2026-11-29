@@ -100,10 +100,10 @@ if grep -qE '^SIDECAR_LOOPBACK:[A-Z]+=(ON|1|TRUE|YES)$' build/CMakeCache.txt; th
 fi
 
 # 2. The Sidecar app (its own build dir and sdkconfig; main's -D args don't
-# apply; SIDECAR_DEFINES does), with main's boot profile: both apps build
-# main/sysConfig.cpp and load BOOT_CONFIG's settings (the Sidecar takes its
-# network settings from it). The value main's build has, cached or given
-# now; none: the default.
+# apply; SIDECAR_DEFINES does), with main's BOOT_CONFIG: the name of the
+# configuration file (spiffs/config) the Sidecar boots and serves to main
+# (main's own build ignores it with a Sidecar). The value main's build has,
+# cached or given now; none: the Sidecar's next, else default.
 read -r -a SIDECAR_ARGS <<< "${SIDECAR_DEFINES:-}"
 # -DI2SLINK_STATS_LOG=<n> among boot.sh's own -D args is the Sidecar's (its
 # 20 s link stats): passed on to its build as well.

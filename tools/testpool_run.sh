@@ -23,12 +23,15 @@ case "${HW_TYPE}" in
 # (the configuration chosen at boot, else SysConfig::kFallback) the soak's
 # reboots crashed on most machines; back to a known configuration while
 # RESET_AFTER is soaked.
-"1") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
-"2") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;; #800XL
+# 2026-11-29: configurations are files (spiffs/config/*.cfg), no built-in
+# profiles: the standalone machines (.1, .2, .5) boot SDX_AUTO_STANDALONE
+# (main's own disks), the Sidecar machines SDX_AUTO (the Sidecar's).
+"1") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO_STANDALONE\" ${SOAK} ;;
+"2") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO_STANDALONE\" ${SOAK} ;; #800XL
 # .3, .4, .6 (2026-11-29): boot.sh -net, both apps updated and booted over
 # the Sidecar's web server (NET_HOST in each checkout's tools/config).
 "3") tools/boot.sh -net -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 800XL
 "4") tools/boot.sh -net -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # main board version 2 (R/W on GPIO15)
-"5") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
+"5") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO_STANDALONE\" ${SOAK} ;;
 "6") tools/boot.sh -net -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 esac

@@ -1,40 +1,67 @@
 // The boot configuration's text form (main/configText.cpp), on the host:
-// every built-in profile written out and read back, whole and as a diff
-// from another profile; the format's edge cases; errors with line numbers.
+// every configuration file in the repo (spiffs/config) loads without an
+// error, and writes out and reads back, whole and as a diff from another;
+// the format's edge cases; errors with line numbers; the directory rules.
 // Run: csim/a800/config_text_test.sh
 #include "csim.h"
 #include "sysConfig.h"
+#include <dirent.h>
+#include <algorithm>
+
+static const string kRepo = "../../spiffs/config";   // csim/a800 is the cwd
 
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
-static void roundTrip(const char *name) {
-    SysConfig profile;
-    CHECK(profile.loadBuiltin(name), "no built-in %s", name);
-    const BootConfig &a = profile;
+static BootConfig named(const string &name) {
+    BootConfig c;
+    std::vector<BootConfig::Error> errors;
+    CHECK(bootConfigFiles::load(kRepo, name, c, &errors), "%s doesn't load", name.c_str());
+    for (auto &e : errors) CHECK(false, "%s: line %d: %s", name.c_str(), e.line, e.msg.c_str());
+    return c;
+}
+static bool repoBase(const string &name, BootConfig &out) {
+    return bootConfigFiles::load(kRepo, name, out, nullptr);
+}
+
+static void roundTrip(const string &name) {
+    const BootConfig a = named(name);
     // Whole, with and without comments, read back over the defaults.
     for (bool comments : { true, false }) {
         BootConfig back;
         std::vector<BootConfig::Error> errors;
         string text = a.toText(comments);
-        CHECK(back.fromText(text.c_str(), &errors), "%s: errors reading its own text", name);
-        CHECK(back == a, "%s: whole text (comments %d) doesn't read back:\n%s", name, comments, text.c_str());
+        CHECK(back.fromText(text.c_str(), &errors), "%s: errors reading its own text", name.c_str());
+        CHECK(back == a, "%s: whole text (comments %d) doesn't read back:\n%s", name.c_str(), comments, text.c_str());
     }
     // As a diff from STRESS: BASE=STRESS and only what differs.
-    SysConfig stress;
-    stress.loadBuiltin("STRESS");
+    const BootConfig stress = named("STRESS");
     string diff = a.toText(false, &stress, "STRESS");
     BootConfig back;
-    CHECK(back.fromText(diff.c_str()), "%s: errors reading its diff", name);
-    CHECK(back == a, "%s: diff from STRESS doesn't read back:\n%s", name, diff.c_str());
+    CHECK(back.fromText(diff.c_str(), nullptr, repoBase), "%s: errors reading its diff", name.c_str());
+    CHECK(back == a, "%s: diff from STRESS doesn't read back:\n%s", name.c_str(), diff.c_str());
 }
 
 int main() {
-    int n = 0;
-    for (const char *const *p = SysConfig::builtinNames; *p; p++, n++) roundTrip(*p);
-    CHECK(n > 30, "only %d built-in names", n);
-    SysConfig none;
-    CHECK(!none.loadBuiltin("NO_SUCH_PROFILE"), "an unknown profile loaded");
+    std::vector<string> names;
+    if (DIR *d = opendir(kRepo.c_str())) {
+        while (dirent *e = readdir(d)) {
+            const string n = e->d_name;
+            if (n.size() > 4 && n.compare(n.size() - 4, 4, ".cfg") == 0) names.push_back(n.substr(0, n.size() - 4));
+        }
+        closedir(d);
+    }
+    std::sort(names.begin(), names.end());
+    for (const string &name : names) roundTrip(name);
+    const int n = (int)names.size();
+    CHECK(n > 30, "only %d configuration files in %s", n, kRepo.c_str());
+    BootConfig none;
+    std::vector<BootConfig::Error> noneErrors;
+    CHECK(!bootConfigFiles::load(kRepo, "NO_SUCH_CONFIG", none, &noneErrors) && noneErrors.size() == 1,
+          "an unknown configuration loaded");
+    // Without a directory, BASE= is an error (no built-in profiles).
+    BootConfig orphan;
+    CHECK(!orphan.fromText("BASE=SDX_AUTO\nD1=/x.atr\n") && orphan.diskSpec[0] == "/x.atr", "BASE= without a directory");
 
     // Hand-written text: case, spaces, comments, quotes, escapes, K, hex.
     BootConfig c;
@@ -50,7 +77,7 @@ int main() {
         "EXT_MEM_SRAM_BANKS=0x3\n"
         "HALT_LINE=yes\n"
         "INTERRUPT_HZ=10\n"
-        "D3=C:\\path\\x\n", &errors);
+        "D3=C:\\path\\x\n", &errors, repoBase);
     CHECK(ok, "hand-written text had %d errors", (int)errors.size());
     CHECK(c.diskSpec[0] == "/spiffs/conan1.atr.gz", "D1 '%s'", c.diskSpec[0].c_str());
     CHECK(c.diskSpec[1] == "  spaces kept  ", "D2 '%s'", c.diskSpec[1].c_str());
@@ -96,9 +123,7 @@ int main() {
         BootConfigChoice c1;
         CHECK(bootConfigFiles::choose(dir, out, c1) && c1.name == "HELLO" && c1.how == "next, once", "next: %s %s",
               c1.name.c_str(), c1.how.c_str());
-        SysConfig hello;
-        hello.loadBuiltin("HELLO");
-        CHECK(out == hello, "next's HELLO isn't the built-in");
+        CHECK(out == named("HELLO"), "next's HELLO isn't the repo's");
         BootConfigChoice c2;
         CHECK(bootConfigFiles::choose(dir, out, c2) && c2.name == "CHILD" && c2.how == "default", "default: %s %s",
               c2.name.c_str(), c2.how.c_str());
@@ -122,13 +147,8 @@ int main() {
         CHECK(!bootConfigFiles::choose(dir, out, c4), "cleared default still chose %s", c4.name.c_str());
     }
 
-    SysConfig sdx;
-    sdx.loadBuiltin("SDX_AUTO");
-    printf("--- SDX_AUTO, whole:\n%s--- CONAN as a diff from STRESS:\n", sdx.BootConfig::toText().c_str());
-    SysConfig conan, stress;
-    conan.loadBuiltin("CONAN");
-    stress.loadBuiltin("STRESS");
-    printf("%s", conan.BootConfig::toText(false, &stress, "STRESS").c_str());
-    printf("%s: %d profiles, %d failures\n", failures ? "FAIL" : "PASS", n, failures);
+    const BootConfig conan = named("CONAN"), stress = named("STRESS");
+    printf("--- CONAN as a diff from STRESS:\n%s", conan.toText(false, &stress, "STRESS").c_str());
+    printf("%s: %d configuration files, %d failures\n", failures ? "FAIL" : "PASS", n, failures);
     return failures != 0;
 }

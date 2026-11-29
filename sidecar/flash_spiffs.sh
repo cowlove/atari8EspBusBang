@@ -67,6 +67,12 @@ mkdir -p -- "${sidecar_dir}/build"
 stage="$(mktemp -d)"
 trap 'rm -rf -- "${stage}"' EXIT
 cp -- ./spiffs/d1.atr.gz ./spiffs/d2.atr.gz "${stage}/"
+# The boot configurations (spiffs/config/*.cfg: the repo's, the only
+# source of them), which the Sidecar serves to main. Restaging replaces the
+# whole spiffs: default, next and any edited files go (boot.sh -net copies
+# the .cfg files over the network instead, keeping the rest).
+mkdir -p -- "${stage}/config"
+cp -- ./spiffs/config/*.cfg "${stage}/config/"
 mkdir -p -- "${stage}/main"
 cp -- "${main_fw[0]}" "${main_fw[1]}" "${main_fw[2]}" "${stage}/main/"
 # The app gzipped, with the same options as spiffs/'s disk images (gzip -n,

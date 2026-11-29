@@ -1413,22 +1413,18 @@ void structLogsInit()
     }
 }
 
-// The Atari half of this boot's configuration (sysConfig.h): a -DBOOT_CONFIG
-// profile compiled in wins (config.load() has it, both halves); else the
-// Sidecar's choice (SidecarObject::Config: it owns the configuration files),
-// else, with no Sidecar answering, main's own files (/spiffs/config, as a
-// standalone build reads them), else SysConfig::kFallback (load()'s).
+// This boot's configuration (sysConfig.h: files only). With a Sidecar, the
+// one it serves (SidecarObject::Config: it owns the configuration files and
+// chooses, its own -DBOOT_CONFIG first), written out whole; main's own
+// files and -DBOOT_CONFIG don't count. Standalone, main's own files
+// (/spiffs/config): -DBOOT_CONFIG's name, else next, else default. With
+// none, the defaults (load()'s: BootConfig's members).
 // What chooseBootConfig() chose, for its log line and again beside BOOT
 // COMPLETE (a USB console's first lines are lost before a host reads them).
 static std::string bootConfigSummary;
 
 static void chooseBootConfig()
 {
-    if (!config.bootConfig.empty()) {
-        bootConfigSummary = config.bootConfig + " (built in: -DBOOT_CONFIG)";
-        LOG("boot config: %s\n", bootConfigSummary.c_str());
-        return;
-    }
 #if A8BB_SIDECAR
     std::string text;
     switch (sidecarHost.fetchConfig(text)) {
@@ -1443,29 +1439,36 @@ static void chooseBootConfig()
         static constexpr const char kHeader[] = "# boot config: ";   // bootConfigChoose()'s first line
         const size_t skip = text.rfind(kHeader, 0) == 0 ? sizeof(kHeader) - 1 : 0;
         bootConfigSummary = text.substr(skip, nl - skip) + ", from the Sidecar";
-        LOG("boot config: %s\n", bootConfigSummary.c_str());
-        return;
+        break;
     }
     case SidecarHost::ConfigFetch::None:
-        bootConfigSummary = std::string(SysConfig::kFallback) + " (the Sidecar has none chosen)";
-        LOG("boot config: %s\n", bootConfigSummary.c_str());
-        return;
+        bootConfigSummary = "the defaults (the Sidecar has none chosen)";
+        break;
     case SidecarHost::ConfigFetch::NoSidecar:
-        break;   // main's own files
+        bootConfigSummary = "the defaults (no Sidecar answered)";
+        break;
     }
-#endif
+#else
     BootConfig chosen;
     BootConfigChoice choice;
-    const bool ok = bootConfigFiles::choose("/spiffs/config", chosen, choice);
-    for (const auto &e : choice.errors) LOG("boot config: line %d: %s\n", e.line, e.msg.c_str());
-    if (!ok) {
-        bootConfigSummary = std::string(SysConfig::kFallback) + " (" + choice.how + ", /spiffs/config)";
-        LOG("boot config: %s\n", bootConfigSummary.c_str());
-        return;
+    bool ok;
+    if (!config.bootConfig.empty()) {
+        ok = bootConfigFiles::load("/spiffs/config", config.bootConfig, chosen, &choice.errors);
+        choice.name = config.bootConfig;
+        choice.how = ok ? "-DBOOT_CONFIG" : "-DBOOT_CONFIG's didn't load";
+    } else {
+        ok = bootConfigFiles::choose("/spiffs/config", chosen, choice);
     }
-    static_cast<BootConfig &>(config) = chosen;
-    config.applyBuildOverrides();
-    bootConfigSummary = choice.name + " (" + choice.how + ", /spiffs/config)";
+    for (const auto &e : choice.errors) LOG("boot config: line %d: %s\n", e.line, e.msg.c_str());
+    if (ok) {
+        static_cast<BootConfig &>(config) = chosen;
+        config.applyBuildOverrides();
+        bootConfigSummary = choice.name + " (" + choice.how + ", /spiffs/config)";
+    } else {
+        bootConfigSummary = "the defaults (" + (choice.name.empty() ? choice.how : choice.name + ": " + choice.how) +
+                            ", /spiffs/config)";
+    }
+#endif
     LOG("boot config: %s\n", bootConfigSummary.c_str());
 }
 

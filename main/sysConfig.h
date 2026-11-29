@@ -1,8 +1,9 @@
 #pragma once
 
 // Shared by both apps: main and the Sidecar (sidecar/main/CMakeLists.txt)
-// build sysConfig.cpp and configText.cpp, and both load the same BOOT_CONFIG
-// profile.
+// build sysConfig.cpp and configText.cpp. Configurations are files only
+// (spiffs/config/*.cfg in the repo, copied to the boards: no built-in
+// profiles since 2026-11-29).
 //
 // BootConfig: everything a boot is configured with, what the Atari sees
 // (cartridge, disks, memory layout, boot keys, interrupts) and the boards'
@@ -92,7 +93,7 @@ struct BootConfig {
     string toText(bool comments = true, const BootConfig *base = nullptr, const char *baseName = nullptr) const;
     // Parse text over this object's current values. A "base = <name>" line
     // (the first setting) first replaces them with resolveBase(name)'s, or
-    // the built-in profile's (SysConfig::loadBuiltin()) without one. Errors
+    // nothing without one (an error: BASE= needs a directory). Errors
     // ("line <n>: ...") go to errors; the other lines still apply. True if none.
     struct Error { int line; string msg; };
     typedef std::function<bool(const string &name, BootConfig &out)> BaseResolver;
@@ -124,6 +125,10 @@ namespace bootConfigFiles {
     bool validName(const string &name);   // [A-Za-z0-9_.-], 1-31 characters, no leading '.'
     // The named configuration: <dir>/<name>.cfg, else the built-in profile.
     bool load(const string &dir, const string &name, BootConfig &out, std::vector<BootConfig::Error> *errors);
+    // Where load() looks for dir's configurations, in order: dir; in csim,
+    // then the repo's spiffs/config (the configurations it ships, read in
+    // place rather than copied into each web root).
+    std::vector<string> searchDirs(const string &dir);
     // next (deleted), else default; false if neither names a configuration
     // that loads (out is untouched then).
     bool choose(const string &dir, BootConfig &out, BootConfigChoice &choice);
@@ -134,21 +139,16 @@ namespace bootConfigFiles {
 class SysConfig : public BootConfig {
 public:
     bool loaded = false;   // load() has run (csim: the Sidecar's coroutine waits for main's)
-    // load()'s name: a -DBOOT_CONFIG profile (both halves, files never read)
-    // or "" (none compiled in: kFallback's profile, both halves; the chosen
-    // file then replaces the Atari half).
+    // load()'s name, -DBOOT_CONFIG: the configuration file to boot ("": the
+    // directory's next, else default). With a Sidecar only the Sidecar's
+    // counts: main boots what the Sidecar serves.
     string bootConfig;
-    static constexpr const char *kFallback = "BASIC";   // SDX_AUTO until 2026-11-27
     SysConfig();
     void save();   // main only (main.cpp): the cart choice, to main's spiffs
     void load(string configName = "");
-    // The built-in profile `name` over the defaults (both halves); false
-    // (and the defaults) if there's no such profile.
-    bool loadBuiltin(const string &name);
     // The build's and the run's overrides (RUN_SEC, CART_IMAGE, csim's
     // CSIM_RUN_SEC and web port), over whatever configuration is in.
     void applyBuildOverrides();
-    static const char *const builtinNames[];   // nullptr-terminated
 };
 
 extern SysConfig config;

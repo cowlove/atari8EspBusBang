@@ -6,7 +6,7 @@
 //   GET  /files/status            {"main": true|false, "why": "..."}
 //   GET  /files/ls?p=<spec>       [{"n": name, "s": size (-1: a directory)}, ...]
 //   GET  /files/get?p=<spec>      the file (a download)
-//   POST /files/put?p=<spec>      the body becomes the file (<spec>.part, then renamed;
+//   POST /files/put?p=<spec>      the body becomes the file (<dir>/.put, then renamed;
 //                                 missing directories made, e.g. /sd/update);
 //                                 {"size": n, "sha256": hex} of what was received
 //   GET  /console                 the web console (a page)
@@ -31,10 +31,10 @@
 //                                 header X-Screenshot-Seq; 404 before the first
 //   GET  /config                  the boot configurations (a page): select one,
 //                                 Boot now / Make default / Edit (console commands)
-//   GET  /config/list             {"dir","default","next","boot","fallback",
-//                                 "items":[{"n": name, "file": bool}]}: files A-Z,
-//                                 then the built-in profiles A-Z
-//   GET  /config/text?n=<name>    the file, or a built-in profile written out
+//   GET  /config/list             {"dir","default","next","boot",
+//                                 "items":[{"n": name, "file": true}]}: the
+//                                 configuration files A-Z
+//   GET  /config/text?n=<name>    the file
 //   POST /config/check            the body parsed as a boot would:
 //                                 {"ok": bool, "errors": [{"line", "msg"}]}
 //   GET  /quickpick               every cartridge and disk image, by name (a
@@ -441,7 +441,12 @@ esp_err_t putHandler(httpd_req_t *req)
     if (!buf) return fail(req, "500 Internal Server Error", "no memory");
     std::unique_ptr<MainClaim> claim;
     FILE *out = nullptr;
-    const std::string part = spec.path + ".part";
+    // The upload goes to a short name beside the file, then is renamed over
+    // it: "<path>.part" broke SPIFFS' 31-character limit on a whole path
+    // (/config/SDX_AUTO_STANDALONE.cfg.part). One request at a time, so one
+    // name per directory does.
+    const size_t slash = spec.path.rfind('/');
+    const std::string part = (slash == std::string::npos ? std::string() : spec.path.substr(0, slash)) + "/.put";
     bool ok = true;
     std::string why;
     if (spec.main) {
@@ -795,8 +800,8 @@ esp_err_t quickPickListHandler(httpd_req_t *req)
 
 // ---- the config page: boot configurations ----
 
-// The boot configurations (main/sysConfig.h bootConfigFiles): the saved
-// files, then the built-in profiles, one selected; Boot now (config next,
+// The boot configurations (main/sysConfig.h bootConfigFiles), the
+// configuration files, one selected; Boot now (config next,
 // reselect, reset main: the Atari restarts with it), Make default, Edit
 // (the text in an editor: Check runs the real parser here, Save writes
 // config/<name>.cfg). The actions are console commands (/console/cmd), so
@@ -847,9 +852,9 @@ async function cmd(lines){const r=await fetch("/console/cmd",{method:"POST",body
 function pick(n){sel=n;for(const r of document.querySelectorAll(".row"))r.classList.toggle("on",r.dataset.n===n);
  for(const b of ["boot","def","edit"])$(b).disabled=!n}
 async function load(){const r=await fetch("/config/list",{cache:"no-store"});if(!r.ok)throw new Error(await r.text());info=await r.json();
- $("now").innerHTML="This boot: <b>"+(info.boot||"fallback ("+info.fallback+")")+"</b> &middot; default: <b>"+(info.default||"none")+"</b>"+(info.next?" &middot; next: <b>"+info.next+"</b>":"");
+ $("now").innerHTML="This boot: <b>"+(info.boot||"the defaults")+"</b> &middot; default: <b>"+(info.default||"none")+"</b>"+(info.next?" &middot; next: <b>"+info.next+"</b>":"");
  const list=$("list");list.textContent="";
- for(const [title,file] of [["SAVED",true],["BUILT IN",false]]){const items=info.items.filter(i=>i.file===file);if(!items.length)continue;
+ for(const [title,file] of [["CONFIGURATIONS",true]]){const items=info.items.filter(i=>i.file===file);if(!items.length)continue;
   const h=document.createElement("div");h.className="sec";h.textContent=title;list.appendChild(h);
   for(const it of items){const row=document.createElement("div");row.className="row";row.dataset.n=it.n;row.setAttribute("role","option");
    const n=document.createElement("span");n.className="n";n.textContent=it.n;row.appendChild(n);
@@ -862,15 +867,14 @@ $("boot").onclick=async()=>{if(!sel||!confirm("Boot "+sel+" now? Main and the At
  try{await cmd("config next "+sel+"\nconfig reselect\nreboot");msg("booting "+sel+": main restarts with it");setTimeout(()=>load().catch(()=>{}),1500)}catch(e){msg(e.message,true)}};
 $("def").onclick=async()=>{if(!sel)return;try{await cmd("config default "+sel);msg(sel+" is the default from the next boot");setTimeout(()=>load().catch(()=>{}),600)}catch(e){msg(e.message,true)}};
 async function edit(){if(!sel)return;try{const r=await fetch("/config/text?n="+encodeURIComponent(sel),{cache:"no-store"});if(!r.ok)throw new Error(await r.text());
- const it=info.items.find(i=>i.n===sel);$("txt").value=await r.text();$("name").value=it&&it.file?sel:"MY_"+sel;$("errs").textContent="";
- $("ed").style.display="block";$("txt").focus();msg(it&&it.file?"editing "+sel:"a copy of the built-in "+sel+": save it under a name of your own")}catch(e){msg(e.message,true)}}
+ const it=info.items.find(i=>i.n===sel);$("txt").value=await r.text();$("name").value=sel;$("errs").textContent="";
+ $("ed").style.display="block";$("txt").focus();msg("editing "+sel)}catch(e){msg(e.message,true)}}
 $("edit").onclick=edit;$("cancel").onclick=()=>{$("ed").style.display="none";msg("")};
 async function check(){const r=await fetch("/config/check",{method:"POST",body:$("txt").value});if(!r.ok)throw new Error(await r.text());
  const j=await r.json();$("errs").textContent=j.errors.map(e=>(e.line?"line "+e.line+": ":"")+e.msg).join("\n");return j}
 $("chk").onclick=async()=>{try{const j=await check();msg(j.ok?"no errors":j.errors.length+" error(s): those lines are ignored",!j.ok)}catch(e){msg(e.message,true)}};
 $("save").onclick=async()=>{const n=$("name").value.trim();if(!/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,30}$/.test(n)){msg("a name is 1-31 of A-Z a-z 0-9 _ . - (not starting with .)",true);return}
  try{const j=await check();if(!j.ok&&!confirm(j.errors.length+" error(s): save anyway? Those lines are ignored at boot."))return;
-  if(info.items.some(i=>i.n===n&&!i.file)&&!confirm(n+" is a built-in profile's name: the file will be used instead of it. Save?"))return;
   const r=await fetch("/files/put?p="+encodeURIComponent(info.dir+"/"+n+".cfg"),{method:"POST",body:$("txt").value});if(!r.ok)throw new Error(await r.text());
   msg("saved "+n);sel=n;await load()}catch(e){msg(e.message,true)}};
 load().catch(e=>msg(e.message,true));
@@ -884,16 +888,23 @@ esp_err_t configPageHandler(httpd_req_t *req)
     return httpd_resp_send(req, kConfigPage, sizeof(kConfigPage) - 1);
 }
 
-bool configFileExists(const std::string &name)
+// The file holding configuration `name` (csim: the web root's, else the
+// repo's), "" if none.
+std::string configFilePath(const std::string &name)
 {
+    if (!bootConfigFiles::validName(name)) return "";
     struct stat st;
-    return bootConfigFiles::validName(name) &&
-           stat((sidecarConfigDir() + "/" + name + bootConfigFiles::kSuffix).c_str(), &st) == 0;
+    for (const std::string &d : bootConfigFiles::searchDirs(sidecarConfigDir())) {
+        const std::string p = d + "/" + name + bootConfigFiles::kSuffix;
+        if (stat(p.c_str(), &st) == 0) return p;
+    }
+    return "";
 }
 
 // {"dir": the files' path for /files/put, "default", "next", "boot" (this
-// boot's; "" the fallback), "fallback", "items": [{"n", "file"}]}: files
-// A-Z, then the built-in profiles A-Z (one a file shadows left out).
+// boot's; "" the defaults), "items": [{"n", "file": true}]}: the
+// configuration files A-Z (csim: the web root's and the repo's, one of a
+// name).
 esp_err_t configListHandler(httpd_req_t *req)
 {
     ++requests;
@@ -902,56 +913,46 @@ esp_err_t configListHandler(httpd_req_t *req)
     bootConfigFiles::readName(dir + "/" + bootConfigFiles::kDefault, def);
     bootConfigFiles::readName(dir + "/" + bootConfigFiles::kNext, next);
     sidecarBootConfigName(&boot);
-    std::vector<std::string> files, builtins;
-    if (DIR *d = opendir(dir.c_str())) {
+    std::vector<std::string> files;
+    for (const std::string &d : bootConfigFiles::searchDirs(dir)) {
+        DIR *dd = opendir(d.c_str());
+        if (!dd) continue;
         const size_t suffix = strlen(bootConfigFiles::kSuffix);
-        while (dirent *e = readdir(d)) {
+        while (dirent *e = readdir(dd)) {
             const std::string n = e->d_name;
             if (n.size() > suffix && n.compare(n.size() - suffix, suffix, bootConfigFiles::kSuffix) == 0 &&
-                bootConfigFiles::validName(n.substr(0, n.size() - suffix)))
+                bootConfigFiles::validName(n.substr(0, n.size() - suffix)) &&
+                std::find(files.begin(), files.end(), n.substr(0, n.size() - suffix)) == files.end())
                 files.push_back(n.substr(0, n.size() - suffix));
         }
-        closedir(d);
+        closedir(dd);
     }
-    for (const char *const *p = SysConfig::builtinNames; *p; p++)
-        if (std::find(files.begin(), files.end(), *p) == files.end()) builtins.push_back(*p);
     std::sort(files.begin(), files.end());
-    std::sort(builtins.begin(), builtins.end());
     std::string json = "{\"dir\":" + jsonString("/spiffs/config") + ",\"default\":" + jsonString(def) +
-                       ",\"next\":" + jsonString(next) + ",\"boot\":" + jsonString(boot) +
-                       ",\"fallback\":" + jsonString(SysConfig::kFallback) + ",\"items\":[";
+                       ",\"next\":" + jsonString(next) + ",\"boot\":" + jsonString(boot) + ",\"items\":[";
     bool first = true;
-    for (const auto *group : { &files, &builtins })
-        for (const std::string &n : *group) {
-            json += std::string(first ? "" : ",") + "{\"n\":" + jsonString(n) +
-                    ",\"file\":" + (group == &files ? "true" : "false") + "}";
-            first = false;
-        }
+    for (const std::string &n : files) {
+        json += std::string(first ? "" : ",") + "{\"n\":" + jsonString(n) + ",\"file\":true}";
+        first = false;
+    }
     return sendJson(req, json + "]}");
 }
 
-// ?n=<name>: the file as it is, or a built-in profile written out whole
-// (with comments), to start an edit from.
+// ?n=<name>: the file as it is.
 esp_err_t configTextHandler(httpd_req_t *req)
 {
     ++requests;
     const std::string name = queryParam(req, "n");
     if (!bootConfigFiles::validName(name)) return fail(req, "400 Bad Request", "not a configuration name");
+    const std::string path = configFilePath(name);
+    if (path.empty()) return fail(req, "404 Not Found", "no configuration " + name);
     std::string text;
-    if (configFileExists(name)) {
-        FILE *f = fopen((sidecarConfigDir() + "/" + name + bootConfigFiles::kSuffix).c_str(), "r");
-        if (!f) return fail(req, "500 Internal Server Error", "can't read it");
-        char buf[512];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < 16384) text.append(buf, n);
-        fclose(f);
-    } else {
-        SysConfig profile;
-        if (!profile.loadBuiltin(name)) return fail(req, "404 Not Found", "no configuration " + name);
-        text = "# The built-in profile " + name + ", written out whole. Delete what you\n"
-               "# don't change, or start a new file with BASE=" + name + " and only your changes.\n" +
-               static_cast<const BootConfig &>(profile).toText();
-    }
+    FILE *f = fopen(path.c_str(), "r");
+    if (!f) return fail(req, "500 Internal Server Error", "can't read it");
+    char buf[512];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < 16384) text.append(buf, n);
+    fclose(f);
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, text.data(), static_cast<ssize_t>(text.size()));

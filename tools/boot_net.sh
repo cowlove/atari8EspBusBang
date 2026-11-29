@@ -7,7 +7,11 @@
 #   2. Upload both images, gzipped, to the Sidecar (curl POST /files/put
 #      into NET_UPDATE_DIR, default /sd/update with an SD card, else
 #      /spiffs/update: main.bin.gz,
-#      sidecar.bin.gz), each checked by the SHA-256 the Sidecar replies.
+#      sidecar.bin.gz), each checked by the SHA-256 the Sidecar replies;
+#      and the repo's boot configurations (spiffs/config/*.cfg) into its
+#      /spiffs/config, each one that differs (a file of the same name is
+#      replaced; default, next and other files stay), then "config
+#      reselect", so main boots the new ones.
 #   3. Its console's "update" (POST /console/cmd): main by OTA, then the
 #      Sidecar itself, which restarts and resets main; or, both already
 #      current, a plain "reset" of main.
@@ -136,6 +140,24 @@ since="${since:-0}"
 console_cmd() {
 	curl -sS -f -m 10 --data-binary "$1" "${NET_URL}/console/cmd" > /dev/null
 }
+
+# The boot configurations: the repo's are the only source (no built-in
+# profiles), so the Sidecar gets each one that differs.
+cfg_sent=0
+for cfg in spiffs/config/*.cfg; do
+	name="$(basename "${cfg}")"
+	want_sha="$(sha256sum "${cfg}" | cut -c1-64)"
+	have="$(curl -sS -m 10 "${NET_URL}/files/hash?p=/spiffs/config/${name}" 2>/dev/null || true)"
+	[[ "${have}" == *"\"sha256\": *\"${want_sha}\""* || "${have}" == *"\"sha256\":\"${want_sha}\""* ]] && continue
+	if ! reply="$(curl -sS --fail-with-body -m 30 --data-binary "@${cfg}" "${NET_URL}/files/put?p=/spiffs/config/${name}" 2>&1)" ||
+		[[ "${reply}" != *"\"sha256\":\"${want_sha}\""* ]]; then
+		printf -- '-net: config %s: upload failed: %s\n' "${name}" "${reply}" >&2
+		exit 4
+	fi
+	cfg_sent=$((cfg_sent + 1))
+done
+printf -- '-net: boot configurations: %d of %d sent to /spiffs/config\n' "${cfg_sent}" "$(ls spiffs/config/*.cfg | wc -l)"
+console_cmd "config reselect" || { printf -- '-net: config reselect was refused\n' >&2; exit 4; }
 
 # 3. The update (main, then the Sidecar).
 printf -- '-net: main %s, Sidecar %s: "update %s"\n' "${want_app}" "${want_sidecar}" "${NET_UPDATE_DIR}"
