@@ -123,7 +123,11 @@ static inline void coldCore1Release() {}
 // after D1's first-use open with core 1 stalled through the cold section.
 struct StackWaitTrace {
     static constexpr int kN = 64, kWr = 16;
+    static constexpr int kStall = 16, kRelease = 32;
     uint32_t pre[kN], post[kN], last[kN], lastWr[kWr];
+    uint32_t atStall[kStall];      // the last reads before core 1's stall (detached)
+    uint32_t atRelease[kRelease];  // the first reads after its release
+    unsigned atReleaseN;
     unsigned preReads;     // read entries in the settle (release to enableBus())
     int preSection;        // unmapCount of the cold section pre[] is from
     int waitSection;       // unmapCount when the stack wait began
@@ -137,6 +141,19 @@ static StackWaitTrace stackWaitTrace;
 static inline __attribute__((always_inline)) void ringSnapshot(uint32_t *dst, int n,
         const BmonEntry *ring, unsigned head, unsigned mask) {
     for (int k = 0; k < n; k++) dst[k] = ring[(head - n + k) & mask].r0;
+}
+
+// Just after core 1's release, the bus still detached: its first reads
+// (where the 6502 was while core 1 was stalled), up to 200 us of waiting.
+static inline __attribute__((always_inline)) void stackWaitTraceAtRelease(unsigned rdAtRelease) {
+    const uint32_t t0 = XTHAL_GET_CCOUNT();
+    while (bmonRdHead - rdAtRelease < (unsigned)StackWaitTrace::kRelease
+           && XTHAL_GET_CCOUNT() - t0 < 240u * 200u) loopNezDelay(33);
+    unsigned n = bmonRdHead - rdAtRelease;
+    if (n > (unsigned)StackWaitTrace::kRelease) n = StackWaitTrace::kRelease;
+    for (unsigned k = 0; k < n; k++)
+        stackWaitTrace.atRelease[k] = bmonRdArray[(rdAtRelease + k) & bmonRdArraySzMask].r0;
+    stackWaitTrace.atReleaseN = n;
 }
 
 // The settle's end, the bus still detached.
@@ -175,6 +192,11 @@ void stackWaitTraceReport() {
     LOG("STACKWAIT: after the re-attach the wait scanned %u read entries, %u stack loop fetches counted; "
         "of its first %u, %d at $0104-$0106; of the last %d at the timeout, %d\n", t.scanned, t.seen,
         t.postN, loopReads(t.post, t.postN), StackWaitTrace::kN, loopReads(t.last, StackWaitTrace::kN));
+    LOG("STACKWAIT: before the stall %d of the last %d reads at $0104-$0106; after the release %d of the "
+        "first %u\n", loopReads(t.atStall, StackWaitTrace::kStall), StackWaitTrace::kStall,
+        loopReads(t.atRelease, t.atReleaseN), t.atReleaseN);
+    stackWaitTraceDump("atStall", t.atStall, StackWaitTrace::kStall);
+    stackWaitTraceDump("atRelease", t.atRelease, t.atReleaseN);
     stackWaitTraceDump("pre", t.pre, StackWaitTrace::kN);
     stackWaitTraceDump("post", t.post, t.postN);
     stackWaitTraceDump("last", t.last, StackWaitTrace::kN);
@@ -186,10 +208,11 @@ struct ScopedInterruptEnable {
     // currently masked, keep state and only disable interrupts in destructor if we
     // enabled them in the constructor
     uint32_t oldint;
-    inline ScopedInterruptEnable() { 
+    inline __attribute__((always_inline)) ScopedInterruptEnable() { 
         unmapCount++;
         disableBus();
         busyWait6502Ticks(20);
+        ringSnapshot(stackWaitTrace.atStall, StackWaitTrace::kStall, bmonRdArray, bmonRdHead, bmonRdArraySzMask);
         coldCore1Stall();   // on the transparent map now (COLD_CORE1_STALL)
         hotCacheResume();   // HOT_CACHE_TRAP: cold from here
         enableCore0WDT();
@@ -204,6 +227,7 @@ struct ScopedInterruptEnable {
         hotCacheSuspend();   // HOT_CACHE_TRAP: hot again from the re-attach
         coldCore1Release();
         const unsigned rdAtRelease = bmonRdHead;
+        stackWaitTraceAtRelease(rdAtRelease);
         busyWait6502Ticks(5000); // wait for core1 to stabilize again
         stackWaitTraceBeforeAttach(rdAtRelease);
         enableBus();
