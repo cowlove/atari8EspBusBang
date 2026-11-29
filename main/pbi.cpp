@@ -100,12 +100,39 @@ void IRAM_ATTR profileBus() {
 #ifndef COLD_CORE1_STALL
 #define COLD_CORE1_STALL 1
 #endif
-#if COLD_CORE1_STALL && !defined(CSIM)
+#ifndef COLD_SAMPLE_SECTIONS
+#define COLD_SAMPLE_SECTIONS 8
+#endif
+// The cold-section variant this boot runs (coldAbSelect(), from setup()):
+// bit 0 core 1 left running (else stalled), bit 1 without the cold
+// instrumentation (the sampler periods and the post-release ring wait).
+// From the build's knobs, or with -DCOLD_AB=1 (and a RESET_AFTER soak) the
+// soak's boot number mod 4: every variant from one image, so a code layout
+// can't stand in for a variant (.4's wedges, 2026-11-29).
+DRAM_ATTR uint8_t coldAbMode = (COLD_CORE1_STALL ? 0 : kColdAbRunning)
+                             | (COLD_SAMPLE_SECTIONS ? 0 : kColdAbBare);
+void coldAbSelect(unsigned boot) {
+#if defined(COLD_AB) && COLD_AB
+    coldAbMode = boot % 4;
+#endif
+    LOG("COLD_AB: mode %u: core 1 %s through cold sections, cold instrumentation %s%s\n",
+        (unsigned)coldAbMode, (coldAbMode & kColdAbRunning) ? "running" : "stalled",
+        (coldAbMode & kColdAbBare) ? "off" : "on",
+#if defined(COLD_AB) && COLD_AB
+        " (-DCOLD_AB: by soak boot)"
+#else
+        ""
+#endif
+        );
+}
+#if !defined(CSIM)
 static IRAM_ATTR __attribute__((noinline)) void coldCore1Stall() {
-    REG_SET_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
+    if (!(coldAbMode & kColdAbRunning))
+        REG_SET_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
 }
 static IRAM_ATTR __attribute__((noinline)) void coldCore1Release() {
-    REG_CLR_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
+    if (!(coldAbMode & kColdAbRunning))
+        REG_CLR_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
 }
 #else
 static inline void coldCore1Stall() {}
@@ -134,6 +161,14 @@ struct StackWaitTrace {
     unsigned postN;        // entries in post[]
     unsigned seen;         // stack loop reads the wait had counted
     unsigned scanned;      // read entries the wait scanned
+    // The write ring's head (bmonHead) at the cold section's edges: going
+    // cold (before disableBus()), before core 1's stall, at its release,
+    // before enableBus(). The stack loop writes nothing, so any change
+    // tells in which window the 6502 left it. Of the last section.
+    unsigned wrCold, wrStall, wrRelease, wrAttach;
+    unsigned wrTimeout;     // and at the timeout
+    unsigned wrMovedSections;   // sections whose head moved (healthy: 0)
+    int wrMovedFirst;       // the first such section (unmapCount)
     bool timedOut;
 };
 static StackWaitTrace stackWaitTrace;
@@ -146,6 +181,7 @@ static inline __attribute__((always_inline)) void ringSnapshot(uint32_t *dst, in
 // Just after core 1's release, the bus still detached: its first reads
 // (where the 6502 was while core 1 was stalled), up to 200 us of waiting.
 static inline __attribute__((always_inline)) void stackWaitTraceAtRelease(unsigned rdAtRelease) {
+    if (coldAbMode & kColdAbBare) { stackWaitTrace.atReleaseN = 0; return; }
     const uint32_t t0 = XTHAL_GET_CCOUNT();
     while (bmonRdHead - rdAtRelease < (unsigned)StackWaitTrace::kRelease
            && XTHAL_GET_CCOUNT() - t0 < 240u * 200u) loopNezDelay(33);
@@ -162,6 +198,9 @@ static inline __attribute__((always_inline)) void stackWaitTraceBeforeAttach(uns
     stackWaitTrace.preReads = head - rdAtRelease;
     stackWaitTrace.preSection = unmapCount;
     ringSnapshot(stackWaitTrace.pre, StackWaitTrace::kN, bmonRdArray, head, bmonRdArraySzMask);
+    StackWaitTrace &t = stackWaitTrace;
+    t.wrAttach = bmonHead;
+    if (t.wrAttach != t.wrCold && t.wrMovedSections++ == 0) t.wrMovedFirst = unmapCount;
 }
 
 static void stackWaitTraceDump(const char *what, const uint32_t *r, int n) {
@@ -176,6 +215,8 @@ static void stackWaitTraceDump(const char *what, const uint32_t *r, int n) {
 // Cold: the exit report (main.cpp), after a -3 stackprog timeout only.
 void stackWaitTraceReport() {
     const StackWaitTrace &t = stackWaitTrace;
+    LOG("STACKWAIT: cold mode %u; %u cold sections had writes (first: section %d)\n", (unsigned)coldAbMode,
+        t.wrMovedSections, t.wrMovedSections ? t.wrMovedFirst : 0);
     if (!t.timedOut) return;
     auto loopReads = [](const uint32_t *r, int n) {
         int c = 0;
@@ -187,7 +228,7 @@ void stackWaitTraceReport() {
     };
     LOG("STACKWAIT: the timed-out wait began after cold section %d; pre[] is from cold section %d "
         "(core 1 %s through it): %u read entries in the settle, %d of the last %d at $0104-$0106\n",
-        t.waitSection, t.preSection, COLD_CORE1_STALL ? "stalled" : "running", t.preReads,
+        t.waitSection, t.preSection, (coldAbMode & kColdAbRunning) ? "running" : "stalled", t.preReads,
         loopReads(t.pre, StackWaitTrace::kN), StackWaitTrace::kN);
     LOG("STACKWAIT: after the re-attach the wait scanned %u read entries, %u stack loop fetches counted; "
         "of its first %u, %d at $0104-$0106; of the last %d at the timeout, %d\n", t.scanned, t.seen,
@@ -201,6 +242,24 @@ void stackWaitTraceReport() {
     stackWaitTraceDump("post", t.post, t.postN);
     stackWaitTraceDump("last", t.last, StackWaitTrace::kN);
     stackWaitTraceDump("lastWr", t.lastWr, StackWaitTrace::kWr);
+    // Which window the 6502 left the loop in, by the write ring's head.
+    LOG("STACKWAIT: writes: %u while going cold, %u in the stall, %u in the settle, %u from the "
+        "re-attach to the timeout, %u since (head %u)\n", t.wrStall - t.wrCold, t.wrRelease - t.wrStall,
+        t.wrAttach - t.wrRelease, t.wrTimeout - t.wrAttach, bmonHead - t.wrTimeout, t.wrTimeout);
+    // The whole write ring, oldest first (left as it was at the timeout if
+    // the 6502 makes no writes since): pushes to page 1 show the route
+    // (three in a row an interrupt or BRK, two a JSR). '*' marks the first
+    // write after the section went cold.
+    const unsigned head = bmonHead;
+    for (unsigned k = 0; k < bmonArraySz; k += 8) {
+        LOG("STACKWAIT: wr[%03u]", k);
+        for (unsigned j = k; j < k + 8; j++) {
+            const unsigned idx = head - bmonArraySz + j;
+            const uint32_t r = bmonArray[idx & bmonArraySzMask].r0;
+            LOG("%c%04x", idx == t.wrCold ? '*' : ' ', r0ToAddr(r >> bmonR0Shift));
+        }
+        LOG("\n");
+    }
 }
 
 // Sidecar builds: each boot's first kColdSampleSections cold sections are
@@ -209,17 +268,15 @@ void stackWaitTraceReport() {
 // histograms (extSel_ edges on reads and writes, R/W...) show the detached
 // bus alone, D1's first-use open (.4's wedges: cold section 5) among them.
 // Each mark is a SystemControl round trip over the link, cold, interrupts on.
-// -DCOLD_SAMPLE_SECTIONS=<n>: how many (0: none; .4's stalled wedges stopped
-// when these went in, 2026-11-29: 0 is the A/B arm without them).
-#ifndef COLD_SAMPLE_SECTIONS
-#define COLD_SAMPLE_SECTIONS 8
-#endif
+// -DCOLD_SAMPLE_SECTIONS=<n>: how many (0: none, i.e. coldAbMode's bare bit;
+// .4's stalled wedges stopped when these went in, 2026-11-29).
 #if A8BB_SIDECAR
 void sidecarSampling(SidecarSampleAction action, uint8_t category);   // main.cpp
-static constexpr int kColdSampleSections = COLD_SAMPLE_SECTIONS;
+static constexpr int kColdSampleSections = COLD_SAMPLE_SECTIONS ? COLD_SAMPLE_SECTIONS : 8;
 static inline __attribute__((always_inline)) void coldSamplerPeriod(bool start) {
-    if (unmapCount <= kColdSampleSections)
-        sidecarSampling(SidecarSampleAction::Start, start ? (COLD_CORE1_STALL ? 11 : 12) : 0);
+    if (unmapCount <= kColdSampleSections && !(coldAbMode & kColdAbBare))
+        sidecarSampling(SidecarSampleAction::Start,
+                        start ? ((coldAbMode & kColdAbRunning) ? 12 : 11) : 0);
 }
 #else
 static inline void coldSamplerPeriod(bool) {}
@@ -232,9 +289,11 @@ struct ScopedInterruptEnable {
     uint32_t oldint;
     inline __attribute__((always_inline)) ScopedInterruptEnable() { 
         unmapCount++;
+        stackWaitTrace.wrCold = bmonHead;
         disableBus();
         busyWait6502Ticks(20);
         ringSnapshot(stackWaitTrace.atStall, StackWaitTrace::kStall, bmonRdArray, bmonRdHead, bmonRdArraySzMask);
+        stackWaitTrace.wrStall = bmonHead;
         coldCore1Stall();   // on the transparent map now (COLD_CORE1_STALL)
         hotCacheResume();   // HOT_CACHE_TRAP: cold from here
         enableCore0WDT();
@@ -250,6 +309,7 @@ struct ScopedInterruptEnable {
         disableCore0WDT();
         hotCacheSuspend();   // HOT_CACHE_TRAP: hot again from the re-attach
         coldCore1Release();
+        stackWaitTrace.wrRelease = bmonHead;
         const unsigned rdAtRelease = bmonRdHead;
         stackWaitTraceAtRelease(rdAtRelease);
         busyWait6502Ticks(5000); // wait for core1 to stabilize again
@@ -1536,6 +1596,7 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
                 stackWaitTrace.seen = seen;
                 ringSnapshot(stackWaitTrace.last, StackWaitTrace::kN, bmonRdArray, bmonRdHead, bmonRdArraySzMask);
                 ringSnapshot(stackWaitTrace.lastWr, StackWaitTrace::kWr, bmonArray, bmonHead, bmonArraySzMask);
+                stackWaitTrace.wrTimeout = bmonHead;
                 stackWaitTrace.timedOut = true;
                 CORE0_EXIT_HOT(1, "-3 stackprog timeout");
                 return; // main loop will exit

@@ -25,6 +25,11 @@ struct __attribute__((packed)) PbiIocb {
 
 int handlePbiRequestCold(PbiIocb *pbiRequest);   // flash: the bus detached
 void stackWaitTraceReport();   // cold: the exit report, after a -3 stackprog timeout
+// The cold-section variant (pbi.cpp): bit 0 core 1 running through cold
+// sections (else stalled), bit 1 without the cold instrumentation.
+static constexpr uint8_t kColdAbRunning = 1, kColdAbBare = 2;
+extern uint8_t coldAbMode;
+void coldAbSelect(unsigned boot);   // setup(): logs it (-DCOLD_AB=1: by soak boot)
 extern int haltLineDetected;            // -1 untested, 0 no, 1 yes
 #ifdef ATARI800_SIM
 extern "C" CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest);

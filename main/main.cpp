@@ -374,6 +374,7 @@ void safeRebootParked() {
     // The next boot is the one after the test's reboot.
     resetAfterRtc = {kResetAfterMark, resetBoots + 1, uint32_t(resetSecBefore + elapsedSec)};
 #endif
+    stackWaitTraceReport();   // this boot's cold mode and cold-section writes (healthy: 0)
     LOG("REBOOT: the 6502 parked in its own RAM; main restarts\n");
 #if A8BB_SIDECAR
     // The Sidecar's notice (it stops waiting to reset main itself, and
@@ -3652,6 +3653,13 @@ void setup() {
         }
     }
 #endif
+    {
+        unsigned boot = 0;
+#if defined(RESET_AFTER) && RESET_AFTER > 0
+        boot = resetBoots;
+#endif
+        coldAbSelect(boot);
+    }
     // The sled catches a running 6502, so the Atari can be powered on before it,
     // at the first line main's output reaches the Sidecar's console (the
     // link is up): boot.sh powers it on at BOOT COMPLETE

@@ -24,16 +24,15 @@ case "${HW_TYPE}" in
 "1") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 "2") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;; #800XL
 "3") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 800XL
-# .4 (main board version 2, R/W on GPIO15), 2026-11-29: an A/B at one
-# commit: core 1 stalled through cold sections (the default) vs left running,
-# 15 min (~15 soak boots) each. Stalled, .4 wedged after D1's first-use open
-# about one boot in ten (6f3fbb4..55a08ee); running, 0 in 156 (at e2dc23f and
-# before). A -3 prints STACKWAIT: (pbi.cpp). 2026-11-29: stalled, 0 in ~50
-# boots once 208d07a/263cc08 went in (3 in ~23 at f91d47e): a third arm,
-# stalled without 263cc08's cold-section sampler periods.
-"4") tools/boot.sh -sc -p -t 900 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK}
-     tools/boot.sh -sc -p -t 900 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} -DCOLD_CORE1_STALL=0
-     tools/boot.sh -sc -p -t 900 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} -DCOLD_SAMPLE_SECTIONS=0 ;;
+# .4 (main board version 2, R/W on GPIO15), 2026-11-29: core 1 stalled
+# through cold sections wedged after D1's first-use open about one boot in
+# eight (6f3fbb4..f91d47e), running never (0 in ~230); with 208d07a/263cc08's
+# instrumentation the stalled wedges stopped (0 in ~64), so each arm was a
+# different image. Now one image, the variant chosen per soak boot
+# (-DCOLD_AB=1, pbi.cpp coldAbMode: boot mod 4, bit 0 core 1 running, bit 1
+# no cold instrumentation; COLD_AB: in the boot log). A -3 prints STACKWAIT:
+# with the whole write ring and the write head at the cold section's edges.
+"4") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} -DCOLD_AB=1 ;;
 "5") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 "6") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 esac
