@@ -216,6 +216,7 @@ static StackWaitTrace stackWaitTrace;
 static struct ColdSections {
     static constexpr int kN = 16;
     uint8_t stallLoop[kN], attachLoop[kN];
+    int8_t releaseLoop[kN];   // of the first reads after the release (-1: the wait was off)
     uint16_t writes[kN];
 } coldSections;
 static inline __attribute__((always_inline)) int stackLoopReads(const uint32_t *r, int n) {
@@ -284,6 +285,8 @@ static inline __attribute__((always_inline)) void stackWaitTraceBeforeAttach(uns
     t.wrAttach = bmonHead;
     if (unmapCount <= ColdSections::kN) {
         coldSections.attachLoop[unmapCount - 1] = stackLoopReads(t.pre, StackWaitTrace::kN);
+        coldSections.releaseLoop[unmapCount - 1] =
+            t.atReleaseN ? stackLoopReads(t.atRelease, t.atReleaseN) : -1;
         coldSections.writes[unmapCount - 1] = t.wrAttach - t.wrCold;
     }
     if (t.wrAttach != t.wrCold && t.wrMovedSections++ == 0) t.wrMovedFirst = unmapCount;
@@ -334,11 +337,16 @@ void stackWaitTraceReport() {
     LOG("STACKWAIT: cold mode %u; %u cold sections had writes (first: section %d)\n", (unsigned)coldAbMode,
         t.wrMovedSections, t.wrMovedSections ? t.wrMovedFirst : 0);
     if (!t.timedOut) return;
-    LOG("STACKWAIT: per cold section, stack loop reads of the last 64 before the stall / before the "
-        "re-attach, writes:");
-    for (int k = 0; k < ColdSections::kN && k < unmapCount; k++)
-        LOG(" %d:%u/%u/%u", k + 1, coldSections.stallLoop[k], coldSections.attachLoop[k],
-            coldSections.writes[k]);
+    LOG("STACKWAIT: per cold section, stack loop reads of the last 64 before the stall / of the first "
+        "32 after the release (- not taken) / of the last 64 before the re-attach, writes:");
+    for (int k = 0; k < ColdSections::kN && k < unmapCount; k++) {
+        if (coldSections.releaseLoop[k] < 0)
+            LOG(" %d:%u/-/%u/%u", k + 1, coldSections.stallLoop[k], coldSections.attachLoop[k],
+                coldSections.writes[k]);
+        else
+            LOG(" %d:%u/%d/%u/%u", k + 1, coldSections.stallLoop[k], coldSections.releaseLoop[k],
+                coldSections.attachLoop[k], coldSections.writes[k]);
+    }
     LOG("\n");
     auto loopReads = [](const uint32_t *r, int n) {
         int c = 0;
