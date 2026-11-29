@@ -31,6 +31,7 @@
 #include "soc/system_reg.h"
 #include "esp_partition.h"
 #include "esp_random.h"
+#include "esp_rtc_time.h"
 #ifndef CSIM   // SIO_FIRST_TEST 7-9's probes only (no csim stubs)
 #include "soc/assist_debug_reg.h"
 #include "soc/rtc_cntl_reg.h"
@@ -121,7 +122,13 @@ void coldAbSelect(unsigned boot) {
 #ifdef CSIM
     coldAbMode = boot % 8;
 #else
-    coldAbMode = esp_random() % 8;
+    // esp_random() this early (no RF or ADC entropy yet) repeated itself
+    // across restarts (5 of a run's first 5 boots alike): mix in the RTC
+    // timer's microseconds, which run on across main's restarts and differ
+    // by each boot's jitter.
+    uint32_t x = esp_random() ^ (uint32_t)esp_rtc_get_time_us() ^ XTHAL_GET_CCOUNT();
+    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+    coldAbMode = x % 8;
 #endif
 #endif
     busSwitchPace = (coldAbMode & kColdAbPaced) ? 40 : 0;
