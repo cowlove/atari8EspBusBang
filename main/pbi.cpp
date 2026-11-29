@@ -31,7 +31,9 @@
 #include "soc/system_reg.h"
 #include "esp_partition.h"
 #include "esp_random.h"
+#ifndef CSIM
 #include "esp_rtc_time.h"
+#endif
 #ifndef CSIM   // SIO_FIRST_TEST 7-9's probes only (no csim stubs)
 #include "soc/assist_debug_reg.h"
 #include "soc/rtc_cntl_reg.h"
@@ -195,6 +197,24 @@ struct StackWaitTrace {
 };
 static StackWaitTrace stackWaitTrace;
 
+// Per cold section (the boot's first kN): of the last 64 reads before core
+// 1's stall and the last 64 before the re-attach, how many were the stack
+// loop's (healthy: most), and the writes between going cold and the
+// re-attach (healthy: 0). Where the 6502 left the loop, for any section.
+static struct ColdSections {
+    static constexpr int kN = 16;
+    uint8_t stallLoop[kN], attachLoop[kN];
+    uint16_t writes[kN];
+} coldSections;
+static inline __attribute__((always_inline)) int stackLoopReads(const uint32_t *r, int n) {
+    int c = 0;
+    for (int k = 0; k < n; k++) {
+        const uint16_t a = r0ToAddr(r[k] >> bmonR0Shift);
+        c += a >= 0x104 && a <= 0x106;
+    }
+    return c;
+}
+
 // Writes the 6502 made while handlePbiRequestHot()'s stack wait spun (it
 // discarded them before 2026-11-29): the boot's first kN, the cold section
 // they came after, and the count. Healthy: none.
@@ -250,6 +270,10 @@ static inline __attribute__((always_inline)) void stackWaitTraceBeforeAttach(uns
     ringSnapshot(stackWaitTrace.pre, StackWaitTrace::kN, bmonRdArray, head, bmonRdArraySzMask);
     StackWaitTrace &t = stackWaitTrace;
     t.wrAttach = bmonHead;
+    if (unmapCount <= ColdSections::kN) {
+        coldSections.attachLoop[unmapCount - 1] = stackLoopReads(t.pre, StackWaitTrace::kN);
+        coldSections.writes[unmapCount - 1] = t.wrAttach - t.wrCold;
+    }
     if (t.wrAttach != t.wrCold && t.wrMovedSections++ == 0) t.wrMovedFirst = unmapCount;
 }
 
@@ -298,6 +322,12 @@ void stackWaitTraceReport() {
     LOG("STACKWAIT: cold mode %u; %u cold sections had writes (first: section %d)\n", (unsigned)coldAbMode,
         t.wrMovedSections, t.wrMovedSections ? t.wrMovedFirst : 0);
     if (!t.timedOut) return;
+    LOG("STACKWAIT: per cold section, stack loop reads of the last 64 before the stall / before the "
+        "re-attach, writes:");
+    for (int k = 0; k < ColdSections::kN && k < unmapCount; k++)
+        LOG(" %d:%u/%u/%u", k + 1, coldSections.stallLoop[k], coldSections.attachLoop[k],
+            coldSections.writes[k]);
+    LOG("\n");
     auto loopReads = [](const uint32_t *r, int n) {
         int c = 0;
         for (int k = 0; k < n; k++) {
@@ -385,6 +415,8 @@ struct ScopedInterruptEnable {
         enableCore0WDT();
         portENABLE_INTERRUPTS();
         yield();
+        if (unmapCount <= ColdSections::kN)   // cold now, core 1 stalled or detached
+            coldSections.stallLoop[unmapCount - 1] = stackLoopReads(stackWaitTrace.atStall, StackWaitTrace::kStall);
         coldSamplerPeriod(true);
     }
     inline __attribute__((always_inline)) ~ScopedInterruptEnable() {
