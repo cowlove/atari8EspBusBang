@@ -203,6 +203,23 @@ void stackWaitTraceReport() {
     stackWaitTraceDump("lastWr", t.lastWr, StackWaitTrace::kWr);
 }
 
+// Sidecar builds: each boot's first kColdSampleSections cold sections are
+// their own periods of the Sidecar's bus sampler (category 11 with core 1
+// stalled through them, 12 running; 0 again at their end), so its
+// histograms (extSel_ edges on reads and writes, R/W...) show the detached
+// bus alone, D1's first-use open (.4's wedges: cold section 5) among them.
+// Each mark is a SystemControl round trip over the link, cold, interrupts on.
+#if A8BB_SIDECAR
+void sidecarSampling(SidecarSampleAction action, uint8_t category);   // main.cpp
+static constexpr int kColdSampleSections = 8;
+static inline __attribute__((always_inline)) void coldSamplerPeriod(bool start) {
+    if (unmapCount <= kColdSampleSections)
+        sidecarSampling(SidecarSampleAction::Start, start ? (COLD_CORE1_STALL ? 11 : 12) : 0);
+}
+#else
+static inline void coldSamplerPeriod(bool) {}
+#endif
+
 struct ScopedInterruptEnable {
     // TODO: make re-entrant: only perform enable-interrupts step if interrupts are
     // currently masked, keep state and only disable interrupts in destructor if we
@@ -218,8 +235,10 @@ struct ScopedInterruptEnable {
         enableCore0WDT();
         portENABLE_INTERRUPTS();
         yield();
+        coldSamplerPeriod(true);
     }
     inline __attribute__((always_inline)) ~ScopedInterruptEnable() {
+        coldSamplerPeriod(false);
         yield();
         portDISABLE_INTERRUPTS();
         //ASM("rsil %0, 15" : "=r"(oldint) : : );
