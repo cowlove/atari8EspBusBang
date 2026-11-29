@@ -31,9 +31,10 @@ case "${HW_TYPE}" in
 # different image. Now one image, the variant chosen per soak boot
 # (-DCOLD_AB=1, pbi.cpp coldAbMode: boot mod 8, bit 0 core 1 running, bit 1
 # no cold instrumentation, bit 2 paced bus-switch copies; COLD_AB: in the
-# boot log). A -3 prints STACKWAIT:
+# boot log; -DCOLD_AB=2: the stalled variants only, since core 1 running
+# never wedged: 0 in ~94, 2026-11-29). A -3 prints STACKWAIT:
 # with the whole write ring and the write head at the cold section's edges.
-"4") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} -DCOLD_AB=1 ;;
+"4") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} -DCOLD_AB=2 ;;
 "5") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 "6") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 esac

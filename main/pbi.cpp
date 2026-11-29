@@ -131,6 +131,9 @@ void coldAbSelect(unsigned boot) {
     uint32_t x = esp_random() ^ (uint32_t)esp_rtc_get_time_us() ^ XTHAL_GET_CCOUNT();
     x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
     coldAbMode = x % 8;
+#if COLD_AB == 2   // the stalled variants only (0, 2, 4, 6): running never wedged
+    coldAbMode &= ~kColdAbRunning;
+#endif
 #endif
 #endif
     busSwitchPace = (coldAbMode & kColdAbPaced) ? 40 : 0;
