@@ -1732,6 +1732,17 @@ bool coreHold = false;
 // keeps only the console), and main stays in diagnostic mode, until someone
 // resets them. A runner (boot.sh) sees the crash and bundles the core dump.
 bool halted = false;
+// A new start ("reset", "reboot", "update"): someone is running main again,
+// so serving resumes. Without it a Sidecar halted by one failed run stayed
+// halted through the next: boot.sh -net never resets it (as -sc does over
+// USB), and its next update waited forever for polls that never ran
+// (2026-11-29, .3).
+static void resumeFromHalt(const char *why)
+{
+    if (!halted) return;
+    halted = false;
+    printf("Sidecar: serving again (halted since the last run's DONE): %s\n", why);
+}
 
 // After main's boot report (the reply already went out, with
 // bootReplyFlags). A new core dump: main is entering diagnostic mode (the
@@ -3125,9 +3136,11 @@ void sidecarAppCommand(const char *line)
         }
         printf("Sidecar: Atari RESET (GPIO3) %s\n", atariReset::held() ? "HELD low" : "released");
     } else if (strcmp(line, "reset") == 0) {
+        resumeFromHalt("reset");
         printf("Sidecar: resetting main\n");
         mainReset::reset();
     } else if (strcmp(line, "reboot") == 0) {
+        resumeFromHalt("reboot");
         mainSafeReboot("the console's reboot");
 #ifndef CSIM
     } else if (strcmp(line, "report") == 0) {
@@ -3155,6 +3168,7 @@ void sidecarAppCommand(const char *line)
         }
         sidecarSamplerStatus();
     } else if (strcmp(line, "update") == 0 || strncmp(line, "update ", 7) == 0) {
+        resumeFromHalt("update");
         updateStart(line[6] ? line + 7 : nullptr);
     } else if (strncmp(line, "cp ", 3) == 0) {
         char src[96], dst[96];
