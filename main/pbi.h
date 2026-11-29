@@ -24,6 +24,7 @@ struct __attribute__((packed)) PbiIocb {
 };
 
 int handlePbiRequestCold(PbiIocb *pbiRequest);   // flash: the bus detached
+void stackWaitTraceReport();   // cold: the exit report, after a -3 stackprog timeout
 extern int haltLineDetected;            // -1 untested, 0 no, 1 yes
 #ifdef ATARI800_SIM
 extern "C" CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest);

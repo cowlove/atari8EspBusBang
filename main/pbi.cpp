@@ -112,8 +112,77 @@ static inline void coldCore1Stall() {}
 static inline void coldCore1Release() {}
 #endif
 
-struct ScopedInterruptEnable { 
-    // TODO: make re-entrant: only perform enable-interrupts step if interrupts are 
+// Where the 6502 is around a cold section's re-attach, for a -3 stackprog
+// timeout's report (stackWaitTraceReport(), from the exit report): the read
+// ring's last 64 entries just before enableBus() (core 1 released and
+// settled, the bus still detached: the 6502 on its own memory, in the stack
+// loop if all is well), the first 64 the stack wait scans after the
+// re-attach, and the last 64 reads and 16 writes at the timeout. Raw
+// GPIO_IN words in .bss (internal DRAM), copied with plain loads and stores:
+// hot-safe. Added 2026-11-29 for .4's (130XE, board v2, Sidecar) wedges
+// after D1's first-use open with core 1 stalled through the cold section.
+struct StackWaitTrace {
+    static constexpr int kN = 64, kWr = 16;
+    uint32_t pre[kN], post[kN], last[kN], lastWr[kWr];
+    unsigned preReads;     // read entries in the settle (release to enableBus())
+    int preSection;        // unmapCount of the cold section pre[] is from
+    int waitSection;       // unmapCount when the stack wait began
+    unsigned postN;        // entries in post[]
+    unsigned seen;         // stack loop reads the wait had counted
+    unsigned scanned;      // read entries the wait scanned
+    bool timedOut;
+};
+static StackWaitTrace stackWaitTrace;
+
+static inline __attribute__((always_inline)) void ringSnapshot(uint32_t *dst, int n,
+        const BmonEntry *ring, unsigned head, unsigned mask) {
+    for (int k = 0; k < n; k++) dst[k] = ring[(head - n + k) & mask].r0;
+}
+
+// The settle's end, the bus still detached.
+static inline __attribute__((always_inline)) void stackWaitTraceBeforeAttach(unsigned rdAtRelease) {
+    const unsigned head = bmonRdHead;
+    stackWaitTrace.preReads = head - rdAtRelease;
+    stackWaitTrace.preSection = unmapCount;
+    ringSnapshot(stackWaitTrace.pre, StackWaitTrace::kN, bmonRdArray, head, bmonRdArraySzMask);
+}
+
+static void stackWaitTraceDump(const char *what, const uint32_t *r, int n) {
+    for (int k = 0; k < n; k += 8) {
+        LOG("STACKWAIT: %s[%02d]", what, k);
+        for (int j = k; j < k + 8 && j < n; j++)
+            LOG(" %04x%c", r0ToAddr(r[j] >> bmonR0Shift), (r[j] & bus.rw.mask) ? 'r' : 'W');
+        LOG("\n");
+    }
+}
+
+// Cold: the exit report (main.cpp), after a -3 stackprog timeout only.
+void stackWaitTraceReport() {
+    const StackWaitTrace &t = stackWaitTrace;
+    if (!t.timedOut) return;
+    auto loopReads = [](const uint32_t *r, int n) {
+        int c = 0;
+        for (int k = 0; k < n; k++) {
+            const uint16_t a = r0ToAddr(r[k] >> bmonR0Shift);
+            c += a >= 0x104 && a <= 0x106;
+        }
+        return c;
+    };
+    LOG("STACKWAIT: the timed-out wait began after cold section %d; pre[] is from cold section %d "
+        "(core 1 %s through it): %u read entries in the settle, %d of the last %d at $0104-$0106\n",
+        t.waitSection, t.preSection, COLD_CORE1_STALL ? "stalled" : "running", t.preReads,
+        loopReads(t.pre, StackWaitTrace::kN), StackWaitTrace::kN);
+    LOG("STACKWAIT: after the re-attach the wait scanned %u read entries, %u stack loop fetches counted; "
+        "of its first %u, %d at $0104-$0106; of the last %d at the timeout, %d\n", t.scanned, t.seen,
+        t.postN, loopReads(t.post, t.postN), StackWaitTrace::kN, loopReads(t.last, StackWaitTrace::kN));
+    stackWaitTraceDump("pre", t.pre, StackWaitTrace::kN);
+    stackWaitTraceDump("post", t.post, t.postN);
+    stackWaitTraceDump("last", t.last, StackWaitTrace::kN);
+    stackWaitTraceDump("lastWr", t.lastWr, StackWaitTrace::kWr);
+}
+
+struct ScopedInterruptEnable {
+    // TODO: make re-entrant: only perform enable-interrupts step if interrupts are
     // currently masked, keep state and only disable interrupts in destructor if we
     // enabled them in the constructor
     uint32_t oldint;
@@ -127,14 +196,16 @@ struct ScopedInterruptEnable {
         portENABLE_INTERRUPTS();
         yield();
     }
-    inline ~ScopedInterruptEnable() {
+    inline __attribute__((always_inline)) ~ScopedInterruptEnable() {
         yield();
         portDISABLE_INTERRUPTS();
         //ASM("rsil %0, 15" : "=r"(oldint) : : );
         disableCore0WDT();
         hotCacheSuspend();   // HOT_CACHE_TRAP: hot again from the re-attach
         coldCore1Release();
-        busyWait6502Ticks(5000); // wait for core1 to stabilize again 
+        const unsigned rdAtRelease = bmonRdHead;
+        busyWait6502Ticks(5000); // wait for core1 to stabilize again
+        stackWaitTraceBeforeAttach(rdAtRelease);
         enableBus();
     }
 };
@@ -1394,6 +1465,9 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
         const uint32_t startTsc = XTHAL_GET_CCOUNT();
         int seen = 0;
         bmonRdTail = bmonRdHead;
+        stackWaitTrace.waitSection = unmapCount;
+        stackWaitTrace.postN = 0;
+        stackWaitTrace.scanned = 0;
         while (seen < kStackLoopReads) {
             CSIM_HOOK();
             bmonTail = bmonHead;   // writes: none expected, none matter
@@ -1405,10 +1479,16 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
             const unsigned int head = bmonRdHead;
             if (head - bmonRdTail > bmonRdArraySz) bmonRdTail = head - bmonRdArraySz;   // lapped
             for (; bmonRdTail != head && seen < kStackLoopReads; bmonRdTail++) {
-                const uint32_t r0 = bmonRdArray[bmonRdTail & bmonRdArraySzMask].r0 >> bmonR0Shift;
-                seen += r0ToAddr(r0) == stackLoop;
+                const uint32_t raw = bmonRdArray[bmonRdTail & bmonRdArraySzMask].r0;
+                if (stackWaitTrace.postN < StackWaitTrace::kN) stackWaitTrace.post[stackWaitTrace.postN++] = raw;
+                stackWaitTrace.scanned++;
+                seen += r0ToAddr(raw >> bmonR0Shift) == stackLoop;
             }
             if (XTHAL_GET_CCOUNT() - startTsc > sprogTimeout) {
+                stackWaitTrace.seen = seen;
+                ringSnapshot(stackWaitTrace.last, StackWaitTrace::kN, bmonRdArray, bmonRdHead, bmonRdArraySzMask);
+                ringSnapshot(stackWaitTrace.lastWr, StackWaitTrace::kWr, bmonArray, bmonHead, bmonArraySzMask);
+                stackWaitTrace.timedOut = true;
                 CORE0_EXIT_HOT(1, "-3 stackprog timeout");
                 return; // main loop will exit
             }

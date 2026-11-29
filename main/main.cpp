@@ -2857,6 +2857,7 @@ void IFLASH_ATTR threadFunc(void *) {
     LOG("SUMMARY %-10.2f/%d e%d i%d d%d %s\n", millis()/1000.0, config.runSec, memReadErrors, 
         pbiInterruptCount, ioCount, exitReason.c_str());
     LOG("PBI requests caught by the poll, not bmon: %d\n", pbiPollCatches);
+    stackWaitTraceReport();   // a -3 stackprog timeout's rings (pbi.cpp)
 #ifdef FAKE_SIO
     LOG("FAKE_SIO: %d requests dispatched by the fake trigger (core0_fakeSioTick())\n", fakeSioTriggers);
     fakeSioReport();
