@@ -130,6 +130,7 @@ enum class SidecarMountStatus : uint8_t {
     Mounted = 0,      // Sio::mount() succeeded (or the diskSpec was empty: unmounted)
     Failed = 1,       // Sio::mount() failed; the Sidecar's log says why
     BadRequest = 2,   // unit out of range, or no NUL in data
+    NotFound = 3,     // a bare name (Sio::isBareName()) not on the Sidecar: main looks in its own storage
 };
 
 // Objects a side can offer for reading (ReadVersion/ReadChunk): a constant
@@ -796,7 +797,8 @@ public:
     // mounted it; otherwise false, with a message printed. Needs probe()
     // first. Not for the bus-time paths: it builds the command from a
     // std::string.
-    bool mount(int unitId, const std::string &diskSpec, uint32_t timeoutUs = 10000000);
+    // *notFound (if given): the Sidecar hasn't the bare name (NotFound).
+    bool mount(int unitId, const std::string &diskSpec, uint32_t timeoutUs = 10000000, bool *notFound = nullptr);
 
 private:
     bool present_ = false;

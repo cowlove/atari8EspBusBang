@@ -470,32 +470,40 @@ DRAM_ATTR uint32_t lastVblankTsc = 0;
 
 DRAM_ATTR Sio sio;
 
+// The configuration's drives (sio.h's diskSpecs). Where each goes:
+//   "sidecar!<spec>"   the Sidecar, as written
+//   "smb://..."        the Sidecar (main mounts no SMB itself)
+//   a bare name        ("d1.atr.gz", Sio::isBareName()): the Sidecar's SD
+//                      card, then its spiffs; not there (NotFound), main's
+//                      own /spiffs
+//   anything else      main's own ("/x.atr", "proc:", csim's "./x.atr")
 void mountDiskSpecs(const std::string (&diskSpecs)[Sio::kDrives])
 {
     static constexpr std::string_view kSidecarPrefix = "sidecar!";
     for (int d = 0; d < Sio::kDrives; d++) {
         const std::string &ds = diskSpecs[d];
-        if (!ds.starts_with(kSidecarPrefix)) {
-#if !CONFIG_A8BB_WIFI
-            // No network stack without WiFi (A8BB_WIFI): libsmb2 crashed main
-            // at boot (.6, SDX_AUTO's D4). Leave the drive empty.
-            if (ds.starts_with("smb:")) {
-                sio.unmount(d);
-                LOG("D%d: '%s': no WiFi in this build (A8BB_WIFI); not mounted\n", d + 1, ds.c_str());
-                continue;
-            }
-#endif
+        const bool bare = Sio::isBareName(ds);
+        std::string sidecarSpec;
+        if (ds.starts_with(kSidecarPrefix)) {
+            sidecarSpec = ds.substr(kSidecarPrefix.size());
+        } else if (ds.starts_with("smb:") || bare) {
+            sidecarSpec = ds;
+        } else {
             sio.mount(d, ds);
             continue;
         }
-        sio.unmount(d);   // the drive is the Sidecar's; nothing local
-        const std::string sidecarSpec = ds.substr(kSidecarPrefix.size());
+        sio.unmount(d);   // the drive is the Sidecar's, unless a bare name isn't there
 #if A8BB_SIDECAR
-        sidecarHost.mount(d + 1, sidecarSpec);
+        bool notFound = false;
+        if (sidecarHost.mount(d + 1, sidecarSpec, &notFound) || !bare || !notFound) continue;
 #else
-        LOG("D%d: '%s': no Sidecar in this build (A8BB_SIDECAR)\n", d + 1,
-               sidecarSpec.c_str());
+        if (!bare) {
+            LOG("D%d: '%s': no Sidecar in this build (A8BB_SIDECAR)\n", d + 1, sidecarSpec.c_str());
+            continue;
+        }
 #endif
+        // A bare name the Sidecar hasn't (or no Sidecar): main's own storage.
+        if (sio.mount(d, ds)) LOG("D%d: '%s': main's own %s\n", d + 1, ds.c_str(), sio.resolve(ds.substr(0, ds.find(','))).c_str());
     }
 }
 
@@ -3315,6 +3323,21 @@ IRAM_ATTR void sidecarSystemFlags(uint32_t set, uint32_t clear)
 void openCartImage(const std::string &spec)
 {
     static constexpr std::string_view kSidecarPrefix = "sidecar!";
+#if A8BB_SIDECAR
+    // A bare name ("SDX450_maxflash1.car.gz"): the Sidecar's SD card, then
+    // its spiffs (its file server resolves it so), else main's own.
+    if (Sio::isBareName(spec)) {
+        uint8_t *data = nullptr;
+        size_t size = 0;
+        if (sidecarHost.fetchFile(spec, 1024 * 1024, &data, &size)) {
+            LOG("cartImage '%s': from the Sidecar\n", spec.c_str());
+            atariCart.openImage(spec.c_str(), data, size);
+            heap_caps_free(data);
+            return;
+        }
+        LOG("cartImage '%s': not on the Sidecar; main's own\n", spec.c_str());
+    }
+#endif
     if (spec.starts_with(kSidecarPrefix)) {
         const std::string path = spec.substr(kSidecarPrefix.size());
 #if A8BB_SIDECAR

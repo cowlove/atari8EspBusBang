@@ -443,7 +443,7 @@ esp_err_t putHandler(httpd_req_t *req)
     FILE *out = nullptr;
     // The upload goes to a short name beside the file, then is renamed over
     // it: "<path>.part" broke SPIFFS' 31-character limit on a whole path
-    // (/config/SDX_AUTO_STANDALONE.cfg.part). One request at a time, so one
+    // (/config/HELLO_CART_FAKECIO.cfg.part). One request at a time, so one
     // name per directory does.
     const size_t slash = spec.path.rfind('/');
     const std::string part = (slash == std::string::npos ? std::string() : spec.path.substr(0, slash)) + "/.put";

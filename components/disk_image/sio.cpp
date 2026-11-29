@@ -40,9 +40,33 @@ std::string join(const std::string &root, const std::string &path)
 
 }  // namespace
 
+bool Sio::isBareName(const std::string &spec)
+{
+    const std::string path = spec.substr(0, spec.find(','));
+    return !path.empty() && path[0] != '/' && path[0] != '.' && path.find(':') == std::string::npos &&
+           path.find('!') == std::string::npos;
+}
+
+bool Sio::findBare(const std::string &path, std::string *full) const
+{
+    for (const std::string &root : bareRoots_) {
+        const std::string f = join(root, path);
+        struct stat info;
+        if (stat(f.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
+            if (full) *full = f;
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string Sio::resolve(const std::string &path) const
 {
     if (path.empty()) return path;   // "no file" stays that way
+    if (!bareRoots_.empty() && isBareName(path)) {
+        std::string full;
+        return findBare(path, &full) ? full : join(bareRoots_.front(), path);
+    }
     for (const std::string &root : roots_) {
         const std::string full = join(root, path);
         struct stat info;

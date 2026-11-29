@@ -929,7 +929,7 @@ bool Sidecar::pollDiagnostic()
     });
 }
 
-bool Sidecar::mount(int unitId, const std::string &diskSpec, uint32_t timeoutUs)
+bool Sidecar::mount(int unitId, const std::string &diskSpec, uint32_t timeoutUs, bool *notFound)
 {
     if (!present_) {
         LOG("Sidecar: D%d: '%s': no Sidecar present\n", unitId, diskSpec.c_str());
@@ -955,7 +955,11 @@ bool Sidecar::mount(int unitId, const std::string &diskSpec, uint32_t timeoutUs)
                diskSpec.c_str());
         return false;
     }
+    if (notFound) *notFound = response.header.status == static_cast<uint8_t>(SidecarMountStatus::NotFound);
     switch (static_cast<SidecarMountStatus>(response.header.status)) {
+    case SidecarMountStatus::NotFound:
+        LOG("Sidecar: D%d: '%s': not on the Sidecar\n", unitId, diskSpec.c_str());
+        return false;
     case SidecarMountStatus::Mounted:
         LOG("Sidecar: D%d: '%s' mounted on the Sidecar\n", unitId, diskSpec.c_str());
         return true;

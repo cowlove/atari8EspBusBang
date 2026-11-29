@@ -29,7 +29,7 @@ public:
     // Mount diskSpec in the Sidecar's drive unitId (1 = D1:) and track the
     // result: the unit counts as the Sidecar's only if the Sidecar reports it
     // mounted (not for an empty diskSpec, which unmounts, or any failure).
-    bool mount(int unitId, const std::string &diskSpec);
+    bool mount(int unitId, const std::string &diskSpec, bool *notFound = nullptr);
 
     // Fetch a whole file from the Sidecar's storage (its path as the
     // Sidecar resolves it, as for "sidecar!" diskSpecs) into a new buffer

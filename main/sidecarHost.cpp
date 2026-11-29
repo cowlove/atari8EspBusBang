@@ -300,9 +300,9 @@ bool SidecarHost::fetchFile(const std::string &path, size_t maxSize, uint8_t **d
     return true;
 }
 
-bool SidecarHost::mount(int unitId, const std::string &diskSpec)
+bool SidecarHost::mount(int unitId, const std::string &diskSpec, bool *notFound)
 {
-    const bool mounted = sidecar_.mount(unitId, diskSpec);
+    const bool mounted = sidecar_.mount(unitId, diskSpec, 10000000, notFound);
     if (unitId >= 0 && unitId < 32) {
         const uint32_t bit = 1u << unitId;
         if (mounted && !diskSpec.empty()) {

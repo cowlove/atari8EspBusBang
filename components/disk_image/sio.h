@@ -20,6 +20,12 @@
 //   "proc:"                       DOS disk of function files; needs
 //                                 setProcFsNodes()
 //   "/name.img"                   raw hard-disk image (csim only)
+//   "name.atr[.gz]"               a bare name (no leading '/' or '.', no
+//                                 "scheme:"): looked for in the app's
+//                                 bare-name roots (setBareRoots(): the
+//                                 Sidecar's /sd, then /spiffs), else its
+//                                 roots; main asks the Sidecar first, then
+//                                 its own /spiffs (main.cpp mountDiskSpecs())
 //   ""                            empty drive
 // Mount options follow the path, comma-separated: "/sd/name.atr,direct".
 //   direct                        a plain .atr is read and written in place
@@ -85,7 +91,17 @@ public:
     void setRoots(std::vector<std::string> roots) { roots_ = std::move(roots); }
     const std::vector<std::string> &roots() const { return roots_; }
     // path under the first root where it exists, or under the first root.
+    // A bare name (isBareName()) with bare-name roots set: under the first
+    // of those where it exists, else the first of them (not there).
     std::string resolve(const std::string &path) const;
+    // Where a bare name is searched, in order (default none: the roots).
+    void setBareRoots(std::vector<std::string> roots) { bareRoots_ = std::move(roots); }
+    // True with *full set if the bare name is under one of them.
+    bool findBare(const std::string &path, std::string *full) const;
+    // A diskSpec's or cartridge's path (before any ",option") that is a
+    // bare name: not empty, no leading '/' or '.', no ':' ("proc:",
+    // "smb://", "spiffs:", "sidecar!" all have one or the other).
+    static bool isBareName(const std::string &spec);
 
 private:
 #ifdef CSIM
@@ -93,6 +109,7 @@ private:
 #else
     std::vector<std::string> roots_ = {"/spiffs", ""};
 #endif
+    std::vector<std::string> bareRoots_;
     bool network_ = false;
     const std::vector<ProcFsFile> *procFsNodes_ = nullptr;
     DiskImage *disks_[kDrives] = {};

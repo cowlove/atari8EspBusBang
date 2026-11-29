@@ -705,13 +705,22 @@ protected:
             memchr(spec, 0, sizeof(command.data)) == nullptr) {
             status = SidecarMountStatus::BadRequest;
         } else {
-            status = sio.mount(unit - 1, spec) ? SidecarMountStatus::Mounted
-                                               : SidecarMountStatus::Failed;
+            std::string found;
+            if (Sio::isBareName(spec) && !sio.findBare(std::string(spec).substr(0, std::string(spec).find(',')), &found)) {
+                // A bare name not here (not on /sd, not on /spiffs): main
+                // looks in its own storage. The drive is left empty.
+                sio.unmount(unit - 1);
+                status = SidecarMountStatus::NotFound;
+            } else {
+                status = sio.mount(unit - 1, spec) ? SidecarMountStatus::Mounted : SidecarMountStatus::Failed;
+                if (!found.empty()) printf("Sidecar mount: D%d: '%s' is %s\n", unit, spec, found.c_str());
+            }
         }
         printf("Sidecar mount: D%d: '%.*s': %s\n", unit, (int)sizeof(command.data), spec,
-               status == SidecarMountStatus::Mounted  ? "mounted"
-               : status == SidecarMountStatus::Failed ? "failed"
-                                                      : "bad request");
+               status == SidecarMountStatus::Mounted    ? "mounted"
+               : status == SidecarMountStatus::Failed   ? "failed"
+               : status == SidecarMountStatus::NotFound ? "not here (main looks in its own)"
+                                                        : "bad request");
         response.header.status = static_cast<uint8_t>(status);
     }
 
@@ -3430,7 +3439,15 @@ void sidecarAppBegin()
         std::vector<std::string> roots{root ? root : "./webfs"};
         for (const std::string &r : sio.roots()) roots.push_back(r);
         sio.setRoots(roots);
+        // Bare names: the web root's sd/ and spiffs/ only, as on the board
+        // (the repo's spiffs/ is main's storage in csim: what isn't here,
+        // main finds there).
+        sio.setBareRoots({ roots[0] + "/sd", roots[0] + "/spiffs" });
     }
+#else
+    // Bare names (Sio::isBareName(): "d1.atr.gz"): the SD card, then spiffs;
+    // what isn't on either, main looks for in its own spiffs.
+    sio.setBareRoots({ "/sd", "/spiffs" });
 #endif
     sio.setNetworkUp(sidecarNetUp);   // smb: mounts: WiFi with the profile's settings
     telnetStream.init(static_cast<uint8_t>(SidecarChannel::Telnet), telnetRx, kTelnetRxBytes, telnetTx,

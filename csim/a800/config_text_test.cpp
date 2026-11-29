@@ -127,7 +127,7 @@ int main() {
         BootConfigChoice c2;
         CHECK(bootConfigFiles::choose(dir, out, c2) && c2.name == "CHILD" && c2.how == "default", "default: %s %s",
               c2.name.c_str(), c2.how.c_str());
-        CHECK(out.diskSpec[0] == "/conan1.atr.gz" && out.diskSpec[2] == "/mine.atr" && out.diskSpec[3] == "/child.atr",
+        CHECK(out.diskSpec[0] == "conan1.atr.gz" && out.diskSpec[2] == "/mine.atr" && out.diskSpec[3] == "/child.atr",
               "CHILD's chain: %s %s %s", out.diskSpec[0].c_str(), out.diskSpec[2].c_str(), out.diskSpec[3].c_str());
         CHECK(c2.errors.size() == 1 && c2.errors[0].line == 3, "CHILD's BOGUS: %d errors", (int)c2.errors.size());
         for (auto &er : c2.errors) printf("  (expected) line %d: %s\n", er.line, er.msg.c_str());
