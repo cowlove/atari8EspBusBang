@@ -1663,12 +1663,18 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
             } else if (lastWrite == _0xd1ff) {
                 mmuOnChange();
             }
-            bmonTail = bmonHead;
             // Don't know why it hangs without this wait (it was
             // bmonWaitCycles(2), 2 bus cycles counted in bmon). Still very
             // much the case on both 130XE and 600XL.
             //busyWait6502Ticks(2);
+            // The backlog is dropped only with a halt line: the 6502 is
+            // halted at this write, so nothing after it is lost (and
+            // resume6502() drops it again). Without one (the 130XEs) the
+            // 6502 runs on, and dropping the backlog lost its real writes:
+            // PBI request triggers (caught only by core0Loop()'s poll,
+            // ~50 ms late), $D301/$D1FF writes (2026-11-29, .4).
             if (config.haltAvailable) {
+                bmonTail = bmonHead;
                 haltCount++;
                 resume6502();
             }
