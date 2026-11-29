@@ -144,6 +144,7 @@ console_cmd() {
 # The boot configurations: the repo's are the only source (no built-in
 # profiles), so the Sidecar gets each one that differs.
 cfg_sent=0
+cfg_failed=0
 for cfg in spiffs/config/*.cfg; do
 	name="$(basename "${cfg}")"
 	want_sha="$(sha256sum "${cfg}" | cut -c1-64)"
@@ -151,12 +152,16 @@ for cfg in spiffs/config/*.cfg; do
 	[[ "${have}" == *"\"sha256\": *\"${want_sha}\""* || "${have}" == *"\"sha256\":\"${want_sha}\""* ]] && continue
 	if ! reply="$(curl -sS --fail-with-body -m 30 --data-binary "@${cfg}" "${NET_URL}/files/put?p=/spiffs/config/${name}" 2>&1)" ||
 		[[ "${reply}" != *"\"sha256\":\"${want_sha}\""* ]]; then
-		printf -- '-net: config %s: upload failed: %s\n' "${name}" "${reply}" >&2
-		exit 4
+		# Not fatal: a Sidecar app from before 2026-11-29 uploads to
+		# <path>.part, past SPIFFS' 31-character path for the longer names;
+		# the update below installs one that doesn't, and the next run sends them.
+		printf -- '-net: config %s: upload failed (sent next run): %s\n' "${name}" "${reply}" >&2
+		cfg_failed=$((cfg_failed + 1))
+		continue
 	fi
 	cfg_sent=$((cfg_sent + 1))
 done
-printf -- '-net: boot configurations: %d of %d sent to /spiffs/config\n' "${cfg_sent}" "$(ls spiffs/config/*.cfg | wc -l)"
+printf -- '-net: boot configurations: %d of %d sent to /spiffs/config, %d failed\n' "${cfg_sent}" "$(ls spiffs/config/*.cfg | wc -l)" "${cfg_failed}"
 console_cmd "config reselect" || { printf -- '-net: config reselect was refused\n' >&2; exit 4; }
 
 # 3. The update (main, then the Sidecar).
