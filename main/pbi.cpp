@@ -209,9 +209,14 @@ void stackWaitTraceReport() {
 // histograms (extSel_ edges on reads and writes, R/W...) show the detached
 // bus alone, D1's first-use open (.4's wedges: cold section 5) among them.
 // Each mark is a SystemControl round trip over the link, cold, interrupts on.
+// -DCOLD_SAMPLE_SECTIONS=<n>: how many (0: none; .4's stalled wedges stopped
+// when these went in, 2026-11-29: 0 is the A/B arm without them).
+#ifndef COLD_SAMPLE_SECTIONS
+#define COLD_SAMPLE_SECTIONS 8
+#endif
 #if A8BB_SIDECAR
 void sidecarSampling(SidecarSampleAction action, uint8_t category);   // main.cpp
-static constexpr int kColdSampleSections = 8;
+static constexpr int kColdSampleSections = COLD_SAMPLE_SECTIONS;
 static inline __attribute__((always_inline)) void coldSamplerPeriod(bool start) {
     if (unmapCount <= kColdSampleSections)
         sidecarSampling(SidecarSampleAction::Start, start ? (COLD_CORE1_STALL ? 11 : 12) : 0);
