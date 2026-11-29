@@ -59,3 +59,17 @@ bool sidecarScreenshotLatest(std::string *text, uint32_t *seq);
 // Any task.
 std::string sidecarConfigDir();
 bool sidecarBootConfigName(std::string *name);
+
+// The QUICK PICK page's list (sidecarApp.cpp, "quickpick"): every
+// cartridge and disk image on the Sidecar's storage (/sd, /spiffs; csim:
+// under CSIM_WEB_ROOT), by name (the file's, its suffix off), A-Z, case
+// ignored. kind: 'd' disk, 'c' cartridge; setSize: the disks a pick of it
+// mounts (a "<stem>1" with its "<stem>2"...; else 1). Any task (file
+// reads only: the web server's, as its file API).
+#include <vector>
+struct QuickPickItem {
+    std::string name, path;
+    char kind;
+    int setSize;
+};
+std::vector<QuickPickItem> sidecarQuickPickList();

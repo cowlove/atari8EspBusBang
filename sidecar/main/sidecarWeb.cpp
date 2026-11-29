@@ -37,6 +37,12 @@
 //   GET  /config/text?n=<name>    the file, or a built-in profile written out
 //   POST /config/check            the body parsed as a boot would:
 //                                 {"ok": bool, "errors": [{"line", "msg"}]}
+//   GET  /quickpick               every cartridge and disk image, by name (a
+//                                 page): type to narrow, arrows or a click
+//                                 to choose, BOOT NOW (or RETURN) posts
+//                                 "quickpick <path>": no confirmation
+//   GET  /quickpick/list          {"items":[{"n": name, "p": path, "k": "c"|"d",
+//                                 "set": disks a pick mounts}]}, A-Z
 //   POST /debug/abort             the Sidecar panics on purpose: a core dump
 //                                 of every task (a hung one's backtrace), then
 //                                 it reboots (not in csim)
@@ -225,8 +231,9 @@ struct MainClaim {
     "<link rel=\"icon\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>" \
     "<rect x='1' y='9' width='5' height='2.4' rx='.6' fill='%236e6e73'/><rect x='1' y='14.8' width='5' height='2.4' rx='.6' fill='%236e6e73'/><rect x='1' y='20.6' width='5' height='2.4' rx='.6' fill='%236e6e73'/><rect x='26' y='9' width='5' height='2.4' rx='.6' fill='%236e6e73'/><rect x='26' y='14.8' width='5' height='2.4' rx='.6' fill='%236e6e73'/><rect x='26' y='20.6' width='5' height='2.4' rx='.6' fill='%236e6e73'/><rect x='5' y='4' width='22' height='24' rx='3.5' fill='%231d1d1f'/><rect x='8' y='9' width='16' height='3' fill='%23f04e23'/><rect x='8' y='13' width='16' height='3' fill='%23f7a21b'/><rect x='8' y='17' width='16' height='3' fill='%232bb673'/><rect x='8' y='21' width='16' height='3' fill='%232a8fd6'/><path d='M18.5 5.5 11 17h4.6l-2.6 9.5 8.5-12.6h-4.8l2.4-8.4z' fill='%23fff' stroke='%231d1d1f' stroke-width='1' stroke-linejoin='round'/>" \
     "</svg>\">"
-#define SIDECAR_MENU(files, console, screen, cfg) \
+#define SIDECAR_MENU(files, console, screen, cfg, pick) \
     "<header class=\"menu\"><span class=\"brand\">" SIDECAR_BADGE_SVG "</span>" \
+    "<a href=\"/quickpick\"" pick ">QUICK PICK</a>" \
     "<a href=\"/\"" files ">FILES</a>" \
     "<a href=\"/console\"" console ">CONSOLE</a>" \
     "<a href=\"/screen\"" screen ">SCREEN</a>" \
@@ -256,7 +263,7 @@ a{color:var(--acc);text-decoration:none}
 .up{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 )HTML" SIDECAR_MENU_CSS R"HTML(
 </style></head><body>
-)HTML" SIDECAR_MENU(SIDECAR_MENU_ON, "", "", "") R"HTML(
+)HTML" SIDECAR_MENU(SIDECAR_MENU_ON, "", "", "", "") R"HTML(
 <nav id="roots"></nav>
 <div id="path"></div>
 <div class="up"><input type="file" id="file"><button id="upb">Upload here</button></div>
@@ -527,7 +534,7 @@ button{font:inherit;padding:4px 12px;border:1px solid var(--line);border-radius:
 )HTML" SIDECAR_MENU_CSS R"HTML(
 .menu{margin-bottom:0}
 </style></head><body>
-)HTML" SIDECAR_MENU("", SIDECAR_MENU_ON, "", "") R"HTML(
+)HTML" SIDECAR_MENU("", SIDECAR_MENU_ON, "", "", "") R"HTML(
 <pre id="out"></pre>
 <form id="f"><input id="c" autocomplete="off" autofocus placeholder="command (help)"><button>Send</button></form>
 <div id="msg"></div>
@@ -584,7 +591,7 @@ canvas{display:block;max-width:100%;image-rendering:pixelated;background:#000;bo
 #msg{color:var(--mut);margin-top:8px;min-height:1.4em}#msg.bad{color:var(--bad)}
 )HTML" SIDECAR_MENU_CSS R"HTML(
 </style></head><body>
-)HTML" SIDECAR_MENU("", "", SIDECAR_MENU_ON, "") R"HTML(
+)HTML" SIDECAR_MENU("", "", SIDECAR_MENU_ON, "", "") R"HTML(
 <div class="bar"><button id="cap">Capture</button>
 <label><input type="checkbox" id="auto"> every 5 s</label>
 <label>scale <input type="range" id="scale" min="0.5" max="4" step="0.5" value="1"> <span id="sv">1x</span></label>
@@ -689,6 +696,103 @@ esp_err_t screenDataHandler(httpd_req_t *req)
     return httpd_resp_send(req, text.data(), static_cast<ssize_t>(text.size()));
 }
 
+// ---- the quick pick page: one image, booted at once ----
+
+// Every cartridge and disk image on the Sidecar's storage, one list A-Z by
+// name (sidecarQuickPickList()); a filter box narrows it as you type
+// (every word must appear), arrows or a click choose, RETURN anywhere or
+// BOOT NOW posts "quickpick <path>" (sidecarApp.cpp: QUICKPICK's settings
+// with that cartridge, or that disk and the rest of its set, made the
+// default, main rebooted). No confirmation: picking is the point.
+const char kQuickPickPage[] = R"HTML(<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sidecar quick pick</title>
+)HTML" SIDECAR_FAVICON R"HTML(
+<style>
+:root{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#d2d2d7;--acc:#0066cc;--bad:#c62828;--sel:#e8f1fc;--box:#fbfbfd}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#f2f2f7;--mut:#a1a1a6;--line:#3a3a3c;--acc:#4da3ff;--bad:#ff6b6b;--sel:#17304d;--box:#232325}}
+body{background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif;margin:0;max-width:860px;padding:16px}
+a{color:var(--acc);text-decoration:none}
+#q{width:100%;box-sizing:border-box;font:16px ui-monospace,Menlo,monospace;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--box);color:var(--fg);margin-bottom:10px}
+#q:focus{outline:none;border-color:var(--acc)}
+#list{height:60vh;min-height:200px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--box)}
+.row{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none}
+.row:hover{background:var(--sel)}
+.row.on{background:var(--sel);box-shadow:inset 3px 0 var(--acc)}
+.row .n{font:14px ui-monospace,Menlo,monospace;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .w{font-size:12px;color:var(--mut);white-space:nowrap}
+.pill{font-size:11px;font-weight:600;padding:1px 7px;border-radius:10px;border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+.pill.c{border-color:#f7a21b;color:#f7a21b}.pill.d{border-color:#2a8fd6;color:#2a8fd6}.pill.set{border-color:var(--acc);color:var(--acc)}
+.empty{padding:16px;color:var(--mut)}
+.bar{display:flex;gap:12px;align-items:center;margin-top:12px}
+#boot{font:inherit;font-weight:700;letter-spacing:.06em;padding:8px 22px;border:1px solid var(--acc);border-radius:6px;background:var(--acc);color:var(--bg);cursor:pointer}
+#boot:disabled{opacity:.4;cursor:default}
+#msg{color:var(--mut);flex:1}#msg.bad{color:var(--bad)}
+)HTML" SIDECAR_MENU_CSS R"HTML(
+</style></head><body>
+)HTML" SIDECAR_MENU("", "", "", "", SIDECAR_MENU_ON) R"HTML(
+<input id="q" placeholder="type to narrow" autocomplete="off" spellcheck="false" aria-label="filter">
+<div id="list" role="listbox" aria-label="cartridge and disk images"></div>
+<div class="bar"><button id="boot" disabled>BOOT NOW</button><span id="msg"></span></div>
+<script>
+const $=id=>document.getElementById(id);let items=[],shown=[],cur=-1;
+function msg(t,bad){$("msg").textContent=t||"";$("msg").className=bad?"bad":""}
+function where(p){return p.slice(0,p.lastIndexOf("/"))||"/"}
+function draw(){const words=$("q").value.toLowerCase().split(/\s+/).filter(w=>w);
+ const was=cur>=0?shown[cur]:null;shown=items.filter(it=>words.every(w=>it.n.toLowerCase().includes(w)));
+ const list=$("list");list.textContent="";
+ const dup={};for(const it of items)dup[it.n.toLowerCase()]=(dup[it.n.toLowerCase()]||0)+1;
+ shown.forEach((it,i)=>{const row=document.createElement("div");row.className="row";row.setAttribute("role","option");
+  const n=document.createElement("span");n.className="n";n.textContent=it.n;row.appendChild(n);
+  if(dup[it.n.toLowerCase()]>1){const w=document.createElement("span");w.className="w";w.textContent=where(it.p);row.appendChild(w)}
+  const pill=(t,c)=>{const p=document.createElement("span");p.className="pill "+c;p.textContent=t;row.appendChild(p)};
+  if(it.set>1)pill("D1-D"+it.set,"set");pill(it.k==="c"?"CART":"DISK",it.k);
+  row.title=it.p;row.onclick=()=>{choose(i);$("q").focus()};row.ondblclick=()=>{choose(i);boot()};list.appendChild(row)});
+ if(!shown.length){const e=document.createElement("div");e.className="empty";e.textContent=items.length?"nothing matches":"no cartridge or disk images on the Sidecar";list.appendChild(e)}
+ let i=was?shown.indexOf(was):-1;
+ if(words.length){const pre=shown.findIndex(it=>it.n.toLowerCase().startsWith(words[0]));if(i<0)i=pre>=0?pre:0}
+ choose(shown.length?Math.max(i,0):-1)}
+function choose(i){cur=i;const rows=$("list").querySelectorAll(".row");rows.forEach((r,k)=>r.classList.toggle("on",k===i));
+ $("boot").disabled=i<0;if(i>=0)rows[i].scrollIntoView({block:"nearest"})}
+let booting=false;
+async function boot(){if(cur<0||booting)return;const it=shown[cur];booting=true;$("boot").disabled=true;
+ try{const r=await fetch("/console/cmd",{method:"POST",body:"quickpick "+it.p});if(!r.ok)throw new Error(await r.text());
+  msg("booting "+it.n+(it.set>1?" (D1-D"+it.set+")":"")+": main restarts with it")}catch(e){msg(e.message,true)}
+ setTimeout(()=>{booting=false;$("boot").disabled=cur<0},3000)}
+$("boot").onclick=boot;$("q").oninput=draw;
+document.addEventListener("keydown",e=>{
+ if(e.key==="Enter"){e.preventDefault();boot();return}
+ const page=Math.max(1,Math.floor($("list").clientHeight/32));
+ const step={ArrowDown:1,ArrowUp:-1,PageDown:page,PageUp:-page}[e.key];
+ if(step&&shown.length){e.preventDefault();choose(Math.min(shown.length-1,Math.max(0,(cur<0?0:cur)+step)));return}
+ if(e.key==="Escape"){$("q").value="";draw();$("q").focus();return}
+ if(e.key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&document.activeElement!==$("q"))$("q").focus()});
+fetch("/quickpick/list",{cache:"no-store"}).then(async r=>{if(!r.ok)throw new Error(await r.text());items=(await r.json()).items;draw();$("q").focus()})
+ .catch(e=>msg(e.message,true));
+</script></body></html>
+)HTML";
+
+esp_err_t quickPickPageHandler(httpd_req_t *req)
+{
+    ++requests;
+    httpd_resp_set_type(req, "text/html");
+    return httpd_resp_send(req, kQuickPickPage, sizeof(kQuickPickPage) - 1);
+}
+
+esp_err_t quickPickListHandler(httpd_req_t *req)
+{
+    ++requests;
+    std::string json = "{\"items\":[";
+    bool first = true;
+    for (const QuickPickItem &it : sidecarQuickPickList()) {
+        json += std::string(first ? "" : ",") + "{\"n\":" + jsonString(it.name) + ",\"p\":" + jsonString(it.path) +
+                ",\"k\":\"" + it.kind + "\",\"set\":" + std::to_string(it.setSize) + "}";
+        first = false;
+    }
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return sendJson(req, json + "]}");
+}
+
 // ---- the config page: boot configurations ----
 
 // The boot configurations (main/sysConfig.h bootConfigFiles): the saved
@@ -729,7 +833,7 @@ button:disabled{opacity:.4;cursor:default}
 #msg{color:var(--mut);margin-top:10px;min-height:1.4em}#msg.bad{color:var(--bad)}
 )HTML" SIDECAR_MENU_CSS R"HTML(
 </style></head><body>
-)HTML" SIDECAR_MENU("", "", "", SIDECAR_MENU_ON) R"HTML(
+)HTML" SIDECAR_MENU("", "", "", SIDECAR_MENU_ON, "") R"HTML(
 <div id="now"></div>
 <div id="list" role="listbox" aria-label="boot configurations"></div>
 <div class="bar"><button class="pri" id="boot" disabled>Boot now</button><button id="def" disabled>Make default</button><button id="edit" disabled>Edit config</button></div>
@@ -1045,6 +1149,8 @@ void sidecarWebRegister(httpd_handle_t server)
         {.uri = "/config/list", .method = HTTP_GET, .handler = configListHandler, .user_ctx = nullptr},
         {.uri = "/config/text", .method = HTTP_GET, .handler = configTextHandler, .user_ctx = nullptr},
         {.uri = "/config/check", .method = HTTP_POST, .handler = configCheckHandler, .user_ctx = nullptr},
+        {.uri = "/quickpick", .method = HTTP_GET, .handler = quickPickPageHandler, .user_ctx = nullptr},
+        {.uri = "/quickpick/list", .method = HTTP_GET, .handler = quickPickListHandler, .user_ctx = nullptr},
 #ifndef CSIM
         {.uri = "/debug/abort", .method = HTTP_POST, .handler = debugAbortHandler, .user_ctx = nullptr},
         {.uri = "/debug/coredump", .method = HTTP_GET, .handler = debugCoredumpHandler, .user_ctx = nullptr},

@@ -37,7 +37,7 @@ const char *const SysConfig::builtinNames[] = {
     "SDX_CSIM_BUS", "BANKTEST", "BANKTEST_MC", "SDX_XL", "SDX_600XL", "SDX_XE128", "SDX_AUTO",
     "SDX_CSIM_BUS_AUTO", "SDX_XE192_SC", "SDX_XE192", "HELLO", "HELLO_CARTINT", "STRESS",
     "STRESS_MC", "HELLO_CART", "HELLO_CART_FAKECIO", "DOSX", "BUSA", "BASIC_DOS20", "CSIM",
-    "XDOS", "WOLFENSTEIN", "CONAN", "TBASIC", "BASIC", "JOUST", nullptr
+    "XDOS", "WOLFENSTEIN", "CONAN", "TBASIC", "BASIC", "JOUST", "QUICKPICK", nullptr
 };
 
 void SysConfig::load(string configName /*= ""*/)  {
@@ -437,6 +437,21 @@ bool SysConfig::loadBuiltin(const string &configName) {
         bootKeyboardInput = "DIR\233PAUSE 1\233";
         baseMemSz = 64 * 1024;
         interruptTicks = 0;
+
+    } else if (configName == "QUICKPICK") {
+        // The QUICK PICK page's base (the Sidecar's "quickpick" writes
+        // config/QUICKPICK_PICK.cfg: BASE=QUICKPICK, then the picked
+        // cartridge or disks): no cartridge, no disks, nothing typed, BASIC
+        // off; memory from the boot-time probe, as SDX_AUTO. A file named
+        // QUICKPICK (the CONFIG page) replaces this, for other settings.
+        baseMemSz = 64 * 1024;
+        haltAvailable = false;
+        extMemSramBanks = 0;
+        extMemConf = ExtMemLayout::NONE;
+        autoMem = true;
+        autoMinBaseRam = 2 * 1024;
+        autoMinFreeSram = 16 * 1024;
+        wdTimeoutSec = ioTimeoutSec = -1;   // a game does no I/O once loaded
 
     } else if (configName == "BASIC") { 
         diskSpec[0] = "/dos20boot.atr.gz";

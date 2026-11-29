@@ -84,6 +84,8 @@ const mainFlasher::Image kMainFirmware[] = {
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>   // strcasecmp (quick pick)
+#include <ctype.h>
 
 #ifdef CSIM
 // csim runs this app inside the host's process, so the Sidecar's HALT file
@@ -3004,6 +3006,175 @@ static void configCommand(const char *args)
     }
 }
 
+
+// ---- quick pick: one image, booted on QUICKPICK's settings ----
+// The QUICK PICK page (sidecarWeb.cpp) lists every cartridge and disk image
+// on the Sidecar's storage; a pick ("quickpick <path>", the page's BOOT NOW,
+// or typed) writes config/QUICKPICK_PICK.cfg whole: BASE=QUICKPICK (a file
+// of that name, else the built-in profile), then the cartridge (no disks)
+// or the disks (no cartridge); makes it the default (it stays until the
+// next pick or a CONFIG page choice) and reboots main into it.
+// A disk set: "<stem>1.<ext>" with "<stem>2.<ext>"... beside it (same
+// directory and suffix, consecutive, up to D8) mounts them all, D1 up;
+// any other member alone is just D1.
+namespace quickpick {
+const char *const kDiskSuffixes[] = {".atr.gz", ".atr"};
+const char *const kCartSuffixes[] = {".car.gz", ".car", ".rom.gz", ".rom"};
+constexpr const char *kPickName = "QUICKPICK_PICK";
+
+// The Sidecar path's file on this host (csim: under CSIM_WEB_ROOT).
+std::string hostPath(const std::string &p)
+{
+#ifdef CSIM
+    const char *root = getenv("CSIM_WEB_ROOT");
+    return std::string(root ? root : "./webfs") + p;
+#else
+    return p;
+#endif
+}
+bool exists(const std::string &p)
+{
+    struct stat st;
+    return stat(hostPath(p).c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+bool endsWithNoCase(const std::string &s, const char *suffix)
+{
+    const size_t n = strlen(suffix);
+    return s.size() > n && strcasecmp(s.c_str() + s.size() - n, suffix) == 0;
+}
+// The image's suffix (as written), its kind ('d' disk, 'c' cartridge, 0 neither).
+char kindOf(const std::string &name, std::string *suffix)
+{
+    for (const char *suf : kDiskSuffixes)
+        if (endsWithNoCase(name, suf)) { *suffix = name.substr(name.size() - strlen(suf)); return 'd'; }
+    for (const char *suf : kCartSuffixes)
+        if (endsWithNoCase(name, suf)) { *suffix = name.substr(name.size() - strlen(suf)); return 'c'; }
+    return 0;
+}
+// The disks a pick of this disk mounts: itself, and if it is "<stem>1",
+// "<stem>2"... while they exist (up to 8).
+std::vector<std::string> diskSet(const std::string &path)
+{
+    std::vector<std::string> set{path};
+    std::string suffix;
+    if (kindOf(path, &suffix) != 'd') return set;
+    const std::string stem = path.substr(0, path.size() - suffix.size());   // ".../Game1"
+    const size_t slash = stem.rfind('/');
+    const std::string file = stem.substr(slash == std::string::npos ? 0 : slash + 1);
+    size_t digits = file.size();
+    while (digits > 0 && isdigit((unsigned char)file[digits - 1])) digits--;
+    if (digits == 0 || file.substr(digits) != "1") return set;   // no "<stem>1" (a bare "1", "11", "21"...)
+    const std::string base = stem.substr(0, stem.size() - 1);
+    for (int k = 2; k <= 8; k++) {
+        const std::string member = base + std::to_string(k) + suffix;
+        if (!exists(member)) break;
+        set.push_back(member);
+    }
+    return set;
+}
+void scan(const std::string &dir, int depth, std::vector<QuickPickItem> &out)
+{
+    DIR *d = opendir(hostPath(dir).c_str());
+    if (!d) return;
+    std::vector<std::string> subdirs;
+    while (dirent *e = readdir(d)) {
+        const std::string n = e->d_name;
+        if (n.empty() || n[0] == '.') continue;
+        const std::string p = dir + "/" + n;
+        struct stat st;
+        if (stat(hostPath(p).c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            // Not the Sidecar's own: configurations, staged updates, cores.
+            if (depth < 4 && n != "config" && n != "update" && n != "core" && n != "main") subdirs.push_back(p);
+            continue;
+        }
+        std::string suffix;
+        const char kind = kindOf(n, &suffix);
+        // A comma would end the path in a mount spec (",direct"): not listed.
+        if (!kind || n.find(',') != std::string::npos || out.size() >= 4000) continue;
+        out.push_back({n.substr(0, n.size() - suffix.size()), p, kind, 1});
+    }
+    closedir(d);
+    for (const std::string &sub : subdirs) scan(sub, depth + 1, out);
+}
+// A config value, quoted (the text form's \" and \\).
+std::string quoted(const std::string &v)
+{
+    std::string q = "\"";
+    for (char c : v) {
+        if (c == '"' || c == '\\') q += '\\';
+        q += c;
+    }
+    return q + "\"";
+}
+}  // namespace quickpick
+
+std::vector<QuickPickItem> sidecarQuickPickList()
+{
+    std::vector<QuickPickItem> items;
+    quickpick::scan("/sd", 0, items);
+    quickpick::scan("/spiffs", 0, items);
+    for (QuickPickItem &it : items)
+        if (it.kind == 'd') it.setSize = static_cast<int>(quickpick::diskSet(it.path).size());
+    std::sort(items.begin(), items.end(), [](const QuickPickItem &a, const QuickPickItem &b) {
+        const int c = strcasecmp(a.name.c_str(), b.name.c_str());
+        return c != 0 ? c < 0 : a.path < b.path;
+    });
+    return items;
+}
+
+static void quickPickCommand(const char *arg)
+{
+    std::string path = arg ? arg : "";
+    while (!path.empty() && isspace((unsigned char)path.back())) path.pop_back();
+    while (!path.empty() && isspace((unsigned char)path.front())) path.erase(0, 1);
+    std::string suffix;
+    const char kind = quickpick::kindOf(path, &suffix);
+    if (path.empty() || path[0] != '/' || !kind) {
+        printf("Sidecar: usage: quickpick <path of a .atr/.atr.gz disk or .car/.car.gz/.rom/.rom.gz cartridge>\n");
+        return;
+    }
+    if (path.find(',') != std::string::npos || !quickpick::exists(path)) {
+        printf("Sidecar: quickpick: %s: %s\n", path.c_str(),
+               path.find(',') != std::string::npos ? "a comma can't be in a mount spec" : "no such file");
+        return;
+    }
+    const std::vector<std::string> disks =
+        kind == 'd' ? quickpick::diskSet(path) : std::vector<std::string>{};
+    std::string text = "# Written by quick pick (the QUICK PICK page, or the console's \"quickpick\"),\n"
+                       "# whole, at every pick: QUICKPICK's settings with this image.\n"
+                       "BASE=QUICKPICK\n";
+    text += "CART=" + quickpick::quoted(kind == 'c' ? "sidecar!" + path : "") + "\n";
+    for (size_t d = 0; d < 8; d++)
+        text += "D" + std::to_string(d + 1) + "=" + quickpick::quoted(d < disks.size() ? "sidecar!" + disks[d] : "") + "\n";
+    const std::string dir = sidecarConfigDir();
+    const std::string file = dir + "/" + quickpick::kPickName + bootConfigFiles::kSuffix;
+    FILE *f = fopen(file.c_str(), "w");
+    const bool wrote = f && fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (f) fclose(f);
+    if (!wrote) {
+        printf("Sidecar: quickpick: couldn't write %s\n", file.c_str());
+        return;
+    }
+    AtariConfig check;
+    std::vector<AtariConfig::Error> errors;
+    const bool ok = bootConfigFiles::load(dir, quickpick::kPickName, check, &errors);
+    for (const auto &e : errors) printf("Sidecar: quickpick: %s line %d: %s\n", quickpick::kPickName, e.line, e.msg.c_str());
+    if (!ok) return;
+    bootConfigFiles::writeName(dir + "/" + bootConfigFiles::kDefault, quickpick::kPickName);
+    bootConfigFiles::writeName(dir + "/" + bootConfigFiles::kNext, "");
+    if (kind == 'c') {
+        printf("Sidecar: quickpick: cartridge %s (no disks); booting %s\n", path.c_str(), quickpick::kPickName);
+    } else {
+        printf("Sidecar: quickpick: %s as D1", path.c_str());
+        for (size_t d = 1; d < disks.size(); d++) printf(", %s as D%u", disks[d].c_str(), (unsigned)(d + 1));
+        printf(" (no cartridge); booting %s\n", quickpick::kPickName);
+    }
+    resumeFromHalt("quickpick");
+    bootConfigChoose();
+    mainSafeReboot("quick pick");
+}
+
 void sidecarAppCommand(const char *line)
 {
     printf("Sidecar: command '%s'\n", line);
@@ -3139,6 +3310,8 @@ void sidecarAppCommand(const char *line)
         resumeFromHalt("reset");
         printf("Sidecar: resetting main\n");
         mainReset::reset();
+    } else if (strncmp(line, "quickpick", 9) == 0 && (line[9] == 0 || line[9] == ' ')) {
+        quickPickCommand(line + 9);
     } else if (strcmp(line, "reboot") == 0) {
         resumeFromHalt("reboot");
         mainSafeReboot("the console's reboot");
@@ -3238,6 +3411,17 @@ void sidecarAppBegin()
     mainFlasher::releasePins();   // the flash UART's pins (Atari D5/D6): floating until a "flash"
 #endif
     sio.setProcFsNodes(&procFsNodes);
+#ifdef CSIM
+    // The web server's storage (CSIM_WEB_ROOT: ./webfs/sd, ./webfs/spiffs)
+    // first, so a path the pages show ("/sd/x.atr", a quick pick) mounts as
+    // on the board; then the repo's spiffs/ as before.
+    {
+        const char *root = getenv("CSIM_WEB_ROOT");
+        std::vector<std::string> roots{root ? root : "./webfs"};
+        for (const std::string &r : sio.roots()) roots.push_back(r);
+        sio.setRoots(roots);
+    }
+#endif
     sio.setNetworkUp(sidecarNetUp);   // smb: mounts: WiFi with the profile's settings
     telnetStream.init(static_cast<uint8_t>(SidecarChannel::Telnet), telnetRx, kTelnetRxBytes, telnetTx,
                       kTelnetTxBytes);
