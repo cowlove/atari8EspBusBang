@@ -14,7 +14,9 @@ HW_TYPE=`pwd | sed -E 's/[^.]*//' | tr -d .`
 # 2026-11-29: HOT_CACHE_TRAP (main/hotCacheTrap.h) on every machine: both
 # caches suspended while core 0 is hot, so any flash or PSRAM access from hot
 # core 0 code panics at once with its PC.
-SOAK="-DRESET_AFTER=60 -DRESET_REPEAT=1 -DHOT_CACHE_TRAP=1"
+# 2026-11-29, later: no more safe-reboot soak (RESET_AFTER): plain 20000 s
+# runs; SOAK keeps HOT_CACHE_TRAP.
+SOAK="-DHOT_CACHE_TRAP=1"
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
@@ -23,7 +25,9 @@ case "${HW_TYPE}" in
 # RESET_AFTER is soaked.
 "1") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 "2") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;; #800XL
-"3") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 800XL
+# .3 (2026-11-29): short runs through boot.sh -net (NET_HOST from tools/config),
+# to exercise the network update and boot path.
+"3") tools/boot.sh -net -p -t 300 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 800XL
 "4") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # main board version 2 (R/W on GPIO15)
 "5") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
 "6") tools/boot.sh -sc -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
