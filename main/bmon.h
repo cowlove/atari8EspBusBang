@@ -253,6 +253,7 @@ static DRAM_ATTR BmonTrigger bmonTriggers[] = {/// XXTRIG
 extern void core0_onBmonChange();
 
 #include "mmu.h"   // Core1Hot: bmonArray, bmonHead, bmonRdArray, bmonRdHead
+#include "core0_hotspots.h"   // CORE0_HOTSPOTS_ATTR
 
 // The write ring's backlog discards (bmonTail = bmonHead), the last
 // kBmonDiscards of them, in core 0's own DRAM: which site, the entries
@@ -269,10 +270,7 @@ struct BmonDiscard {
 static constexpr unsigned kBmonDiscards = 16;
 extern BmonDiscard bmonDiscards[kBmonDiscards];
 extern unsigned bmonDiscardN;
-// A macro: bmonHead is mmu.h's, which includes this header.
-#define bmonDiscard(site, ccount) do {                                                         \
-        const unsigned bmonDiscardHead_ = bmonHead;                                            \
-        bmonDiscards[bmonDiscardN++ % kBmonDiscards] =                                         \
-            {bmonTail, bmonDiscardHead_, (uint32_t)(ccount), core0PhaseAddr, core0Phase, (uint8_t)(site)}; \
-        bmonTail = bmonDiscardHead_;                                                           \
-    } while (0)
+// One out-of-line copy among core 0's hotspots (bmon.cpp): inlined at
+// each site it pushed the hotspot section into core 1's IRAM bank.
+CORE0_HOTSPOTS_ATTR __attribute__((noinline)) void bmonDiscardRecord(uint8_t site);
+#define bmonDiscard(site, ccount) bmonDiscardRecord(site)

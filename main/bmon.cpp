@@ -5,6 +5,9 @@
 #include "bmon.h"
 #include "mmu.h"   // CORE1_HOT_BSS
 #include "esp_attr.h"
+#ifndef CSIM
+#include <xtensa/core-macros.h>   // XTHAL_GET_CCOUNT
+#endif
 
 // The rings and heads are in core1Hot (mmu.h).
 CORE1_HOT_BSS unsigned int bmonTail = 0;
@@ -17,6 +20,12 @@ uint16_t core0PhaseAddr = 0;
 BmonMaxTag bmonWrMaxTag = {}, bmonRdMaxTag = {};
 BmonDiscard bmonDiscards[kBmonDiscards] = {};
 unsigned bmonDiscardN = 0;
+CORE0_HOTSPOTS_ATTR __attribute__((noinline)) void bmonDiscardRecord(uint8_t site) {
+    const unsigned head = bmonHead;
+    bmonDiscards[bmonDiscardN++ % kBmonDiscards] =
+        {bmonTail, head, (uint32_t)XTHAL_GET_CCOUNT(), core0PhaseAddr, core0Phase, site};
+    bmonTail = head;
+}
 uint32_t bmonWrDepths[bmonDepthBuckets] = {}, bmonRdDepths[bmonDepthBuckets] = {};
 uint32_t bmonWrLastDrain = 0, bmonRdLastDrain = 0;
 #ifdef FAKE_SIO
