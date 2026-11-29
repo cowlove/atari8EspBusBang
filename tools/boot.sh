@@ -44,6 +44,9 @@ QUICK_RESET=false
 TESTPOOL=false
 NOFLASH=false
 SIDECAR_BOOT=false
+# -net's host when none follows it: NET_HOST from tools/config (or the
+# environment), else SIDECAR_HOST.
+NET_HOST_DEFAULT="${NET_HOST:-${SIDECAR_HOST:-}}"
 NET_HOST=""
 ERASE_CORE=false
 RUN_SEC=""
@@ -56,7 +59,7 @@ while (($#)); do
 		-p) TESTPOOL=true ;;
 		-t)
 			if (($# < 2)) || [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
-				printf 'Usage: %s [-q|-qq] [-p] [-sc [--erase-core] | -net <sidecar host>] [-t run_seconds] [--noflash] [idf.py args...]\n' "$0" >&2
+				printf 'Usage: %s [-q|-qq] [-p] [-sc [--erase-core] | -net [<sidecar host>] [-t run_seconds] [--noflash] [idf.py args...]\n' "$0" >&2
 				exit 2
 			fi
 			RUN_SEC="$2"
@@ -64,15 +67,19 @@ while (($#)); do
 			;;
 		--noflash) NOFLASH=true ;;
 		-sc) SIDECAR_BOOT=true ;;
-		# -net <host>: update and boot both apps through the Sidecar's web
-		# server, no USB (tools/boot_net.sh).
+		# -net [<host>]: update and boot both apps through the Sidecar's web
+		# server, no USB (tools/boot_net.sh). No host (the next argument
+		# missing or an option): NET_HOST from tools/config.
 		-net)
-			if (($# < 2)); then
-				printf -- '-net needs the Sidecar'"'"'s host name or address\n' >&2
+			if (($# >= 2)) && [[ "$2" != -* ]]; then
+				NET_HOST="$2"
+				shift
+			elif [[ -n "${NET_HOST_DEFAULT}" ]]; then
+				NET_HOST="${NET_HOST_DEFAULT}"
+			else
+				printf -- '-net needs the Sidecar'"'"'s host name or address (or NET_HOST in tools/config)\n' >&2
 				exit 2
 			fi
-			NET_HOST="$2"
-			shift
 			;;
 		# The Sidecar built with -DERASE_CORE=1: main's core dumps are erased,
 		# not fetched (bringing up a board; a core that can't be fetched).
