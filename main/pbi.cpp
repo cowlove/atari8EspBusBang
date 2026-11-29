@@ -150,8 +150,9 @@ static inline void coldCore1Release() {}
 // after D1's first-use open with core 1 stalled through the cold section.
 struct StackWaitTrace {
     static constexpr int kN = 64, kWr = 16;
-    static constexpr int kStall = 16, kRelease = 32;
+    static constexpr int kStall = 64, kRelease = 32, kCold = 64;
     uint32_t pre[kN], post[kN], last[kN], lastWr[kWr];
+    uint32_t atCold[kCold];        // the last reads as the section goes cold (still attached)
     uint32_t atStall[kStall];      // the last reads before core 1's stall (detached)
     uint32_t atRelease[kRelease];  // the first reads after its release
     unsigned atReleaseN;
@@ -167,6 +168,10 @@ struct StackWaitTrace {
     // tells in which window the 6502 left it. Of the last section.
     unsigned wrCold, wrStall, wrRelease, wrAttach;
     unsigned wrTimeout;     // and at the timeout
+    // The read ring's head when handlePbiRequestHot() began, going cold,
+    // and before the stall: reads in each window (atCold[] and atStall[]
+    // cover the last kCold and kStall of them).
+    unsigned rdReq, rdCold, rdStall;
     unsigned wrMovedSections;   // sections whose head moved (healthy: 0)
     int wrMovedFirst;       // the first such section (unmapCount)
     bool timedOut;
@@ -236,6 +241,9 @@ void stackWaitTraceReport() {
     LOG("STACKWAIT: before the stall %d of the last %d reads at $0104-$0106; after the release %d of the "
         "first %u\n", loopReads(t.atStall, StackWaitTrace::kStall), StackWaitTrace::kStall,
         loopReads(t.atRelease, t.atReleaseN), t.atReleaseN);
+    LOG("STACKWAIT: reads: %u from the request's handling to going cold, %u going cold to the stall\n",
+        t.rdCold - t.rdReq, t.rdStall - t.rdCold);
+    stackWaitTraceDump("atCold", t.atCold, StackWaitTrace::kCold);
     stackWaitTraceDump("atStall", t.atStall, StackWaitTrace::kStall);
     stackWaitTraceDump("atRelease", t.atRelease, t.atReleaseN);
     stackWaitTraceDump("pre", t.pre, StackWaitTrace::kN);
@@ -290,9 +298,12 @@ struct ScopedInterruptEnable {
     inline __attribute__((always_inline)) ScopedInterruptEnable() { 
         unmapCount++;
         stackWaitTrace.wrCold = bmonHead;
+        stackWaitTrace.rdCold = bmonRdHead;
+        ringSnapshot(stackWaitTrace.atCold, StackWaitTrace::kCold, bmonRdArray, stackWaitTrace.rdCold, bmonRdArraySzMask);
         disableBus();
         busyWait6502Ticks(20);
-        ringSnapshot(stackWaitTrace.atStall, StackWaitTrace::kStall, bmonRdArray, bmonRdHead, bmonRdArraySzMask);
+        stackWaitTrace.rdStall = bmonRdHead;
+        ringSnapshot(stackWaitTrace.atStall, StackWaitTrace::kStall, bmonRdArray, stackWaitTrace.rdStall, bmonRdArraySzMask);
         stackWaitTrace.wrStall = bmonHead;
         coldCore1Stall();   // on the transparent map now (COLD_CORE1_STALL)
         hotCacheResume();   // HOT_CACHE_TRAP: cold from here
@@ -1498,6 +1509,7 @@ extern "C" CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
 CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
 #endif
     CORE0_PHASE(PH_PBI, 0);
+    stackWaitTrace.rdReq = bmonRdHead;
 
     pbiRequest->result = 0;
     if (diskRotatePending) {   // the idle disk swap (hostSio.h)
