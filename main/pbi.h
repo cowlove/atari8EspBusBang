@@ -28,7 +28,10 @@ void stackWaitTraceReport();   // cold: the exit report, after a -3 stackprog ti
 // The cold-section variant (pbi.cpp): bit 0 core 1 running through cold
 // sections (else stalled), bit 1 without the cold instrumentation.
 // Bit 2: the bus switches' table copies paced (busSwitchPace, main.cpp).
-static constexpr uint8_t kColdAbRunning = 1, kColdAbBare = 2, kColdAbPaced = 4;
+// Bits 3 and 4: bit 1's two halves, separately (-DCOLD_AB=3): no sampler
+// marks, no post-release ring wait.
+static constexpr uint8_t kColdAbRunning = 1, kColdAbBare = 2, kColdAbPaced = 4,
+                         kColdAbNoMarks = 8, kColdAbNoRelWait = 16;
 extern uint32_t busSwitchPace;
 extern uint8_t coldAbMode;
 void coldAbSelect(unsigned boot);

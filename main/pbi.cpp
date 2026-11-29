@@ -133,13 +133,22 @@ void coldAbSelect(unsigned boot) {
     coldAbMode = x % 8;
 #if COLD_AB == 2   // the stalled variants only (0, 2, 4, 6): running never wedged
     coldAbMode &= ~kColdAbRunning;
+#elif COLD_AB == 3
+    // Stalled, each of the three suspects on or off: the sampler marks,
+    // the post-release wait (bit 1's halves) and the paced copies. .4's
+    // mode 2 wedges (2026-11-29) left the loop during the stalled D1 open
+    // or at core 1's release: which piece of the instrumentation kept
+    // mode 0 clean?
+    coldAbMode = ((x & 1) ? kColdAbNoMarks : 0) | ((x & 2) ? kColdAbNoRelWait : 0) | ((x & 4) ? kColdAbPaced : 0);
 #endif
 #endif
 #endif
     busSwitchPace = (coldAbMode & kColdAbPaced) ? 40 : 0;
-    LOG("COLD_AB: mode %u: core 1 %s through cold sections, cold instrumentation %s, bus switch copies %s%s\n",
+    LOG("COLD_AB: mode %u: core 1 %s through cold sections, sampler marks %s, release wait %s, "
+        "bus switch copies %s%s\n",
         (unsigned)coldAbMode, (coldAbMode & kColdAbRunning) ? "running" : "stalled",
-        (coldAbMode & kColdAbBare) ? "off" : "on", busSwitchPace ? "paced" : "in a burst",
+        (coldAbMode & (kColdAbBare | kColdAbNoMarks)) ? "off" : "on",
+        (coldAbMode & (kColdAbBare | kColdAbNoRelWait)) ? "off" : "on", busSwitchPace ? "paced" : "in a burst",
 #if defined(COLD_AB) && COLD_AB
         " (-DCOLD_AB: random per boot)"
 #else
@@ -254,7 +263,7 @@ static inline __attribute__((always_inline)) void ringSnapshot(uint32_t *dst, in
 // Just after core 1's release, the bus still detached: its first reads
 // (where the 6502 was while core 1 was stalled), up to 200 us of waiting.
 static inline __attribute__((always_inline)) void stackWaitTraceAtRelease(unsigned rdAtRelease) {
-    if (coldAbMode & kColdAbBare) { stackWaitTrace.atReleaseN = 0; return; }
+    if (coldAbMode & (kColdAbBare | kColdAbNoRelWait)) { stackWaitTrace.atReleaseN = 0; return; }
     const uint32_t t0 = XTHAL_GET_CCOUNT();
     while (bmonRdHead - rdAtRelease < (unsigned)StackWaitTrace::kRelease
            && XTHAL_GET_CCOUNT() - t0 < 240u * 200u) loopNezDelay(33);
@@ -390,7 +399,7 @@ void stackWaitTraceReport() {
 void sidecarSampling(SidecarSampleAction action, uint8_t category);   // main.cpp
 static constexpr int kColdSampleSections = COLD_SAMPLE_SECTIONS ? COLD_SAMPLE_SECTIONS : 8;
 static inline __attribute__((always_inline)) void coldSamplerPeriod(bool start) {
-    if (unmapCount <= kColdSampleSections && !(coldAbMode & kColdAbBare))
+    if (unmapCount <= kColdSampleSections && !(coldAbMode & (kColdAbBare | kColdAbNoMarks)))
         sidecarSampling(SidecarSampleAction::Start,
                         start ? ((coldAbMode & kColdAbRunning) ? 12 : 11) : 0);
 }
