@@ -253,3 +253,26 @@ static DRAM_ATTR BmonTrigger bmonTriggers[] = {/// XXTRIG
 extern void core0_onBmonChange();
 
 #include "mmu.h"   // Core1Hot: bmonArray, bmonHead, bmonRdArray, bmonRdHead
+
+// The write ring's backlog discards (bmonTail = bmonHead), the last
+// kBmonDiscards of them, in core 0's own DRAM: which site, the entries
+// dropped [tail, head), when (CCOUNT), and what core 0 was doing. A PBI
+// request's trigger write lost to a discard is only caught by the poll
+// (pbiPollCatches), and on .4 every wedge's run had one (2026-11-29): the
+// exit report (stackWaitTraceReport()) prints them. Hot-safe: a few stores.
+struct BmonDiscard {
+    unsigned tail, head;
+    uint32_t ccount;
+    uint16_t phaseAddr;
+    uint8_t phase, site;
+};
+static constexpr unsigned kBmonDiscards = 16;
+extern BmonDiscard bmonDiscards[kBmonDiscards];
+extern unsigned bmonDiscardN;
+// A macro: bmonHead is mmu.h's, which includes this header.
+#define bmonDiscard(site, ccount) do {                                                         \
+        const unsigned bmonDiscardHead_ = bmonHead;                                            \
+        bmonDiscards[bmonDiscardN++ % kBmonDiscards] =                                         \
+            {bmonTail, bmonDiscardHead_, (uint32_t)(ccount), core0PhaseAddr, core0Phase, (uint8_t)(site)}; \
+        bmonTail = bmonDiscardHead_;                                                           \
+    } while (0)

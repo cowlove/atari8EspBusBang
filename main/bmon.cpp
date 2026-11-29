@@ -15,6 +15,8 @@ unsigned int bmonWrHwm = 0, bmonRdHwm = 0;
 uint8_t core0Phase = PH_LOOP;
 uint16_t core0PhaseAddr = 0;
 BmonMaxTag bmonWrMaxTag = {}, bmonRdMaxTag = {};
+BmonDiscard bmonDiscards[kBmonDiscards] = {};
+unsigned bmonDiscardN = 0;
 uint32_t bmonWrDepths[bmonDepthBuckets] = {}, bmonRdDepths[bmonDepthBuckets] = {};
 uint32_t bmonWrLastDrain = 0, bmonRdLastDrain = 0;
 #ifdef FAKE_SIO

@@ -30,8 +30,11 @@
 #include "soc/dport_access.h"
 #include "soc/system_reg.h"
 #include "esp_partition.h"
+#include "esp_random.h"
+#ifndef CSIM   // SIO_FIRST_TEST 7-9's probes only (no csim stubs)
 #include "soc/assist_debug_reg.h"
 #include "soc/rtc_cntl_reg.h"
+#endif
 #include "esp_spiffs.h"
 #include "esp_mac.h"
 #include "esp_err.h"
@@ -113,14 +116,20 @@ DRAM_ATTR uint8_t coldAbMode = (COLD_CORE1_STALL ? 0 : kColdAbRunning)
                              | (COLD_SAMPLE_SECTIONS ? 0 : kColdAbBare);
 void coldAbSelect(unsigned boot) {
 #if defined(COLD_AB) && COLD_AB
+    // Random, not the boot number: a run ends at its first wedge, so by
+    // boot number the variants a run reaches first got nearly all boots.
+#ifdef CSIM
     coldAbMode = boot % 8;
+#else
+    coldAbMode = esp_random() % 8;
+#endif
 #endif
     busSwitchPace = (coldAbMode & kColdAbPaced) ? 40 : 0;
     LOG("COLD_AB: mode %u: core 1 %s through cold sections, cold instrumentation %s, bus switch copies %s%s\n",
         (unsigned)coldAbMode, (coldAbMode & kColdAbRunning) ? "running" : "stalled",
         (coldAbMode & kColdAbBare) ? "off" : "on", busSwitchPace ? "paced" : "in a burst",
 #if defined(COLD_AB) && COLD_AB
-        " (-DCOLD_AB: by soak boot)"
+        " (-DCOLD_AB: random per boot)"
 #else
         ""
 #endif
@@ -179,6 +188,24 @@ struct StackWaitTrace {
 };
 static StackWaitTrace stackWaitTrace;
 
+// The discard log (bmon.h) as it was at the last poll catch (a request
+// whose trigger write bmon's dispatch never saw), with the write ring's
+// head and the time: which discard dropped it. Hot-safe copies.
+static struct {
+    BmonDiscard d[kBmonDiscards];
+    unsigned n, head, catches;
+    uint32_t ccount;
+    int which;
+} pollCatchSnap;
+IRAM_ATTR void bmonNotePollCatch(int which) {
+    for (unsigned k = 0; k < kBmonDiscards; k++) pollCatchSnap.d[k] = bmonDiscards[k];
+    pollCatchSnap.n = bmonDiscardN;
+    pollCatchSnap.head = bmonHead;
+    pollCatchSnap.ccount = XTHAL_GET_CCOUNT();
+    pollCatchSnap.which = which;
+    pollCatchSnap.catches++;
+}
+
 static inline __attribute__((always_inline)) void ringSnapshot(uint32_t *dst, int n,
         const BmonEntry *ring, unsigned head, unsigned mask) {
     for (int k = 0; k < n; k++) dst[k] = ring[(head - n + k) & mask].r0;
@@ -219,8 +246,32 @@ static void stackWaitTraceDump(const char *what, const uint32_t *r, int n) {
 }
 
 // Cold: the exit report (main.cpp), after a -3 stackprog timeout only.
+static const char *const kDiscardSites[] = {"?", "after request 0", "after request 1", "halting page",
+    "resume6502", "request: after cold", "request: before wait", "request: wait done", "request: no wait"};
 void stackWaitTraceReport() {
     const StackWaitTrace &t = stackWaitTrace;
+    if (pollCatchSnap.catches) {
+        const auto &p = pollCatchSnap;
+        // The newest trigger write ($D830/$D840) still in the ring, if the
+        // ring hasn't moved on (a wedged 6502 writes little).
+        int trig = -1;
+        const unsigned head = bmonHead;
+        for (unsigned k = 1; k <= bmonArraySz; k++) {
+            const uint16_t a = r0ToAddr(bmonArray[(head - k) & bmonArraySzMask].r0 >> bmonR0Shift);
+            if (a == (p.which ? 0xd840 : 0xd830)) { trig = int(head - k); break; }
+        }
+        LOG("POLLCATCH: %u caught by the poll; the last: request %d, write head %u, its trigger write at %d "
+            "(now head %u); the discards before it, oldest first:\n", p.catches, p.which, p.head, trig, head);
+        for (unsigned k = 0; k < kBmonDiscards; k++) {
+            if (p.n < kBmonDiscards && k >= p.n) break;
+            const BmonDiscard &d = p.d[(p.n + k) % kBmonDiscards];
+            const bool ate = trig >= 0 && unsigned(trig) - d.tail < d.head - d.tail;
+            LOG("POLLCATCH:  %-22s tail %u head %u (%u dropped)%s, %u us before the catch, core 0 phase %u at %04x\n",
+                d.site < sizeof(kDiscardSites) / sizeof(kDiscardSites[0]) ? kDiscardSites[d.site] : "?",
+                d.tail, d.head, d.head - d.tail, ate ? " ** the trigger write **" : "",
+                (unsigned)((p.ccount - d.ccount) / 240), (unsigned)d.phase, (unsigned)d.phaseAddr);
+        }
+    }
     LOG("STACKWAIT: cold mode %u; %u cold sections had writes (first: section %d)\n", (unsigned)coldAbMode,
         t.wrMovedSections, t.wrMovedSections ? t.wrMovedFirst : 0);
     if (!t.timedOut) return;
@@ -1563,13 +1614,13 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
         pbiRequest->result |= RES_FLAG_MONITOR;
     }
 #endif
-    bmonTail = bmonHead;
+    bmonDiscard(5, XTHAL_GET_CCOUNT());
 #ifdef HALT_6502
     busyWait6502Ticks(100);
     resume6502();
     busyWait6502Ticks(5);
 #endif
-    bmonTail = bmonHead;
+    bmonDiscard(6, XTHAL_GET_CCOUNT());
     if ((pbiRequest->req & REQ_FLAG_STACKWAIT) != 0) {
         // The 6502 is in the stack program (SAFE_WAIT, pbirom.asm): the
         // request was its store at $0100. It spins on a BCS (D5-proof bytes)
@@ -1615,13 +1666,13 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
                 return; // main loop will exit
             }
         }
-        bmonTail = bmonHead;
+        bmonDiscard(7, XTHAL_GET_CCOUNT());
 #endif
         pbiRequest->req = 0;
         bmonRdTail = bmonRdHead;   // the request's reads (the driver, the stack loop): none matter
         atariRam[stackLoop] = 0x60;   // RTS over the BCS
     } else { 
-        bmonTail = bmonHead;
+        bmonDiscard(8, XTHAL_GET_CCOUNT());
         bmonRdTail = bmonRdHead;
         pbiRequest->req = 0;
     }

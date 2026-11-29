@@ -1205,7 +1205,7 @@ static void sledCaptureReport() {
 #endif
 
 IRAM_ATTR void resume6502() { 
-    bmonTail = bmonHead;    
+    bmonDiscard(4, CSIM_PEEK_CCOUNT());
     // Release halt_ for two read cycles, not a blind 15 ticks: a halting
     // write inside the old window lost its halt (the resume-halt race).
     // Core 1 applies pinReleaseMask at each cycle's P1; the read ring's
@@ -1637,10 +1637,10 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         if ((lastWrite & _0xff00) == _0xd500 && atariCart.accessD500(lastWrite)) {
         } else if (lastWrite == _0xd830 && pbiRequest[0].req != 0) {
             handlePbiRequestHot(&pbiRequest[0]);
-            bmonTail = bmonHead;
+            bmonDiscard(1, CSIM_PEEK_CCOUNT());
         } else if (lastWrite == _0xd840 && pbiRequest[1].req != 0) {
             handlePbiRequestHot(&pbiRequest[1]);
-            bmonTail = bmonHead;
+            bmonDiscard(2, CSIM_PEEK_CCOUNT());
         }
 #define RTIME8_CLOCK
 #ifdef RTIME8_CLOCK
@@ -1662,7 +1662,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
             } else if (lastWrite == _0xd1ff) {
                 mmuOnChange();
             }
-            bmonTail = bmonHead;
+            bmonDiscard(3, CSIM_PEEK_CCOUNT());
             // Don't know why it hangs without this wait (it was
             // bmonWaitCycles(2), 2 bus cycles counted in bmon). Still very
             // much the case on both 130XE and 600XL.
@@ -1999,9 +1999,11 @@ static inline __attribute__((always_inline)) IRAM_ATTR bool core0_utilityTasks()
         PbiIocb *pbiRequest = (PbiIocb *)&pbiROM[0x30];
         if (pbiRequest[0].req != 0) {
             pbiPollCatches++;
+            bmonNotePollCatch(0);
             handlePbiRequestHot(&pbiRequest[0]);
         } else if (pbiRequest[1].req != 0) {
             pbiPollCatches++;
+            bmonNotePollCatch(1);
             handlePbiRequestHot(&pbiRequest[1]);
         }
     }

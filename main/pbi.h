@@ -31,7 +31,8 @@ void stackWaitTraceReport();   // cold: the exit report, after a -3 stackprog ti
 static constexpr uint8_t kColdAbRunning = 1, kColdAbBare = 2, kColdAbPaced = 4;
 extern uint32_t busSwitchPace;
 extern uint8_t coldAbMode;
-void coldAbSelect(unsigned boot);   // setup(): logs it (-DCOLD_AB=1: by soak boot)
+void coldAbSelect(unsigned boot);
+void bmonNotePollCatch(int which);   // hot: core0Loop()'s poll caught a request (pbi.cpp)   // setup(): logs it (-DCOLD_AB=1: by soak boot)
 extern int haltLineDetected;            // -1 untested, 0 no, 1 yes
 #ifdef ATARI800_SIM
 extern "C" CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest);

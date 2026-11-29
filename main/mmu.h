@@ -174,7 +174,11 @@ struct MmuState {
         L1Block **src = (L1Block **)&b.l1Blocks[0];
         while(dest != end) {
             *(dest++) = *(src++);
+#ifdef CSIM
+            (void)pace;
+#else
             loopNezPasses(pace);
+#endif
         }
     }
     inline IRAM_ATTR void safeCopy(MmuState &b) { 
