@@ -63,3 +63,7 @@ CONFIG_ESP_COREDUMP_STACK_SIZE=1792
 # can be, leaving internal RAM to the link and SD/SPIFFS.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# The main task runs sidecarAppBegin() (the boot configuration, the link,
+# the network) and ends; IDF's 3.5 KB was too little for a BASE= chain
+# (2026-11-29). Freed when app_main() returns.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

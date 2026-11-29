@@ -33,6 +33,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sys/stat.h>
+#include <memory>
 
 namespace {
 
@@ -311,9 +312,13 @@ bool BootConfig::fromText(const char *text, std::vector<Error> *errors, BaseReso
         if (!err.empty()) { fail(lineNo, key + ": " + err); continue; }
         if (strcasecmp(key.c_str(), "BASE") == 0) {
             if (anySetting) { fail(lineNo, "BASE must be the first setting"); continue; }
-            BootConfig base;
-            if (!(resolveBase ? resolveBase : noBase)(value, base)) { fail(lineNo, "no configuration " + value); continue; }
-            *this = base;
+            // On the heap, as every BootConfig temporary here: a BASE= chain
+            // recurses (loadDepth(), loadFile(), here), and a BootConfig is
+            // big; on the stack each level cost ~2.3 KB, which overflowed
+            // the Sidecar's 3.5 KB main task at its start (2026-11-29, .3).
+            auto base = std::make_unique<BootConfig>();
+            if (!(resolveBase ? resolveBase : noBase)(value, *base)) { fail(lineNo, "no configuration " + value); continue; }
+            *this = *base;
             anySetting = true;
             continue;
         }
@@ -345,9 +350,14 @@ bool BootConfig::loadFile(const char *path, std::vector<Error> *errors, BaseReso
         return false;
     }
     string text;
-    char buf[512];
+    constexpr size_t kChunk = 512;
     size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < kMaxBytes) text.append(buf, n);
+    do {   // read straight into the string: no buffer on the stack
+        const size_t at = text.size();
+        text.resize(at + kChunk);
+        n = fread(&text[at], 1, kChunk, f);
+        text.resize(at + n);
+    } while (n > 0 && text.size() < kMaxBytes);
     fclose(f);
     if (text.size() >= kMaxBytes) {
         if (errors) errors->push_back({ 0, string(path) + ": over 16 KB" });
@@ -409,15 +419,15 @@ static bool loadDepth(const string &dir, const string &name, BootConfig &out,
         if (errors) errors->push_back({ 0, name + ": BASE= nested too deep (a loop?)" });
         return false;
     }
-    BootConfig c;
+    auto c = std::make_unique<BootConfig>();   // the heap: see fromText()'s BASE
     std::vector<BootConfig::Error> mine;
-    const bool ok = c.loadFile(path.c_str(), &mine, [&](const string &base, BootConfig &o) {
+    const bool ok = c->loadFile(path.c_str(), &mine, [&](const string &base, BootConfig &o) {
         return loadDepth(dir, base, o, errors, depth + 1);
     });
     if (errors)
         for (auto &e : mine) errors->push_back({ e.line, name + kSuffix + ": " + e.msg });
     if (!ok && !mine.empty() && mine[0].line == 0) return false;   // unreadable
-    out = c;   // the good lines, errors or not
+    out = *c;   // the good lines, errors or not
     return true;
 }
 

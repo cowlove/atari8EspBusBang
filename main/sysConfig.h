@@ -69,7 +69,7 @@ struct BootConfig {
     // The boards' environment (until 2026-11-29 EspConfig, outside the files).
     int runSec = -1;
     int startupDelayMs = 0;
-    int ioTimeoutSec = 120, wdTimeoutSec = 120;
+    int ioTimeoutSec = 120, wdTimeoutSec = -1;   // the 6502 watchdog off unless a configuration asks
     uint16_t telnetServerPort = 23;
     uint16_t httpServerPort = 80;   // the Sidecar's web server; 0: none
     bool telnetServerReadonly = false;

@@ -85,6 +85,7 @@ const mainFlasher::Image kMainFirmware[] = {
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>   // strcasecmp (quick pick)
+#include <memory>
 #include <ctype.h>
 
 #ifdef CSIM
@@ -410,7 +411,8 @@ namespace {
 // compiled into this app, else config/next (once), else config/default.
 void bootConfigChoose()
 {
-    BootConfig chosen;
+    auto chosenOnHeap = std::make_unique<BootConfig>();   // the main task's stack is small
+    BootConfig &chosen = *chosenOnHeap;
     std::string header;
     BootConfigChoice choice;
     mkdir(sidecarConfigDir().c_str(), 0755);   // (spiffs has no directories: harmless)
