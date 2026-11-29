@@ -188,6 +188,16 @@ struct StackWaitTrace {
 };
 static StackWaitTrace stackWaitTrace;
 
+// Writes the 6502 made while handlePbiRequestHot()'s stack wait spun (it
+// discarded them before 2026-11-29): the boot's first kN, the cold section
+// they came after, and the count. Healthy: none.
+static struct WaitWrites {
+    static constexpr unsigned kN = 24;
+    uint16_t addr[kN];
+    unsigned n;
+    int section;
+} waitWrites;
+
 // The discard log (bmon.h) as it was at the last poll catch (a request
 // whose trigger write bmon's dispatch never saw), with the write ring's
 // head and the time: which discard dropped it. Hot-safe copies.
@@ -250,6 +260,12 @@ static const char *const kDiscardSites[] = {"?", "after request 0", "after reque
     "resume6502", "request: after cold", "request: before wait", "request: wait done", "request: no wait"};
 void stackWaitTraceReport() {
     const StackWaitTrace &t = stackWaitTrace;
+    if (waitWrites.n) {
+        LOG("WAITWRITES: %u writes during stack waits (first after cold section %d):", waitWrites.n,
+            waitWrites.section);
+        for (unsigned k = 0; k < waitWrites.n && k < WaitWrites::kN; k++) LOG(" %04x", waitWrites.addr[k]);
+        LOG("\n");
+    }
     if (pollCatchSnap.catches) {
         const auto &p = pollCatchSnap;
         // The newest trigger write ($D830/$D840) still in the ring, if the
@@ -1642,7 +1658,20 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
         stackWaitTrace.scanned = 0;
         while (seen < kStackLoopReads) {
             CSIM_HOOK();
-            bmonTail = bmonHead;   // writes: none expected, none matter
+            {   // Writes: none expected (the 6502 spins in the stack loop).
+                // Recorded, not just dropped: the 6502's next request here
+                // means it left the loop before our RTS (an early release).
+                const unsigned h = bmonHead;
+                if (h - bmonTail > bmonArraySz) bmonTail = h - bmonArraySz;
+                for (; bmonTail != h; bmonTail++) {
+                    if (waitWrites.n < WaitWrites::kN) {
+                        if (waitWrites.n == 0) waitWrites.section = unmapCount;
+                        waitWrites.addr[waitWrites.n] =
+                            r0ToAddr(bmonArray[bmonTail & bmonArraySzMask].r0 >> bmonR0Shift);
+                    }
+                    waitWrites.n++;
+                }
+            }
             // Warning: this is a core0 ifetch hotspot, with a hand-tuned loop delay.
 #pragma GCC unroll 8
             for (int poll = 0; poll < 8 && bmonRdHead == bmonRdTail; ++poll) {
