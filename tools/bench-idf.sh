@@ -35,7 +35,8 @@ fi
 # Build in build-bench/, with its own sdkconfig: the project's sdkconfig
 # plus the overrides in sdkconfig.bench. A Kconfig change rebuilds all of
 # IDF, so keeping it apart from build/ means each build stays incremental.
-# The bench's cached -D options (BOOT_CONFIG, FAKE_CLOCK, PROFILE_*,
+# (The board boots its spiffs' config/current: BENCH, once by tools/boot.sh -bc BENCH.)
+# The bench's cached -D options (FAKE_CLOCK, PROFILE_*,
 # RUN_SEC) also stay out of build/. IDF reads SDKCONFIG_DEFAULTS only when
 # it creates the sdkconfig, so regenerate it when either source changes.
 BENCH_BUILD="$PWD/build-bench"
@@ -49,7 +50,7 @@ mkdir -p "$BENCH_BUILD"
 ./tools/updateGitH.sh
 idf.py --ccache -B "$BENCH_BUILD" -DSDKCONFIG="$BENCH_SDKCONFIG" \
     -DSDKCONFIG_DEFAULTS="$PWD/sdkconfig;$PWD/sdkconfig.bench" \
-    -DBOOT_CONFIG=\"BENCH\" "${PROFILE_ARGS[@]}" -DFAKE_CLOCK=1 -DRUN_SEC=${RUN_SEC} \
+    "${PROFILE_ARGS[@]}" -DFAKE_CLOCK=1 -DRUN_SEC=${RUN_SEC} \
     $($NO_FLASH && echo build || echo "-p ${PORT} app flash")
 echo "$BENCH_SRC_SUM" > "$BENCH_BUILD/sdkconfig.src.md5"
 if $NO_FLASH; then

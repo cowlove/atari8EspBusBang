@@ -447,26 +447,16 @@ bool load(const string &dir, const string &name, BootConfig &out, std::vector<Bo
 
 bool choose(const string &dir, BootConfig &out, BootConfigChoice &choice) {
     string name;
-    const string next = dir + "/" + kNext;
-    if (readName(next, name)) {
-        unlink(next.c_str());   // one boot only, whatever happens to it
+    if (readName(dir + "/" + kCurrent, name) && !name.empty()) {
         if (load(dir, name, out, &choice.errors)) {
             choice.name = name;
-            choice.how = "next, once";
+            choice.how = "current";
             return true;
         }
-        choice.how = "next's " + name + " didn't load; ";
-    }
-    if (readName(dir + "/" + kDefault, name)) {
-        if (load(dir, name, out, &choice.errors)) {
-            choice.name = name;
-            choice.how += "default";
-            return true;
-        }
-        choice.how += "default's " + name + " didn't load";
+        choice.how = "current's " + name + " didn't load";
         return false;
     }
-    choice.how += "none chosen";
+    choice.how = "none chosen";
     return false;
 }
 

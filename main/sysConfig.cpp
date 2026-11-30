@@ -32,15 +32,13 @@ SysConfig::SysConfig() {
 #endif
 }
 
-void SysConfig::load(string configName /*= ""*/)  {
+void SysConfig::load()  {
     // The defaults (BootConfig's members: the minimal configuration), then
     // the build's overrides. The configuration a boot runs comes from a
-    // file (spiffs/config/*.cfg, the only source since 2026-11-29): main
-    // takes it from the Sidecar, or standalone from its own files
-    // (main.cpp chooseBootConfig()); configName, -DBOOT_CONFIG, names the
-    // file to boot (else config/next, else config/default).
+    // file (spiffs/config/*.cfg, the only source since 2026-11-29), the one
+    // config/current names: main takes it from the Sidecar, or standalone
+    // from its own files (main.cpp chooseBootConfig()).
     static_cast<BootConfig &>(*this) = BootConfig();
-    bootConfig = configName;
     applyBuildOverrides();
     loaded = true;
 }

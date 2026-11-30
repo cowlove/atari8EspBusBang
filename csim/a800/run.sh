@@ -7,8 +7,9 @@ set -e
 # extended memory, so atari800 gets neither, and the default boot config
 # is one that has them. Otherwise CART picks atari800's cartridge, e.g.
 #   CART=../../spiffs/.build/stress.car BOOT_CONFIG=BANKTEST ./run.sh
-# BOOT_CONFIG= (empty) ./run.sh: none compiled in: the Sidecar chooses from webfs/spiffs/config/
-# (default, next: main/sysConfig.h bootConfigFiles).
+# BOOT_CONFIG=<NAME> (the environment, read at run time by csim's Sidecar):
+# this run's configuration. BOOT_CONFIG= (empty) ./run.sh: the Sidecar's own
+# choice, webfs/spiffs/config/current (what the CONFIG and QUICK PICK pages set).
 # DEBUG=1 ./run.sh --gdb: atari800 built -O0 -g3, its state visible in gdb.
 : ${BUS_CYCLE:=0}
 if [[ $BUS_CYCLE == 1 ]]; then

@@ -407,8 +407,9 @@ std::string sidecarConfigDir()
 }
 namespace {
 
-// Choose this boot's configuration for main: a -DBOOT_CONFIG profile
-// compiled into this app, else config/next (once), else config/default.
+// Choose this boot's configuration for main: the one config/current names
+// (csim: BOOT_CONFIG in the environment first, a run's own choice that
+// leaves the web root's files alone).
 void bootConfigChoose()
 {
     auto chosenOnHeap = std::make_unique<BootConfig>();   // the main task's stack is small
@@ -417,12 +418,15 @@ void bootConfigChoose()
     BootConfigChoice choice;
     mkdir(sidecarConfigDir().c_str(), 0755);   // (spiffs has no directories: harmless)
     bool ok;
-    if (!config.bootConfig.empty()) {
-        // -DBOOT_CONFIG: that file, whatever next and default say.
-        ok = bootConfigFiles::load(sidecarConfigDir(), config.bootConfig, chosen, &choice.errors);
-        choice.name = config.bootConfig;
-        choice.how = "-DBOOT_CONFIG";
-    } else {
+#ifdef CSIM
+    const char *forced = getenv("BOOT_CONFIG");
+    if (forced && *forced) {
+        ok = bootConfigFiles::load(sidecarConfigDir(), forced, chosen, &choice.errors);
+        choice.name = forced;
+        choice.how = "BOOT_CONFIG, csim";
+    } else
+#endif
+    {
         ok = bootConfigFiles::choose(sidecarConfigDir(), chosen, choice);
     }
     for (const auto &e : choice.errors)
@@ -2948,10 +2952,9 @@ void flashCommand(const char *rawArgs)
 //   config show [<name>]          this boot's Atari settings, or a configuration's
 //   config save <path> [<name>]   write them to a file
 //   config check <path>           read a file: its errors, then what it sets
-//   config list                   the files in config/, default, next
-//   config default <name>|none    what main boots (config/default)
-//   config next <name>            main's next boot only (config/next)
-//   config reselect               choose again now (main gets it at its next boot: "reset")
+//   config list                   the files in config/, current
+//   config current <name>|none    what main boots (config/current; none: the defaults)
+//   config reselect               choose again now (main gets it at its next boot: "reboot")
 // A <name> is config/<name>.cfg (csim: then the repo's spiffs/config). csim: paths are
 // under CSIM_WEB_ROOT (./webfs), as the web server's are.
 static void configCommand(const char *args)
@@ -2996,11 +2999,9 @@ static void configCommand(const char *args)
         fwrite(text.data(), 1, text.size(), stdout);
         printf("Sidecar: config: %s: %s\n", path, ok ? "ok" : "errors (above)");
     } else if (n >= 1 && !strcmp(verb, "list")) {
-        std::string def, next;
-        bootConfigFiles::readName(dir + "/" + bootConfigFiles::kDefault, def);
-        bootConfigFiles::readName(dir + "/" + bootConfigFiles::kNext, next);
-        printf("Sidecar: config: default %s, next %s; this boot: %s\n", def.empty() ? "(none)" : def.c_str(),
-               next.empty() ? "(none)" : next.c_str(),
+        std::string cur;
+        bootConfigFiles::readName(dir + "/" + bootConfigFiles::kCurrent, cur);
+        printf("Sidecar: config: current %s; this boot: %s\n", cur.empty() ? "(none)" : cur.c_str(),
                bootConfigText.empty() ? "(the defaults)" : bootConfigText.substr(15, bootConfigText.find('\n') - 15).c_str());
         for (const std::string &d : bootConfigFiles::searchDirs(dir)) {
             if (DIR *dd = opendir(d.c_str())) {
@@ -3013,17 +3014,17 @@ static void configCommand(const char *args)
                 closedir(dd);
             }
         }
-    } else if (n >= 2 && (!strcmp(verb, "default") || !strcmp(verb, "next"))) {
-        const bool none = !strcmp(verb, "default") && !strcmp(path, "none");
+    } else if (n >= 2 && !strcmp(verb, "current")) {
+        const bool none = !strcmp(path, "none");
         BootConfig check;
         if (!none && !loadNamed(path, check)) return;
-        const bool ok = bootConfigFiles::writeName(dir + "/" + verb, none ? "" : path);
-        printf("Sidecar: config: %s %s%s\n", verb, none ? "cleared" : path, ok ? "" : ": couldn't write it");
+        const bool ok = bootConfigFiles::writeName(dir + "/" + bootConfigFiles::kCurrent, none ? "" : path);
+        printf("Sidecar: config: current %s%s\n", none ? "cleared (the defaults)" : path, ok ? "" : ": couldn't write it");
     } else if (n >= 1 && !strcmp(verb, "reselect")) {
         bootConfigChoose();   // console commands run in the service loop already
     } else {
         printf("Sidecar: usage: config show [<name>] | save <path> [<name>] | check <path> | list | "
-               "default <name>|none | next <name> | reselect\n");
+               "current <name>|none | reselect\n");
     }
 }
 
@@ -3033,8 +3034,8 @@ static void configCommand(const char *args)
 // on the Sidecar's storage; a pick ("quickpick <path>", the page's BOOT NOW,
 // or typed) writes config/QUICKPICK_PICK.cfg whole: BASE=QUICKPICK (the
 // repo's spiffs/config/QUICKPICK.cfg, or your edit of it), then the cartridge (no disks)
-// or the disks (no cartridge); makes it the default (it stays until the
-// next pick or a CONFIG page choice) and reboots main into it.
+// or the disks (no cartridge); makes it current (it stays until the next
+// pick or a CONFIG page choice) and reboots main into it.
 // A disk set: "<stem>1.<ext>" with "<stem>2.<ext>"... beside it (same
 // directory and suffix, consecutive, up to D8) mounts them all, D1 up;
 // any other member alone is just D1.
@@ -3182,8 +3183,7 @@ static void quickPickCommand(const char *arg)
     const bool ok = bootConfigFiles::load(dir, quickpick::kPickName, check, &errors);
     for (const auto &e : errors) printf("Sidecar: quickpick: %s line %d: %s\n", quickpick::kPickName, e.line, e.msg.c_str());
     if (!ok) return;
-    bootConfigFiles::writeName(dir + "/" + bootConfigFiles::kDefault, quickpick::kPickName);
-    bootConfigFiles::writeName(dir + "/" + bootConfigFiles::kNext, "");
+    bootConfigFiles::writeName(dir + "/" + bootConfigFiles::kCurrent, quickpick::kPickName);
     if (kind == 'c') {
         printf("Sidecar: quickpick: cartridge %s (no disks); booting %s\n", path.c_str(), quickpick::kPickName);
     } else {
@@ -3482,8 +3482,7 @@ void sidecarAppBegin()
         }
     }
 #endif
-    // The network, from this app's own copy of the boot profile (main's
-    // BOOT_CONFIG: both apps build main/sysConfig.cpp).
+    // The network, from the chosen configuration (bootConfigChoose()).
     SidecarNetSettings net;
     net.wifi = config.enableWifi;
     net.mdns = config.enableMdns;

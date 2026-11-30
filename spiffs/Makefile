@@ -26,9 +26,9 @@ IMAGE_FILE_GLOBS := *.[cC][aA][rR].[gG][zZ] *.[rR][oO][mM].[gG][zZ] *.[aA][tT][r
 IMAGE_FILES := $(filter-out stress.car,$(wildcard $(IMAGE_FILE_GLOBS)))
 CONFIG_FILE := $(wildcard config.txt)
 # Boot configurations (main/sysConfig.h bootConfigFiles): config/<NAME>.cfg,
-# config/default, config/next, packed as they are. The .cfg files are tracked:
-# the repo's configurations, the only source of them (no built-in profiles);
-# default and next stay untracked (each board's own choice).
+# config/current, packed as they are. The .cfg files are tracked: the repo's
+# configurations, the only source of them (no built-in profiles); current
+# (the name of the one to boot: boot.sh -bc writes it) stays untracked.
 BOOT_CONFIG_FILES := $(wildcard config/*)
 # The fewest erased 4 KB blocks a built image may have. SPIFFS rewrites a
 # sector by writing new pages and garbage-collecting the old ones, and a fresh

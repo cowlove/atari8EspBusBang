@@ -3,14 +3,15 @@
 # for a test machine whose boards are only on the network.
 #
 #   1. Build main (the same -D args as boot.sh's) and the Sidecar app (its
-#      SIDECAR_DEFINES, main's BOOT_CONFIG), as -sc does.
+#      SIDECAR_DEFINES), as -sc does.
 #   2. Upload both images, gzipped, to the Sidecar (curl POST /files/put
 #      into NET_UPDATE_DIR, default /sd/update with an SD card, else
 #      /spiffs/update: main.bin.gz,
 #      sidecar.bin.gz), each checked by the SHA-256 the Sidecar replies;
 #      and the repo's boot configurations (spiffs/config/*.cfg) into its
 #      /spiffs/config, each one that differs (a file of the same name is
-#      replaced; default, next and other files stay), then "config
+#      replaced; other files stay), and this checkout's
+#      spiffs/config/current if it has one (boot.sh -bc); then "config
 #      reselect", so main boots the new ones.
 #   3. Its console's "update" (POST /console/cmd): main by OTA, then the
 #      Sidecar itself, which restarts and resets main; or, both already
@@ -89,9 +90,7 @@ if [[ -f sidecar/build/CMakeCache.txt ]]; then
 		fi
 	done
 fi
-boot_config="$(sed -n 's/^BOOT_CONFIG:[A-Z]*=//p' build/CMakeCache.txt)"
-printf -- '-net: BOOT_CONFIG for both apps: %s\n' "${boot_config:-(default)}"
-idf.py -C sidecar "${SIDECAR_ARGS[@]}" "-DBOOT_CONFIG=${boot_config}" --ccache build
+idf.py -C sidecar "${SIDECAR_ARGS[@]}" --ccache build
 
 # This build's app tokens (the first 4 bytes of the ELF SHA-256 in the app
 # description, offset 0xb0 of the image; little endian, as printed).
@@ -145,7 +144,11 @@ console_cmd() {
 # profiles), so the Sidecar gets each one that differs.
 cfg_sent=0
 cfg_failed=0
-for cfg in spiffs/config/*.cfg; do
+# And the checkout's current (boot.sh -bc), uploaded as a file like the
+# rest, so even a Sidecar app from before "config current" gets it.
+cfg_files=(spiffs/config/*.cfg)
+[[ -f spiffs/config/current ]] && cfg_files+=(spiffs/config/current)
+for cfg in "${cfg_files[@]}"; do
 	name="$(basename "${cfg}")"
 	want_sha="$(sha256sum "${cfg}" | cut -c1-64)"
 	have="$(curl -sS -m 10 "${NET_URL}/files/hash?p=/spiffs/config/${name}" 2>/dev/null || true)"
@@ -161,7 +164,8 @@ for cfg in spiffs/config/*.cfg; do
 	fi
 	cfg_sent=$((cfg_sent + 1))
 done
-printf -- '-net: boot configurations: %d of %d sent to /spiffs/config, %d failed\n' "${cfg_sent}" "$(ls spiffs/config/*.cfg | wc -l)" "${cfg_failed}"
+printf -- '-net: boot configurations: %d of %d sent to /spiffs/config, %d failed\n' "${cfg_sent}" "${#cfg_files[@]}" "${cfg_failed}"
+[[ -f spiffs/config/current ]] && printf -- '-net: boot config: %s (current)\n' "$(cat spiffs/config/current)"
 console_cmd "config reselect" || { printf -- '-net: config reselect was refused\n' >&2; exit 4; }
 
 # 3. The update (main, then the Sidecar).

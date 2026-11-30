@@ -100,10 +100,8 @@ if grep -qE '^SIDECAR_LOOPBACK:[A-Z]+=(ON|1|TRUE|YES)$' build/CMakeCache.txt; th
 fi
 
 # 2. The Sidecar app (its own build dir and sdkconfig; main's -D args don't
-# apply; SIDECAR_DEFINES does), with main's BOOT_CONFIG: the name of the
-# configuration file (spiffs/config) the Sidecar boots and serves to main
-# (main's own build ignores it with a Sidecar). The value main's build has,
-# cached or given now; none: the Sidecar's next, else default.
+# apply; SIDECAR_DEFINES does). Which configuration boots is no build's
+# business: config/current in the spiffs staged below (boot.sh -bc).
 read -r -a SIDECAR_ARGS <<< "${SIDECAR_DEFINES:-}"
 # -DI2SLINK_STATS_LOG=<n> among boot.sh's own -D args is the Sidecar's (its
 # 20 s link stats): passed on to its build as well.
@@ -121,9 +119,7 @@ if [[ -f sidecar/build/CMakeCache.txt ]]; then
 		fi
 	done
 fi
-boot_config="$(sed -n 's/^BOOT_CONFIG:[A-Z]*=//p' build/CMakeCache.txt)"
-printf -- '-sc: BOOT_CONFIG for both apps: %s\n' "${boot_config:-(default)}"
-idf.py -C sidecar "${SIDECAR_ARGS[@]}" "-DBOOT_CONFIG=${boot_config}" --ccache build
+idf.py -C sidecar "${SIDECAR_ARGS[@]}" --ccache build
 esptool_flash_build sidecar/build flash_args "${SIDECAR_PORT}"
 
 # 3. Its spiffs, with main's images staged in main/.

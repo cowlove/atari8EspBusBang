@@ -1423,10 +1423,9 @@ void structLogsInit()
 
 // This boot's configuration (sysConfig.h: files only). With a Sidecar, the
 // one it serves (SidecarObject::Config: it owns the configuration files and
-// chooses, its own -DBOOT_CONFIG first), written out whole; main's own
-// files and -DBOOT_CONFIG don't count. Standalone, main's own files
-// (/spiffs/config): -DBOOT_CONFIG's name, else next, else default. With
-// none, the defaults (load()'s: BootConfig's members).
+// chooses: its config/current), written out whole; main's own files don't
+// count. Standalone, main's own files: /spiffs/config/current's. With none,
+// the defaults (load()'s: BootConfig's members).
 // What chooseBootConfig() chose, for its log line and again beside BOOT
 // COMPLETE (a USB console's first lines are lost before a host reads them).
 static std::string bootConfigSummary;
@@ -1460,13 +1459,7 @@ static void chooseBootConfig()
     BootConfig chosen;
     BootConfigChoice choice;
     bool ok;
-    if (!config.bootConfig.empty()) {
-        ok = bootConfigFiles::load("/spiffs/config", config.bootConfig, chosen, &choice.errors);
-        choice.name = config.bootConfig;
-        choice.how = ok ? "-DBOOT_CONFIG" : "-DBOOT_CONFIG's didn't load";
-    } else {
-        ok = bootConfigFiles::choose("/spiffs/config", chosen, choice);
-    }
+    ok = bootConfigFiles::choose("/spiffs/config", chosen, choice);
     for (const auto &e : choice.errors) LOG("boot config: line %d: %s\n", e.line, e.msg.c_str());
     if (ok) {
         static_cast<BootConfig &>(config) = chosen;
@@ -3505,16 +3498,13 @@ void setup() {
     // under a running machine (a reboot of main mid-run) crashed it (the
     // pool, 2026-11-26); the sled catches the 6502 without the halt.
     pinOpenDrainIdle(bus.halt_.pin, bus.halt_.mask);
-#ifndef BOOT_CONFIG
-#define BOOT_CONFIG ""
-#endif
 #if defined(BOOT_BUS_PROBE) && BOOT_BUS_PROBE && !defined(CSIM)
     if (restartProbe) busProbeLog(restartProbeCopy);
     busProbeLog(setupStartProbe);
 #endif
 
     BUS_PROBE("before the config");
-    config.load(BOOT_CONFIG);
+    config.load();
     BUS_PROBE("after the config");
     if (config.startupDelayMs > 0) delay(config.startupDelayMs);
 

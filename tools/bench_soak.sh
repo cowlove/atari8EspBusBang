@@ -37,7 +37,7 @@ done
 STOP=stash/bench_soak.STOP
 rm -f "$STOP"
 mkdir -p stash
-ARGS=(-t "$RUN_SEC" -DFAKE_CLOCK=1 -DFAKE_SIO=1 -DFAKE_SIO_SEED="$SEED" -DBOOT_CONFIG=\"BENCH_FAKESIO_SC\" "${LINK_TEST[@]}")
+ARGS=(-t "$RUN_SEC" -DFAKE_CLOCK=1 -DFAKE_SIO=1 -DFAKE_SIO_SEED="$SEED" -bc BENCH_FAKESIO_SC "${LINK_TEST[@]}")
 echo "# bench soak $(git describe --always --dirty) $(date): $RUN_SEC s runs, ${ARGS[*]}" >> "$SUMMARY"
 
 # Monitors a run can leave behind (AGENTS.md): cat_until and its cat on the

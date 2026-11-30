@@ -19,10 +19,6 @@ static void serviceTask(void *)
     }
 }
 
-#ifndef BOOT_CONFIG
-#define BOOT_CONFIG ""
-#endif
-
 extern "C" void app_main(void)
 {
     sidecarConsoleTeeBegin();   // the web console's copy of everything printed, from here on
@@ -38,7 +34,7 @@ extern "C" void app_main(void)
     // main too, until this app is ready for it (mainReset.h): every Sidecar
     // start reboots main, in sequence.
     mainReset::hold();
-    config.load(BOOT_CONFIG);
+    config.load();
     sidecarAppBegin();
     sidecarSamplerBegin();   // core 0: the bus sampler
     // Core 1, never blocking: the loop polls as fast as it can.

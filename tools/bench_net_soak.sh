@@ -48,7 +48,7 @@ STOP=stash/bench_net_soak.STOP
 LAST=stash/bench_net_soak.last
 rm -f "$STOP"
 mkdir -p stash
-ARGS=(-net "$HOST" -t "$RUN_SEC" -DFAKE_CLOCK=1 -DFAKE_SIO=1 -DFAKE_SIO_SEED="$SEED" -DBOOT_CONFIG=BENCH_FAKESIO_SC)
+ARGS=(-net "$HOST" -t "$RUN_SEC" -DFAKE_CLOCK=1 -DFAKE_SIO=1 -DFAKE_SIO_SEED="$SEED" -bc BENCH_FAKESIO_SC)
 start_tok=$(date +%s)
 echo "# bench net soak $(git describe --always --dirty) $(date): $RUN_SEC s runs, -m $MODE, ${ARGS[*]}" >> "$SUMMARY"
 

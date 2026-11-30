@@ -42,15 +42,16 @@ make -C csim/a800 hybrid
 csim/a800/run.sh
 ```
 
-`BOOT_CONFIG` selects the firmware boot configuration and defaults to `CSIM`.
-Set it to any configuration name supported by `SysConfig`, for example:
+`BOOT_CONFIG` (the environment, read at run time) selects the boot
+configuration, a file in `spiffs/config/` (`run.sh` defaults it to `SDX_CSIM`,
+or `SDX_CSIM_BUS` with `BUS_CYCLE=1`), for example:
 
 ```sh
-BOOT_CONFIG="SDX_XL" make -C csim/a800
+BOOT_CONFIG=SDX_XL csim/a800/run.sh
 ```
 
-Changing `BOOT_CONFIG` automatically rebuilds the CSIM objects that embed the
-selected configuration.
+Empty (`BOOT_CONFIG=`), the Sidecar boots what `webfs/spiffs/config/current`
+names, as the hardware does (the CONFIG and QUICK PICK pages set it).
 
 To start Atari800 under GDB, with `-xl -nopatchall` and any following arguments passed to the emulator:
 

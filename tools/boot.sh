@@ -59,13 +59,31 @@ while (($#)); do
 		-p) TESTPOOL=true ;;
 		-t)
 			if (($# < 2)) || [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
-				printf 'Usage: %s [-q|-qq] [-p] [-sc [--erase-core] | -net [<sidecar host>] [-t run_seconds] [--noflash] [idf.py args...]\n' "$0" >&2
+				printf 'Usage: %s [-q|-qq] [-p] [-sc [--erase-core] | -net [<sidecar host>]] [-bc <config>] [-t run_seconds] [--noflash] [idf.py args...]\n' "$0" >&2
 				exit 2
 			fi
 			RUN_SEC="$2"
 			shift
 			;;
 		--noflash) NOFLASH=true ;;
+		# -bc <NAME> / --boot-config <NAME>: the configuration to boot
+		# (spiffs/config/<NAME>.cfg), from this run on: written to this
+		# checkout's spiffs/config/current (untracked), which each mode
+		# delivers: main's spiffs image packs it (plain boot.sh), -sc stages
+		# it in the Sidecar's spiffs, -net uploads it with the .cfg files.
+		# Without -bc the checkout's current stays as it is.
+		-bc|--boot-config)
+			if (($# < 2)) || [[ ! "$2" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]]; then
+				printf -- '%s needs a configuration name (spiffs/config/<NAME>.cfg)\n' "$1" >&2
+				exit 2
+			fi
+			BOOT_CONFIG_NAME="$2"
+			shift
+			;;
+		-DBOOT_CONFIG=* | -DBOOT_CONFIG)
+			printf -- '-DBOOT_CONFIG is gone (2026-11-29): use -bc <NAME>\n' >&2
+			exit 2
+			;;
 		-sc) SIDECAR_BOOT=true ;;
 		# -net [<host>]: update and boot both apps through the Sidecar's web
 		# server, no USB (tools/boot_net.sh). No host (the next argument
@@ -84,10 +102,10 @@ while (($#)); do
 		# The Sidecar built with -DERASE_CORE=1: main's core dumps are erased,
 		# not fetched (bringing up a board; a core that can't be fetched).
 		--erase-core) ERASE_CORE=true ;;
-		# The string defines: -DBOOT_CONFIG=SDX_AUTO gets the C string literal's
-		# quotes added, so no '-DBOOT_CONFIG="SDX_AUTO"' or
-		# -DBOOT_CONFIG=\"SDX_AUTO\" (both still work). Same for HW_TYPE, CART_IMAGE.
-		-DBOOT_CONFIG=?* | -DHW_TYPE=?* | -DCART_IMAGE=?*)
+		# The string defines: -DHW_TYPE=TESTPOOL1 gets the C string literal's
+		# quotes added, so no '-DHW_TYPE="TESTPOOL1"' or
+		# -DHW_TYPE=\"TESTPOOL1\" (both still work). Same for CART_IMAGE.
+		-DHW_TYPE=?* | -DCART_IMAGE=?*)
 			name="${1%%=*}"
 			value="${1#*=}"
 			[[ "${value}" == \"*\" ]] || value="\"${value}\""
@@ -100,6 +118,20 @@ done
 
 if [[ -n "$RUN_SEC" ]]; then
 	IDF_ARGS+=("-DRUN_SEC=${RUN_SEC}")
+fi
+if [[ -n "${BOOT_CONFIG_NAME:-}" ]]; then
+	if [[ ! -f "spiffs/config/${BOOT_CONFIG_NAME}.cfg" ]]; then
+		printf -- '-bc: no spiffs/config/%s.cfg\n' "${BOOT_CONFIG_NAME}" >&2
+		exit 2
+	fi
+	# Rewritten only when it changes: main's spiffs image is rebuilt (and
+	# flashed) when a file in spiffs/config/ is newer.
+	if [[ "$(cat spiffs/config/current 2>/dev/null)" != "${BOOT_CONFIG_NAME}" ]]; then
+		printf '%s\n' "${BOOT_CONFIG_NAME}" > spiffs/config/current
+	fi
+fi
+if [[ -f spiffs/config/current ]]; then
+	printf 'boot config: %s (spiffs/config/current)\n' "$(cat spiffs/config/current)"
 fi
 # -sc: main talks to the Sidecar (CMake option SIDECAR, top-level
 # CMakeLists.txt). Any other run builds without it (clear_build_defines.sh),

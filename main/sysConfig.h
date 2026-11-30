@@ -110,27 +110,27 @@ struct BootConfig {
 // Boot configuration files (configText.cpp), in a directory: main's
 // /spiffs/config standalone, the Sidecar's otherwise (it owns them and
 // serves the chosen one to main: SidecarObject::Config).
-//   <dir>/<NAME>.cfg  a configuration (its BASE= may name another file here
-//                     or a built-in profile)
-//   <dir>/default     the name of the one to boot ("STRESS", "MY130XE")
-//   <dir>/next        the name for one boot: deleted as it's read
-// A name is a file here first, else a built-in profile.
+//   <dir>/<NAME>.cfg  a configuration (its BASE= names another file here)
+//   <dir>/current     the name of the one to boot ("SDX_AUTO", "QUICKPICK_PICK"):
+//                     the only way a boot's configuration is chosen (the
+//                     CONFIG page's Boot now, quick pick, boot.sh -bc, the
+//                     console's "config current"); none: the defaults
 struct BootConfigChoice {
     string name;   // what was booted ("" none chosen)
-    string how;    // "next, once", "default", or why it fell back
+    string how;    // "current", or why it fell back
     std::vector<BootConfig::Error> errors;   // the file's, if any
 };
 namespace bootConfigFiles {
-    constexpr const char *kDefault = "default", *kNext = "next", *kSuffix = ".cfg";
+    constexpr const char *kCurrent = "current", *kSuffix = ".cfg";
     bool validName(const string &name);   // [A-Za-z0-9_.-], 1-31 characters, no leading '.'
-    // The named configuration: <dir>/<name>.cfg, else the built-in profile.
+    // The named configuration: <dir>/<name>.cfg (searchDirs()).
     bool load(const string &dir, const string &name, BootConfig &out, std::vector<BootConfig::Error> *errors);
     // Where load() looks for dir's configurations, in order: dir; in csim,
     // then the repo's spiffs/config (the configurations it ships, read in
     // place rather than copied into each web root).
     std::vector<string> searchDirs(const string &dir);
-    // next (deleted), else default; false if neither names a configuration
-    // that loads (out is untouched then).
+    // current's configuration; false if there's none or it doesn't load
+    // (out is untouched then).
     bool choose(const string &dir, BootConfig &out, BootConfigChoice &choice);
     bool readName(const string &path, string &name);
     bool writeName(const string &path, const string &name);   // "" removes the file
@@ -139,13 +139,9 @@ namespace bootConfigFiles {
 class SysConfig : public BootConfig {
 public:
     bool loaded = false;   // load() has run (csim: the Sidecar's coroutine waits for main's)
-    // load()'s name, -DBOOT_CONFIG: the configuration file to boot ("": the
-    // directory's next, else default). With a Sidecar only the Sidecar's
-    // counts: main boots what the Sidecar serves.
-    string bootConfig;
     SysConfig();
     void save();   // main only (main.cpp): the cart choice, to main's spiffs
-    void load(string configName = "");
+    void load();   // the defaults (BootConfig's members), then applyBuildOverrides()
     // The build's and the run's overrides (RUN_SEC, CART_IMAGE, csim's
     // CSIM_RUN_SEC and web port), over whatever configuration is in.
     void applyBuildOverrides();

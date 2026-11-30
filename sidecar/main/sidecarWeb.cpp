@@ -30,8 +30,8 @@
 //                                 dumpScreenshot() text (main/screenshot.cpp);
 //                                 header X-Screenshot-Seq; 404 before the first
 //   GET  /config                  the boot configurations (a page): select one,
-//                                 Boot now / Make default / Edit (console commands)
-//   GET  /config/list             {"dir","default","next","boot",
+//                                 Boot now / Edit (console commands)
+//   GET  /config/list             {"dir","current","boot",
 //                                 "items":[{"n": name, "file": true}]}: the
 //                                 configuration files A-Z
 //   GET  /config/text?n=<name>    the file
@@ -707,8 +707,8 @@ esp_err_t screenDataHandler(httpd_req_t *req)
 // name (sidecarQuickPickList()); a filter box narrows it as you type
 // (every word must appear), arrows or a click choose, RETURN anywhere or
 // BOOT NOW posts "quickpick <path>" (sidecarApp.cpp: QUICKPICK's settings
-// with that cartridge, or that disk and the rest of its set, made the
-// default, main rebooted). No confirmation: picking is the point.
+// with that cartridge, or that disk and the rest of its set, made
+// current, main rebooted). No confirmation: picking is the point.
 const char kQuickPickPage[] = R"HTML(<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sidecar quick pick</title>
@@ -801,8 +801,8 @@ esp_err_t quickPickListHandler(httpd_req_t *req)
 // ---- the config page: boot configurations ----
 
 // The boot configurations (main/sysConfig.h bootConfigFiles), the
-// configuration files, one selected; Boot now (config next,
-// reselect, reset main: the Atari restarts with it), Make default, Edit
+// configuration files, one selected; Boot now (config current, reselect,
+// a safe reboot: the Atari restarts with it, and stays on it), Edit
 // (the text in an editor: Check runs the real parser here, Save writes
 // config/<name>.cfg). The actions are console commands (/console/cmd), so
 // they run in the service loop as typed and show in the console.
@@ -841,7 +841,7 @@ button:disabled{opacity:.4;cursor:default}
 )HTML" SIDECAR_MENU("", "", "", SIDECAR_MENU_ON, "") R"HTML(
 <div id="now"></div>
 <div id="list" role="listbox" aria-label="boot configurations"></div>
-<div class="bar"><button class="pri" id="boot" disabled>Boot now</button><button id="def" disabled>Make default</button><button id="edit" disabled>Edit config</button></div>
+<div class="bar"><button class="pri" id="boot" disabled>Boot now</button><button id="edit" disabled>Edit config</button></div>
 <div id="ed"><div class="top"><span>Save as</span><input id="name" spellcheck="false"><button id="chk">Check</button><button class="pri" id="save">Save</button><button id="cancel">Close</button></div>
 <textarea id="txt" spellcheck="false"></textarea><div id="errs"></div></div>
 <div id="msg"></div>
@@ -850,22 +850,21 @@ const $=id=>document.getElementById(id);let sel=null,info=null;
 function msg(t,bad){$("msg").textContent=t||"";$("msg").className=bad?"bad":""}
 async function cmd(lines){const r=await fetch("/console/cmd",{method:"POST",body:lines});if(!r.ok)throw new Error(await r.text())}
 function pick(n){sel=n;for(const r of document.querySelectorAll(".row"))r.classList.toggle("on",r.dataset.n===n);
- for(const b of ["boot","def","edit"])$(b).disabled=!n}
+ for(const b of ["boot","edit"])$(b).disabled=!n}
 async function load(){const r=await fetch("/config/list",{cache:"no-store"});if(!r.ok)throw new Error(await r.text());info=await r.json();
- $("now").innerHTML="This boot: <b>"+(info.boot||"the defaults")+"</b> &middot; default: <b>"+(info.default||"none")+"</b>"+(info.next?" &middot; next: <b>"+info.next+"</b>":"");
+ $("now").innerHTML="This boot: <b>"+(info.boot||"the defaults")+"</b>"+(info.current!==info.boot?" &middot; current (from the next boot): <b>"+(info.current||"none")+"</b>":"");
  const list=$("list");list.textContent="";
  for(const [title,file] of [["CONFIGURATIONS",true]]){const items=info.items.filter(i=>i.file===file);if(!items.length)continue;
   const h=document.createElement("div");h.className="sec";h.textContent=title;list.appendChild(h);
   for(const it of items){const row=document.createElement("div");row.className="row";row.dataset.n=it.n;row.setAttribute("role","option");
    const n=document.createElement("span");n.className="n";n.textContent=it.n;row.appendChild(n);
    const pill=(t,c)=>{const p=document.createElement("span");p.className="pill "+c;p.textContent=t;row.appendChild(p)};
-   if(it.n===info.boot)pill("this boot","boot");if(it.n===info.default)pill("default","def");if(it.n===info.next)pill("next","");
+   if(it.n===info.boot)pill("this boot","boot");if(it.n===info.current&&it.n!==info.boot)pill("current","def");
    row.onclick=()=>pick(it.n);row.ondblclick=()=>{pick(it.n);edit()};list.appendChild(row)}}
- if(!sel||!info.items.some(i=>i.n===sel))sel=info.boot||info.default||null;pick(sel);
+ if(!sel||!info.items.some(i=>i.n===sel))sel=info.current||info.boot||null;pick(sel);
  const on=document.querySelector(".row.on");if(on)on.scrollIntoView({block:"nearest"})}
 $("boot").onclick=async()=>{if(!sel||!confirm("Boot "+sel+" now? Main and the Atari restart."))return;
- try{await cmd("config next "+sel+"\nconfig reselect\nreboot");msg("booting "+sel+": main restarts with it");setTimeout(()=>load().catch(()=>{}),1500)}catch(e){msg(e.message,true)}};
-$("def").onclick=async()=>{if(!sel)return;try{await cmd("config default "+sel);msg(sel+" is the default from the next boot");setTimeout(()=>load().catch(()=>{}),600)}catch(e){msg(e.message,true)}};
+ try{await cmd("config current "+sel+"\nconfig reselect\nreboot");msg("booting "+sel+": main restarts with it");setTimeout(()=>load().catch(()=>{}),1500)}catch(e){msg(e.message,true)}};
 async function edit(){if(!sel)return;try{const r=await fetch("/config/text?n="+encodeURIComponent(sel),{cache:"no-store"});if(!r.ok)throw new Error(await r.text());
  const it=info.items.find(i=>i.n===sel);$("txt").value=await r.text();$("name").value=sel;$("errs").textContent="";
  $("ed").style.display="block";$("txt").focus();msg("editing "+sel)}catch(e){msg(e.message,true)}}
@@ -901,7 +900,7 @@ std::string configFilePath(const std::string &name)
     return "";
 }
 
-// {"dir": the files' path for /files/put, "default", "next", "boot" (this
+// {"dir": the files' path for /files/put, "current", "boot" (this
 // boot's; "" the defaults), "items": [{"n", "file": true}]}: the
 // configuration files A-Z (csim: the web root's and the repo's, one of a
 // name).
@@ -909,9 +908,8 @@ esp_err_t configListHandler(httpd_req_t *req)
 {
     ++requests;
     const std::string dir = sidecarConfigDir();
-    std::string def, next, boot;
-    bootConfigFiles::readName(dir + "/" + bootConfigFiles::kDefault, def);
-    bootConfigFiles::readName(dir + "/" + bootConfigFiles::kNext, next);
+    std::string cur, boot;
+    bootConfigFiles::readName(dir + "/" + bootConfigFiles::kCurrent, cur);
     sidecarBootConfigName(&boot);
     std::vector<std::string> files;
     for (const std::string &d : bootConfigFiles::searchDirs(dir)) {
@@ -928,8 +926,8 @@ esp_err_t configListHandler(httpd_req_t *req)
         closedir(dd);
     }
     std::sort(files.begin(), files.end());
-    std::string json = "{\"dir\":" + jsonString("/spiffs/config") + ",\"default\":" + jsonString(def) +
-                       ",\"next\":" + jsonString(next) + ",\"boot\":" + jsonString(boot) + ",\"items\":[";
+    std::string json = "{\"dir\":" + jsonString("/spiffs/config") + ",\"current\":" + jsonString(cur) +
+                       ",\"boot\":" + jsonString(boot) + ",\"items\":[";
     bool first = true;
     for (const std::string &n : files) {
         json += std::string(first ? "" : ",") + "{\"n\":" + jsonString(n) + ",\"file\":true}";

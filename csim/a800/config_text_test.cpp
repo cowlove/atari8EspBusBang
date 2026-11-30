@@ -118,15 +118,18 @@ int main() {
         BootConfig out;
         BootConfigChoice none;
         CHECK(!bootConfigFiles::choose(dir, out, none) && none.how == "none chosen", "empty dir: %s", none.how.c_str());
-        CHECK(bootConfigFiles::writeName(dir + "/default", "CHILD"), "write default");
-        CHECK(bootConfigFiles::writeName(dir + "/next", "HELLO"), "write next");
+        CHECK(bootConfigFiles::writeName(dir + "/current", "HELLO"), "write current");
         BootConfigChoice c1;
-        CHECK(bootConfigFiles::choose(dir, out, c1) && c1.name == "HELLO" && c1.how == "next, once", "next: %s %s",
+        CHECK(bootConfigFiles::choose(dir, out, c1) && c1.name == "HELLO" && c1.how == "current", "current: %s %s",
               c1.name.c_str(), c1.how.c_str());
-        CHECK(out == named("HELLO"), "next's HELLO isn't the repo's");
+        CHECK(out == named("HELLO"), "current's HELLO isn't the repo's");
+        CHECK(bootConfigFiles::writeName(dir + "/current", "CHILD"), "write current");
         BootConfigChoice c2;
-        CHECK(bootConfigFiles::choose(dir, out, c2) && c2.name == "CHILD" && c2.how == "default", "default: %s %s",
+        CHECK(bootConfigFiles::choose(dir, out, c2) && c2.name == "CHILD" && c2.how == "current", "current: %s %s",
               c2.name.c_str(), c2.how.c_str());
+        BootConfigChoice c2again;   // current stays: chosen again, every boot
+        CHECK(bootConfigFiles::choose(dir, out, c2again) && c2again.name == "CHILD", "current again: %s",
+              c2again.how.c_str());
         CHECK(out.diskSpec[0] == "conan1.atr.gz" && out.diskSpec[2] == "/mine.atr" && out.diskSpec[3] == "/child.atr",
               "CHILD's chain: %s %s %s", out.diskSpec[0].c_str(), out.diskSpec[2].c_str(), out.diskSpec[3].c_str());
         CHECK(c2.errors.size() == 1 && c2.errors[0].line == 3, "CHILD's BOGUS: %d errors", (int)c2.errors.size());
@@ -138,13 +141,13 @@ int main() {
         for (auto &er : errs) printf("  (expected) %s\n", er.msg.c_str());
         CHECK(!bootConfigFiles::validName("../etc") && !bootConfigFiles::validName("") && bootConfigFiles::validName("MY_130XE-2"),
               "validName");
-        CHECK(bootConfigFiles::writeName(dir + "/next", "NOT_THERE"), "write next");
+        CHECK(bootConfigFiles::writeName(dir + "/current", "NOT_THERE"), "write current");
         BootConfigChoice c3;
-        CHECK(bootConfigFiles::choose(dir, out, c3) && c3.name == "CHILD", "a bad next falls back to default: %s",
-              c3.how.c_str());
-        CHECK(bootConfigFiles::writeName(dir + "/default", ""), "clear default");
+        BootConfig untouched = out;
+        CHECK(!bootConfigFiles::choose(dir, out, c3) && out == untouched, "a bad current chose %s", c3.name.c_str());
+        CHECK(bootConfigFiles::writeName(dir + "/current", ""), "clear current");
         BootConfigChoice c4;
-        CHECK(!bootConfigFiles::choose(dir, out, c4), "cleared default still chose %s", c4.name.c_str());
+        CHECK(!bootConfigFiles::choose(dir, out, c4), "cleared current still chose %s", c4.name.c_str());
     }
 
     const BootConfig conan = named("CONAN"), stress = named("STRESS");

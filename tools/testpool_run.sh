@@ -26,12 +26,15 @@ case "${HW_TYPE}" in
 # 2026-11-29: configurations are files (spiffs/config/*.cfg), no built-in
 # profiles; images by bare name (the Sidecar's, else main's): one SDX_AUTO
 # for every machine.
-"1") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
-"2") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;; #800XL
+# 2026-11-29, later: no -DBOOT_CONFIG: -bc SDX_AUTO writes config/current
+# (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
+# again whatever the CONFIG or QUICK PICK pages chose since.
+"1") tools/boot.sh     -p -t 20000 -bc SDX_AUTO ${SOAK} ;;
+"2") tools/boot.sh     -p -t 20000 -bc SDX_AUTO ${SOAK} ;; #800XL
 # .3, .4, .6 (2026-11-29): boot.sh -net, both apps updated and booted over
 # the Sidecar's web server (NET_HOST in each checkout's tools/config).
-"3") tools/boot.sh -net -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 800XL
-"4") tools/boot.sh -net -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" -DBOARD_VERSION=2 ${SOAK} ;;   # main board version 2 (R/W on GPIO15)
-"5") tools/boot.sh     -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
-"6") tools/boot.sh -net -p -t 20000 -DBOOT_CONFIG=\"SDX_AUTO\" ${SOAK} ;;
+"3") tools/boot.sh -net -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 800XL
+"4") tools/boot.sh -net -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # main board version 2 (R/W on GPIO15)
+"5") tools/boot.sh     -p -t 20000 -bc SDX_AUTO ${SOAK} ;;
+"6") tools/boot.sh -net -p -t 20000 -bc SDX_AUTO ${SOAK} ;;
 esac
