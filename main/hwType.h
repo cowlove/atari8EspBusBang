@@ -76,6 +76,7 @@ constexpr HwTypeRow hwTypeTable[] = {
     {"TESTPOOL4",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  600XL: as TESTPOOL3
     {"TESTPOOL5",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  130XE: wr sample 18 -> 10 (unified)
     {"TESTPOOL6",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  130XE: as TESTPOOL5
+    {"TESTPOOL7",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  130XE: as TESTPOOL5
 };
 
 constexpr HwTypeTiming hwTypeTiming() {
@@ -86,7 +87,7 @@ constexpr HwTypeTiming hwTypeTiming() {
 
 static constexpr HwTypeTiming HW_TYPE_TIMING = hwTypeTiming();
 static_assert(HW_TYPE_TIMING.headNops >= 0,
-              "Unsupported HW_TYPE; use TESTPOOL1-6, 130XE, 600XL, or 800XL");
+              "Unsupported HW_TYPE; use TESTPOOL1-7, 130XE, 600XL, or 800XL");
 
 #ifndef HEAD_NOPS
 #define HEAD_NOPS HW_TYPE_TIMING.headNops

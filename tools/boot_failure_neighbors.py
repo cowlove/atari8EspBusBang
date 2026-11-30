@@ -47,7 +47,7 @@ def classify(text):
     return "unknown", "no DONE (killed, build failure or still running)"
 
 runs = []
-for meta in glob.glob(f"{ROOT}/atari8EspBusBang.[1-6]/stash/*.mainapp.metadata"):
+for meta in glob.glob(f"{ROOT}/atari8EspBusBang.[1-9]/stash/*.mainapp.metadata"):
     base = os.path.basename(meta)
     if base[:8] < SINCE:
         continue
