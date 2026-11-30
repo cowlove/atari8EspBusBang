@@ -3,10 +3,11 @@
 # own layout, not the host's). Mostly empty on purpose: room for the main
 # board's core dump (core/main-<token>.core.gz, written by the Sidecar) and for
 # staging, plus
-#   d1.atr.gz, d2.atr.gz  the small compressed test disks (spiffs/Makefile
-#               builds them), for
-#               the bench pair's SIO tests (main's BENCH config mounts it
-#               as sidecar!/d1.atr.gz); inflated into PSRAM on mount
+#   *.atr[.gz], *.car[.gz], *.rom[.gz]  every disk and cartridge image in
+#               spiffs/ (as main's spiffs image packs them, but for
+#               stress.car, which goes as stress.car.gz): bare names in a
+#               configuration find these before main's own copies; d1.atr.gz
+#               and d2.atr.gz (spiffs/Makefile builds them) always
 #   main/       the main board's firmware from MAIN_BUILD (default ./build):
 #               bootloader.bin, partition-table.bin, ota_data_initial.bin
 #               and app.bin.gz (the app, gzipped): the Firmware object
@@ -66,7 +67,23 @@ mkdir -p -- "${sidecar_dir}/build"
 
 stage="$(mktemp -d)"
 trap 'rm -rf -- "${stage}"' EXIT
-cp -- ./spiffs/d1.atr.gz ./spiffs/d2.atr.gz "${stage}/"
+# Every disk and cartridge image in spiffs/ (case-insensitive suffixes).
+# SPIFFS keeps a whole path ("/<name>") to 31 characters: longer names are
+# left out, with a warning.
+shopt -s nullglob nocaseglob
+images=0
+for f in ./spiffs/*.atr ./spiffs/*.atr.gz ./spiffs/*.car ./spiffs/*.car.gz ./spiffs/*.rom ./spiffs/*.rom.gz; do
+	name="$(basename -- "${f}")"
+	[[ "${name}" != stress.car ]] || continue   # as main's image: stress.car.gz instead
+	if ((${#name} > 30)); then
+		printf 'spiffs/%s: name too long for SPIFFS (31 characters with the /): not staged\n' "${name}" >&2
+		continue
+	fi
+	cp -- "${f}" "${stage}/"
+	images=$((images + 1))
+done
+shopt -u nullglob nocaseglob
+printf '%d disk and cartridge images from spiffs/\n' "${images}"
 # The boot configurations (spiffs/config/*.cfg: the repo's, the only
 # source of them), which the Sidecar serves to main, and the checkout's
 # current (boot.sh -bc), if any. Restaging replaces the whole spiffs: edited
