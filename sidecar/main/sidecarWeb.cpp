@@ -709,6 +709,8 @@ esp_err_t screenDataHandler(httpd_req_t *req)
 // BOOT NOW posts "quickpick <path>" (sidecarApp.cpp: QUICKPICK's settings
 // with that cartridge, or that disk and the rest of its set, made
 // current, main rebooted). No confirmation: picking is the point.
+// "Auto rotate disks" (CTRL-R): only for a disk set, checked again each
+// time one is chosen; posts "quickpick -r <path>" (CONAN.cfg's rotation).
 const char kQuickPickPage[] = R"HTML(<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sidecar quick pick</title>
@@ -733,12 +735,15 @@ a{color:var(--acc);text-decoration:none}
 #boot{font:inherit;font-weight:700;letter-spacing:.06em;padding:8px 22px;border:1px solid var(--acc);border-radius:6px;background:var(--acc);color:var(--bg);cursor:pointer}
 #boot:disabled{opacity:.4;cursor:default}
 #msg{color:var(--mut);flex:1}#msg.bad{color:var(--bad)}
+#rotl{display:flex;align-items:center;gap:6px;user-select:none;white-space:nowrap}
+#rotl.off{opacity:.4}
+#rotl kbd{font:11px ui-monospace,Menlo,monospace;color:var(--mut);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 )HTML" SIDECAR_MENU_CSS R"HTML(
 </style></head><body>
 )HTML" SIDECAR_MENU("", "", "", "", SIDECAR_MENU_ON) R"HTML(
 <input id="q" placeholder="type to narrow" autocomplete="off" spellcheck="false" aria-label="filter">
 <div id="list" role="listbox" aria-label="cartridge and disk images"></div>
-<div class="bar"><button id="boot" disabled>BOOT NOW</button><span id="msg"></span></div>
+<div class="bar"><button id="boot" disabled>BOOT NOW</button><label id="rotl" class="off" title="rotate the drives after 3 idle seconds, as CONAN.cfg does (Ctrl-R)"><input type="checkbox" id="rot" disabled>auto rotate disks <kbd>Ctrl-R</kbd></label><span id="msg"></span></div>
 <script>
 const $=id=>document.getElementById(id);let items=[],shown=[],cur=-1;
 function msg(t,bad){$("msg").textContent=t||"";$("msg").className=bad?"bad":""}
@@ -757,16 +762,22 @@ function draw(){const words=$("q").value.toLowerCase().split(/\s+/).filter(w=>w)
  let i=was?shown.indexOf(was):-1;
  if(words.length){const pre=shown.findIndex(it=>it.n.toLowerCase().startsWith(words[0]));if(i<0)i=pre>=0?pre:0}
  choose(shown.length?Math.max(i,0):-1)}
+let rotFor=null;   // the set the checkbox was last set for: a new set is checked again
 function choose(i){cur=i;const rows=$("list").querySelectorAll(".row");rows.forEach((r,k)=>r.classList.toggle("on",k===i));
- $("boot").disabled=i<0;if(i>=0)rows[i].scrollIntoView({block:"nearest"})}
+ $("boot").disabled=i<0;if(i>=0)rows[i].scrollIntoView({block:"nearest"});
+ const it=i>=0?shown[i]:null,set=!!(it&&it.k==="d"&&it.set>1);
+ $("rot").disabled=!set;$("rotl").classList.toggle("off",!set);
+ if(!set){$("rot").checked=false;rotFor=null}else if(rotFor!==it){$("rot").checked=true;rotFor=it}}
 let booting=false;
-async function boot(){if(cur<0||booting)return;const it=shown[cur];booting=true;$("boot").disabled=true;
- try{const r=await fetch("/console/cmd",{method:"POST",body:"quickpick "+it.p});if(!r.ok)throw new Error(await r.text());
-  msg("booting "+it.n+(it.set>1?" (D1-D"+it.set+")":"")+": main restarts with it")}catch(e){msg(e.message,true)}
+async function boot(){if(cur<0||booting)return;const it=shown[cur],rot=!$("rot").disabled&&$("rot").checked;booting=true;$("boot").disabled=true;
+ try{const r=await fetch("/console/cmd",{method:"POST",body:"quickpick "+(rot?"-r ":"")+it.p});if(!r.ok)throw new Error(await r.text());
+  msg("booting "+it.n+(it.set>1?" (D1-D"+it.set+(rot?", rotating":"")+")":"")+": main restarts with it")}catch(e){msg(e.message,true)}
  setTimeout(()=>{booting=false;$("boot").disabled=cur<0},3000)}
 $("boot").onclick=boot;$("q").oninput=draw;
+$("rot").onchange=()=>$("q").focus();
 document.addEventListener("keydown",e=>{
  if(e.key==="Enter"){e.preventDefault();boot();return}
+ if(e.ctrlKey&&!e.altKey&&!e.metaKey&&(e.key==="r"||e.key==="R")){e.preventDefault();if(!$("rot").disabled)$("rot").checked=!$("rot").checked;return}
  const page=Math.max(1,Math.floor($("list").clientHeight/32));
  const step={ArrowDown:1,ArrowUp:-1,PageDown:page,PageUp:-page}[e.key];
  if(step&&shown.length){e.preventDefault();choose(Math.min(shown.length-1,Math.max(0,(cur<0?0:cur)+step)));return}

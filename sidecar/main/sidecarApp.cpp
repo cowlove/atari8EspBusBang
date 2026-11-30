@@ -3150,10 +3150,19 @@ static void quickPickCommand(const char *arg)
     std::string path = arg ? arg : "";
     while (!path.empty() && isspace((unsigned char)path.back())) path.pop_back();
     while (!path.empty() && isspace((unsigned char)path.front())) path.erase(0, 1);
+    // -r: rotate a disk set's drives (the QUICK PICK page's "auto rotate
+    // disks"), as CONAN.cfg does.
+    bool rotate = false;
+    if (path.rfind("-r", 0) == 0 && (path.size() == 2 || isspace((unsigned char)path[2]))) {
+        rotate = true;
+        path.erase(0, 2);
+        while (!path.empty() && isspace((unsigned char)path.front())) path.erase(0, 1);
+    }
     std::string suffix;
     const char kind = quickpick::kindOf(path, &suffix);
     if (path.empty() || path[0] != '/' || !kind) {
-        printf("Sidecar: usage: quickpick <path of a .atr/.atr.gz disk or .car/.car.gz/.rom/.rom.gz cartridge>\n");
+        printf("Sidecar: usage: quickpick [-r] <path of a .atr/.atr.gz disk or .car/.car.gz/.rom/.rom.gz cartridge>"
+               " (-r: rotate a disk set's drives)\n");
         return;
     }
     if (path.find(',') != std::string::npos || !quickpick::exists(path)) {
@@ -3169,6 +3178,10 @@ static void quickPickCommand(const char *arg)
     text += "CART=" + quickpick::quoted(kind == 'c' ? "sidecar!" + path : "") + "\n";
     for (size_t d = 0; d < 8; d++)
         text += "D" + std::to_string(d + 1) + "=" + quickpick::quoted(d < disks.size() ? "sidecar!" + disks[d] : "") + "\n";
+    // Rotation only means something for a set; CONAN.cfg's settings (a
+    // rotation after 3 idle seconds, a space typed at each).
+    rotate = rotate && disks.size() > 1;
+    text += rotate ? "DISK_SWAP_IDLE_SEC=3\nDISK_SWAP_KEYS=\" \"\n" : "DISK_SWAP_IDLE_SEC=-1\n";
     const std::string dir = sidecarConfigDir();
     const std::string file = dir + "/" + quickpick::kPickName + bootConfigFiles::kSuffix;
     FILE *f = fopen(file.c_str(), "w");
@@ -3189,7 +3202,7 @@ static void quickPickCommand(const char *arg)
     } else {
         printf("Sidecar: quickpick: %s as D1", path.c_str());
         for (size_t d = 1; d < disks.size(); d++) printf(", %s as D%u", disks[d].c_str(), (unsigned)(d + 1));
-        printf(" (no cartridge); booting %s\n", quickpick::kPickName);
+        printf(" (no cartridge%s); booting %s\n", rotate ? ", the drives rotating" : "", quickpick::kPickName);
     }
     resumeFromHalt("quickpick");
     bootConfigChoose();
