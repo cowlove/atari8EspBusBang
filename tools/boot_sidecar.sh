@@ -36,8 +36,10 @@
 # never ran the staged app ("current" never seen, or MAIN_UPDATE_FAILED), 4
 # if no DONE, 5 if the app main ran isn't this build's (by token), 7 if
 # main went silent on the link (the Sidecar's MAIN_LINK_SILENT: no command
-# for the boot profile's ioTimeoutSec, and no core dump after a reset),
-# else cat_until's.
+# for the boot profile's ioTimeoutSec, and no core dump after a reset), 8
+# if main never sent a boot report (no "Sidecar: main booted:" within
+# MAIN_BOOT_TIMEOUT s, default 120: the Sidecar's EN reset didn't reach
+# main, or main is stuck before its link), else cat_until's.
 #
 # Not done in this mode: flashing main's own SPIFFS image (built only), its
 # bootloader and partition table (OTA installs the app only), and the eFuse check.
@@ -174,13 +176,23 @@ overall=()
 if [[ -n "$RUN_SEC" ]]; then
 	overall=(timeout $((RUN_SEC + 600)))   # a full core dump fetch can take minutes
 fi
+# The Sidecar's per-second lines keep cat_until's idle timeout from
+# firing when main never boots at all, so its boot report has its own
+# deadline (-r/-R): without it a run waited out RUN_SEC (hours).
+main_boot_timeout="${MAIN_BOOT_TIMEOUT:-120}"
 cat_status=0
 (while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
 	| tee -a "${sc_log}" \
 	| "${overall[@]}" ./tools/cat_until.sh -t "${CAT_TIMEOUT}" \
 		-a '^SAMPLER_PERIOD_END .* stop' -w 10 \
+		-r '^Sidecar: main booted: ' -R "${main_boot_timeout}" \
 		"^(\[[0-9]{5}\] )?(DONE)|(Rebooting)|MAIN_UPDATE_FAILED" \
 		"${SIDECAR_PORT}" || cat_status=$?
+
+if ((cat_status == 125)); then
+	printf -- '-sc: MAIN_NO_BOOT_REPORT: main sent no boot report in %d s after the Sidecar'"'"'s reset (its EN reset not reaching main?)\n' "${main_boot_timeout}" >&2
+	exit 8
+fi
 
 # A failure exit (main's DONE <sec> -<n> ...) panics main after its report,
 # for a core dump (main.cpp, EXIT_COREDUMP); main reboots, and the Sidecar

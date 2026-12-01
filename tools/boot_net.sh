@@ -25,8 +25,10 @@
 # main never ran this build's app, 4 if no DONE (the Sidecar unreachable,
 # or the run's time out), 5 if main runs another app, 6 after main crashed
 # (its core is left in the Sidecar's spiffs, and fetched over the web into
-# the capture as <prefix>.core.gz), 7 if main went silent on the link, 2 on
-# bad use; else 0.
+# the capture as <prefix>.core.gz), 7 if main went silent on the link, 8
+# if main sent no boot report within MAIN_BOOT_TIMEOUT s (default 120) of
+# the update, the reset or the Sidecar's restart (its EN reset not
+# reaching main, or main stuck before its link), 2 on bad use; else 0.
 #
 # Expects from boot.sh: NET_HOST, IDF_ARGS, RUN_SEC, CAT_TIMEOUT.
 # Not done here: main's own SPIFFS, bootloader and partition table, the
@@ -186,8 +188,19 @@ deadline=$((SECONDS + ${RUN_SEC:-600} + 900))   # the updates, the run, a core f
 reset_sent=false
 done_at=0
 status=4
+# main's boot report ("Sidecar: main booted:") is due within this many
+# seconds of each event that should reboot main: the update, the plain
+# reset, the Sidecar's restart. The Sidecar's console never goes idle, so
+# without it a main that never rebooted kept the run waiting for hours.
+# boot_wait_from: when the wait began, -1 once a boot report came.
+main_boot_timeout="${MAIN_BOOT_TIMEOUT:-120}"
+boot_wait_from=${SECONDS}
 headers="${net_tmp}/h"
 while ((SECONDS < deadline)); do
+	if ((boot_wait_from >= 0 && SECONDS - boot_wait_from >= main_boot_timeout)); then
+		status=8
+		break
+	fi
 	if ! curl -sS -m 10 -D "${headers}" -o "${net_tmp}/chunk" "${NET_URL}/console/out?since=${since}&wait=2000" 2>/dev/null; then
 		sleep 1   # restarting, or the network: keep asking
 		continue
@@ -197,12 +210,14 @@ while ((SECONDS < deadline)); do
 	if ((next < since)); then
 		printf -- '-net: the Sidecar restarted; its console from the start\n'
 		since=0
+		boot_wait_from=${SECONDS}
 		continue
 	fi
 	since="${next}"
 	if [[ -s "${net_tmp}/chunk" ]]; then
 		cat "${net_tmp}/chunk"
 		cat "${net_tmp}/chunk" >> "${net_log}"
+		grep -aq '^Sidecar: main booted: ' "${net_tmp}/chunk" && boot_wait_from=-1
 	fi
 	if grep -aqE '^UPDATE_FAILED|MAIN_UPDATE_FAILED' "${net_log}"; then
 		status=3
@@ -210,7 +225,7 @@ while ((SECONDS < deadline)); do
 	fi
 	# Nothing to update: no restart, no reset by the Sidecar; reset main for the run.
 	if ! ${reset_sent} && grep -aq '^UPDATE_DONE: nothing to do' "${net_log}"; then
-		console_cmd reset && reset_sent=true
+		console_cmd reset && reset_sent=true && boot_wait_from=${SECONDS}
 	fi
 	# main's DONE (or the Sidecar's, for main), then up to 10 s more for the
 	# sampler's last report (see boot_sidecar.sh); a failure exit reads on to
@@ -232,6 +247,10 @@ power_pid=""
 if ((status == 3)); then
 	printf -- '-net: the update failed (above)\n' >&2
 	exit 3
+fi
+if ((status == 8)); then
+	printf -- '-net: MAIN_NO_BOOT_REPORT: main sent no boot report in %d s (its EN reset not reaching main?)\n' "${main_boot_timeout}" >&2
+	exit 8
 fi
 if ! grep -aqE '^(\[[0-9]{5}\] )?DONE ' "${net_log}"; then
 	printf -- '-net: no DONE on the Sidecar'"'"'s console\n' >&2

@@ -40,6 +40,8 @@ def classify(text):
         return "ok", reason[:60]
     if m:
         return "fail", "Sidecar: " + m.group(1)[:50]
+    if re.search(r"MAIN_NO_BOOT_REPORT", text):
+        return "fail", "MAIN_NO_BOOT_REPORT (main never rebooted)"
     if re.search(r"MAIN_LINK_SILENT", text):
         return "fail", "MAIN_LINK_SILENT"
     if re.search(r"Guru Meditation|^Backtrace:", text, re.M):
