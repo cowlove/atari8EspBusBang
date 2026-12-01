@@ -1,6 +1,6 @@
-# The miner6 test pool: what is where
+# The test pool: what is where
 
-Update this table whenever hardware moves between slots (and say when). Slot N is the checkout `~/src/atari8EspBusBang.N` on miner6.local, with its own `tools/config` (untracked): the ports there (by-id, so by the ESP32's MAC) and the Tasmota plug follow whatever is cabled to that slot. After a move, check that the slot's `tools/config` still names the boards and plug now there, and that `tools/testpool_run.sh`'s line for the slot matches (`-net` with a Sidecar, `-DBOARD_VERSION=2` for a v2 board).
+Update this table whenever hardware moves between slots (and say when). Slot N is the checkout `~/src/atari8EspBusBang.N` on a24 (miner6 until 2026-12-01), with its own `tools/config` (untracked): the ports there (by-id, so by the ESP32's MAC) and the Tasmota plug follow whatever is cabled to that slot. After a move, check that the slot's `tools/config` still names the boards and plug now there, and that `tools/testpool_run.sh`'s line for the slot matches (`-net` with a Sidecar, `-DBOARD_VERSION=2` for a v2 board).
 
 Last moved: 2026-11-30, evening: the new 130XE went to .5 and .5's 130XE to .7, .7's main board is now FC:01:2C:2D:89:C8, and the logic-analyzer adapter cards came off .5 and .7 (with them in, .7 wouldn't boot). Before that, the same day (cleaned up: .1/.2 standalone v1 on 800XLs, .3/.4 Sidecar v2 on 600XLs, .5 standalone v1 on a 130XE, .6 Sidecar on a v1 board on a 130XE, .7 new: standalone v1 on a 130XE). Ports and plugs read from each slot's `tools/config` on 2026-11-30.
 

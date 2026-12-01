@@ -1,6 +1,6 @@
 # Repository Guidance
 
-Notes for anyone (people or agents) working in this repository: how the pieces fit, how we build, run and test them with `tools/`, the hardware on miner6 and a24, and what's still open. History lives in git (`git log -p AGENTS.md`); this file keeps what is true now, with dates where they help.
+Notes for anyone (people or agents) working in this repository: how the pieces fit, how we build, run and test them with `tools/`, the hardware on a24 (the test pool and the bench pairs), and what's still open. History lives in git (`git log -p AGENTS.md`); this file keeps what is true now, with dates where they help.
 
 ## The system in brief
 
@@ -37,7 +37,7 @@ Notes for anyone (people or agents) working in this repository: how the pieces f
 ## Rules for working here
 
 - **Git:** stage files by name; never `git commit -a` (submodule pointers, notably atari800's, get dirty on branch switches); don't commit `dependencies.lock`/`sidecar/dependencies.lock` churn, binaries or test disk images (`.atr`, `.atr.gz`: keep them outside the repo, e.g. `~/atari-testdisks/` on a24). Work on `master` and push it; `newboard1` is retired (merged 2026-11-27 as `-DBOARD_VERSION=2`): don't push it.
-- **The test pool (miner6) is the user's.** Its run loops run all the time (below). Deploying = push master, then fast-forward the checkouts (`git pull --ff-only`); the loops pick it up at their next run. Don't kill run loops, flash by hand, erase flash or switch the Tasmota plugs without asking. Stagger anything that boots several machines at once (~30 s apart: synchronized power-ons have interfered).
+- **The test pool (on a24 since 2026-12-01) is the user's.** Its run loops run all the time (below). Deploying = push master, then fast-forward the checkouts (`git pull --ff-only`); the loops pick it up at their next run. Don't kill run loops, flash by hand, erase flash or switch the Tasmota plugs without asking. Stagger anything that boots several machines at once (~30 s apart: synchronized power-ons have interfered).
 - **The bench pairs on a24 are the user's too:** don't run on them unless asked.
 - **Serial flashing of main is by hand only**, with the Atari disconnected or off (ROM download mode needs MPD = GPIO46 low, which a powered Atari pulls). Machines with a Sidecar update main by OTA only.
 - **eFuses:** `tools/efuse_check.sh` (run by boot.sh with the Atari off) burns `set-flash-voltage 3.3V` when missing (GPIO45 = D7 is the VDD_SPI strap); any other burn needs the user's explicit OK.
@@ -80,20 +80,20 @@ Use `tools/boot.sh` for every hardware build/flash/boot rather than `idf.py flas
 
 **Other tools.** `tools/halt.sh` (ask a running main to stop: `exit 2` on its USB and/or `main exit 2` through the Sidecar's console); `tools/screenshot_png.py <log> <png>` (renders the shutdown report's screenshot); `tools/bench_soak.sh` (`-sc -qq` runs back to back); `tools/bench_net_soak.sh [-H host] [-t 180] [-n runs] [-m both|main|sidecar]` (`-net` runs with new BOOT_TOKENs each, every run an OTA of both apps; `stash/bench_net_soak.summary`; stop with `touch stash/bench_net_soak.STOP`); `tools/core1_cycle_count.py` (core 1's static cycle counts per sample point, run after every build); `tools/verify_*.py` (the post-build checks, below).
 
-## The test pool on miner6
+## The test pool (on a24)
 
-Seven Ataris with boards on `miner6.local` (`ssh miner6.local`; plain `git@github.com` remotes, pulls work through the forwarded agent). Checkouts `~/src/atari8EspBusBang.<N>`, N = 1-7, all on `master`. "Fast-forward machine 3" means `git -C ~/src/atari8EspBusBang.3 pull --ff-only` there (after pushing). `tools/testpool_forEach.sh "<cmd>"` runs a command in all seven.
+Seven Ataris with boards, cabled to a24 (this machine) since 2026-12-01 (miner6 before). Checkouts `~/src/atari8EspBusBang.<N>`, N = 1-7 (fresh clones, plain `git@github.com` remotes), all on `master`, beside this working checkout (`~/src/atari8EspBusBang`) and the bench pairs' `.a`/`.b`. "Fast-forward machine 3" means `git -C ~/src/atari8EspBusBang.3 pull --ff-only` (after pushing). `tools/testpool_forEach.sh "<cmd>"` runs a command in all seven.
 
 **What is where: `docs/testpool.md`**, a table the user updates when hardware moves between slots (each slot's Atari, main board and version, MACs, plug, quirks). Read it before reasoning about a machine; don't trust older notes about which Atari is in which slot.
 
-- **Run loops:** each checkout runs `tools/testpool_runloop.sh` (the user's, always running), which runs `tools/testpool_run.sh` over and over: one `boot.sh` run per pass with that machine's line (`-net` for the Sidecar machines .3/.4/.6 since 2026-11-29, their Sidecars' addresses as `NET_HOST` in each checkout's `tools/config`; `-sc` before, `-DBOARD_VERSION=2` for .3/.4, `-bc SDX_AUTO -p -t 20000`, plus the current test's knobs: `SOAK`/`LOOP` at the top of the script). Changing what the pool runs = editing `testpool_run.sh`, push, fast-forward.
+- **Run loops:** each checkout runs `tools/testpool_runloop.sh` (the user's, always running, in screen sessions `atari.1`-`atari.7`), which runs `tools/testpool_run.sh` over and over: one `boot.sh` run per pass with that machine's line (`-net` for the Sidecar machines .3/.4/.6 since 2026-11-29, their Sidecars' addresses as `NET_HOST` in each checkout's `tools/config`; `-sc` before, `-DBOARD_VERSION=2` for .3/.4, `-bc SDX_AUTO -p -t 20000`, plus the current test's knobs: `SOAK`/`LOOP` at the top of the script). Changing what the pool runs = editing `testpool_run.sh`, push, fast-forward.
 - **Monitoring:** each machine's `stash/` (`mainapp.output.latest` is the run in progress); tally DONE lines across `stash/*.mainapp.output`. Check a fresh deploy ~90 s after POWER ON for `io:` lines, and report boot failures early.
 - **Stopping a machine** (only when asked): `tools/halt.sh` in its checkout (main ends with `DONE ... 2`), then the run loop starts the next run unless it's killed: killing a loop is the user's call.
 - **Bootloaders:** main's bootloader (with its bus sample hook, below) reaches a board only by a USB flash: plain boot.sh does it (.1/.2/.5); the Sidecar machines need a by-hand bootloader flash (the user's).
 
 ## The a24 bench
 
-On a24 (this machine), bench pairs with their own letter-suffixed clones (`~/src/atari8EspBusBang.a`, `.b`), each with its own `tools/config` and `stash/`; not to be used unless asked. Pair A: the DevKitC carrier (board version 2), main N8R2 FC:01:2C:2D:91:68, Sidecar N16R8 7C:4F:AD:BD:1B:A4. No Atari: bench runs are `FAKE_CLOCK` builds (core 0 drives a fake clock, R/W and A0), e.g. `boot.sh -sc -t 30 -DFAKE_CLOCK=1 -DFAKE_SIO=1 -DBOARD_VERSION=2 -bc BENCH_FAKESIO_SC` (FAKE_SIO: core 0 plays the 6502's PBI side; PASS/FAIL in its report). A Sidecar OTAs a USB-flashed main back to its staged app: stage first. Identify a board by `esptool flash-id` (16 MB + 8 MB PSRAM = a Sidecar).
+On a24 (this machine) too, bench pairs with their own letter-suffixed clones (`~/src/atari8EspBusBang.a`, `.b`), each with its own `tools/config` and `stash/`; not to be used unless asked. Pair A: the DevKitC carrier (board version 2), main N8R2 FC:01:2C:2D:91:68, Sidecar N16R8 7C:4F:AD:BD:1B:A4. No Atari: bench runs are `FAKE_CLOCK` builds (core 0 drives a fake clock, R/W and A0), e.g. `boot.sh -sc -t 30 -DFAKE_CLOCK=1 -DFAKE_SIO=1 -DBOARD_VERSION=2 -bc BENCH_FAKESIO_SC` (FAKE_SIO: core 0 plays the 6502's PBI side; PASS/FAIL in its report). A Sidecar OTAs a USB-flashed main back to its staged app: stage first. Identify a board by `esptool flash-id` (16 MB + 8 MB PSRAM = a Sidecar).
 
 **OpenOCD on a Sidecar** (udev rule installed): `openocd -c "set ESP_RTOS FreeRTOS" -f board/esp32s3-builtin.cfg -c "adapter serial <MAC>" -c "gdb_memory_map disable"`, then `xtensa-esp32s3-elf-gdb -ex "target extended-remote :3333" -ex interrupt -ex "thread apply all bt" sidecar/build/sidecar.elf`. With memory protection on (the default) a gdb attach resets the chip: turn `CONFIG_ESP_SYSTEM_MEMPROT` off for such a session. Breakpoints in flash need `hbreak`. With a USB host attached IDF treats the chip as debugged: a panic breaks instead of rebooting.
 

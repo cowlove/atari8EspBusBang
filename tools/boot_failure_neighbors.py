@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Real boot failures on the miner6 pool vs other machines' reboots near them.
+"""Real boot failures on the test pool vs other machines' reboots near them.
 
-Run on miner6:  python3 tools/boot_failure_neighbors.py [YYYYMMDD (since)]
+Run on the pool's host (a24):  python3 tools/boot_failure_neighbors.py [YYYYMMDD (since)]
 
 For every capture (~/src/atari8EspBusBang.N/stash/*.mainapp.{metadata,output}):
 classify the run, then for each real failure list the other machines' run
