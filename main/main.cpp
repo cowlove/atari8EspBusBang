@@ -2539,6 +2539,7 @@ CORE0_HOTSPOTS_ATTR void core0Loop() {
 
 #if !A8BB_SIDECAR && !defined(GPIO19_IN_USE) && !defined(CSIM)
 static void waitForUsbConsoleHost(const char *when, uint32_t timeoutMs);
+void usbConsoleReport();   // pbi.cpp
 #endif
 
 void IFLASH_ATTR threadFunc(void *) { 
@@ -2643,6 +2644,7 @@ void IFLASH_ATTR threadFunc(void *) {
 #endif
 #if !A8BB_SIDECAR && !defined(GPIO19_IN_USE) && !defined(CSIM)
     waitForUsbConsoleHost("exit report", 2000);
+    usbConsoleReport();   // pbi.cpp: the periodic output's waits for the host
 #endif
 #ifdef FAKE_CLOCK
     LOG("Shutdown atariRam[0x0180]=%02x\n", atariRam[0x0180]);

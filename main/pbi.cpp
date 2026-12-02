@@ -407,6 +407,40 @@ bool pbiCopyAndMapPagesIntoBasemem(PbiIocb *p, int startPage, int pages, uint8_t
 // flash code, WiFi and FreeRTOS), and its ~530 bytes of IRAM were the
 // margin that keeps core 0's interrupt stack out of core 1's hot-data bank
 // (the post-link check, tools/verify_core1_hot_data.py).
+#if !A8BB_SIDECAR && !defined(GPIO19_IN_USE) && !defined(CSIM)
+// The USB console before a periodic line (standalone builds: the same ones
+// as waitForUsbConsoleHost(), main.cpp). IDF's console drops every write
+// (EIO) while usb_serial_jtag_is_connected() is false, a flag only its
+// FreeRTOS tick hook updates (USB SOFs seen since the last tick). With the
+// bus hot, interrupts are masked: no ticks, so a false flag (a USB glitch,
+// e.g. the Atari's power-on right after BOOT COMPLETE) can outlive its
+// cause. Here, cold with interrupts on, give the ticks up to 20 ms to see
+// the host, and clear stdout's error flag. The counts go in the exit report
+// (usbConsoleReport()): whether this ever happens, and whether it helped.
+DRAM_ATTR static uint32_t usbConsoleWaits = 0, usbConsoleRecovered = 0, usbConsoleGaveUp = 0;
+DRAM_ATTR static uint32_t usbConsoleWaitMsMax = 0;
+static void usbConsoleBeforePrint() {
+    if (!usb_serial_jtag_is_connected()) {
+        usbConsoleWaits++;
+        const uint32_t start = millis();
+        while (!usb_serial_jtag_is_connected() && millis() - start < 20)
+            delay(1);
+        const uint32_t waited = millis() - start;
+        if (waited > usbConsoleWaitMsMax) usbConsoleWaitMsMax = waited;
+        if (usb_serial_jtag_is_connected()) usbConsoleRecovered++;
+        else usbConsoleGaveUp++;
+    }
+    if (ferror(stdout)) clearerr(stdout);
+}
+void usbConsoleReport() {
+    LOG("USB console before periodic output: %u waits for the host (%u recovered, %u gave up, "
+        "longest %u ms)\n", (unsigned)usbConsoleWaits, (unsigned)usbConsoleRecovered,
+        (unsigned)usbConsoleGaveUp, (unsigned)usbConsoleWaitMsMax);
+}
+#else
+static inline void usbConsoleBeforePrint() {}
+#endif
+
 void handleSerialIO(PbiIocb *pbiRequest) { 
     if (0 && (pbiRequest->result & (RES_FLAG_NEED_COPYIN | RES_FLAG_COPYOUT)) != 0) { 
         LOG("copy in/out result=0x%02x, addr 0x%04x len %d\n", 
@@ -415,6 +449,7 @@ void handleSerialIO(PbiIocb *pbiRequest) {
     if (config.logScreen) {
         DRAM_ATTR static int lastScreenLogSample = -1;
         if (elapsedSec != lastScreenLogSample) {
+            usbConsoleBeforePrint();
             logNewAtariScreenLines();
             lastScreenLogSample = elapsedSec;
             fflush(stdout);
@@ -425,6 +460,7 @@ void handleSerialIO(PbiIocb *pbiRequest) {
 #endif
     DRAM_ATTR static int lastPrint = -999;
     if (elapsedSec - lastPrint >= config.serialStatusSec) {
+        usbConsoleBeforePrint();
         handleSerialInput();
         lastPrint = elapsedSec;
         DRAM_ATTR static int lastIoCount = 0;
@@ -520,6 +556,7 @@ void handleSerialIO(PbiIocb *pbiRequest) {
     }
     if (config.serialScreenDumpSec > 0 &&
         elapsedSec - lastScreenShot >= config.serialScreenDumpSec) {
+        usbConsoleBeforePrint();
         handleSerialInput();
         dumpScreenToSerial('Y');
         fflush(stdout);
