@@ -1061,7 +1061,8 @@ void copyCharMap() {
 //      in a page, both terms changed every page.
 //
 // Base memory is tested a page at a time, its contents saved first and put
-// back after, so the program and the OS keep running: zero page $00-$7F
+// back after, so the program and the OS keep running (but for $0249 and
+// $0600, which main writes itself: see memtestRound()): zero page $00-$7F
 // (the compiler's registers and variables are $80-$FF), the hardware stack
 // below the stack pointer, $0200-$9FFF ($0200-$7FFF on MegaCart, whose
 // cartridge covers $8000-$BFFF), the RAM under the AtariMax cartridge
@@ -1370,9 +1371,22 @@ MT_CODE static void mtRound1(void) {
     mtBasePage(0x00, 0x00, 0x80, 0xff, 0);
     mtRegion = 's';
     mtBasePage(0x01, 0x00, 0x00, 0xff, MT_F_STACK);
+    // Two bytes main itself writes into the Atari's RAM while stress runs
+    // stay out (false errors otherwise, and worse: a page's restore would
+    // undo main's write): $0249, PDIMSK, whose device bit main sets and
+    // clears with each PBI interrupt (raiseInterrupt(), clearInterrupt();
+    // restoring a stale PDIMSK under a raised interrupt leaves the OS
+    // ignoring it), and $0600, the watchdog byte main clears once it reads
+    // resetWdt()'s $DE there. Seen on .5, 2026-12-02: M errors at $0249 only,
+    // bit 1, the board's device bit.
     mtRegion = 'b';
-    for (uint8_t page = 0x02; page < MT_BASE_TOP; ++page)
-        if (page != wPage && page != (uint8_t)(wPage + 1)) mtBasePage(page, 0, 0, 0xff, 0);
+    mtBasePage(0x02, 0x00, 0x49, 0xff, 0);
+    mtBasePage(0x02, 0x4a, 0x00, 0xff, 0);
+    for (uint8_t page = 0x03; page < MT_BASE_TOP; ++page) {
+        if (page == wPage || page == (uint8_t)(wPage + 1)) continue;
+        if (page == 0x06) mtBasePage(page, 0x01, 0x00, 0xff, 0);
+        else mtBasePage(page, 0, 0, 0xff, 0);
+    }
 #if MT_HAVE_CART
     // Nothing lives under the cartridge: no save, nothing to put back.
     mtRegion = 'c';
