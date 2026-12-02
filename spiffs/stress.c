@@ -1353,6 +1353,79 @@ MT_CODE static void mtReport(void) {
     }
 }
 
+// The OS-off trap. With the OS ROM switched off, an NMI, RESET or IRQ/BRK
+// takes its vector from the RAM under it ($FFFA-$FFFF), which nothing sets:
+// $0000, where a $00 makes a BRK storm that leaves no trace of how it
+// started (.7, 2026-12-02: always with the OS off, mostly in the RAM test's
+// under-OS pages). So those vectors point at this handler, in the
+// workspace's first page (tested from C, rebuilt each round; nothing else
+// under test). Its first entry records the registers, the pushed P and PC
+// (a BRK's PC is its address + 2), S and PORTB at mtW+MT_TRAP_REC, then it
+// spins with IRQs masked: resetWdt() stops, main's IO timeout ends the run,
+// and the core dump holds the record (tools/stress_core.py).
+//   +0 $A5 once set   +1 kind: 1 NMI, 2 RESET, 3 IRQ/BRK   +2 A  +3 X  +4 Y
+//   +5 P  +6 PC lo  +7 PC hi  +8 S  +9 (scratch)  +10 PORTB as read
+#define MT_TRAP_CODE 0x40
+#define MT_TRAP_REC 0xa0
+// Entries: three of 6 bytes (pha; lda #kind; jmp common), then common.
+MT_CODE static void mtInstallTrap(void) {
+    volatile uint8_t *t = mtW + MT_TRAP_CODE;
+    const uint16_t code = (uint16_t)(mtW + MT_TRAP_CODE), rec = (uint16_t)(mtW + MT_TRAP_REC);
+    const uint16_t common = code + 18;
+    uint8_t n = 0;
+#define MT_ABS(op, a) do { t[n++] = (op); t[n++] = (uint8_t)(a); t[n++] = (uint8_t)((a) >> 8); } while (0)
+    for (uint8_t kind = 1; kind <= 3; ++kind) {
+        t[n++] = 0x48;                                // pha
+        t[n++] = 0xa9; t[n++] = kind;                 // lda #kind
+        MT_ABS(0x4c, common);                         // jmp common
+    }
+    t[n++] = 0x78;                                    // sei
+    MT_ABS(0x8d, rec + 9);                            // sta rec+9      the kind
+    MT_ABS(0xad, rec);                                // lda rec+0
+    t[n++] = 0xc9; t[n++] = 0xa5;                     // cmp #$A5       recorded before?
+    t[n++] = 0xf0; const uint8_t beqAt = n; t[n++] = 0;   // beq spin
+    t[n++] = 0x68;                                    // pla            the entry's A
+    MT_ABS(0x8d, rec + 2);
+    MT_ABS(0x8e, rec + 3);                            // stx
+    MT_ABS(0x8c, rec + 4);                            // sty
+    MT_ABS(0xad, rec + 9);
+    MT_ABS(0x8d, rec + 1);                            // the kind
+    for (uint8_t i = 5; i <= 7; ++i) {                // P, PC lo, PC hi
+        t[n++] = 0x68;                                // pla
+        MT_ABS(0x8d, rec + i);
+    }
+    t[n++] = 0xba;                                    // tsx
+    MT_ABS(0x8e, rec + 8);
+    MT_ABS(0xad, 0xd301);                             // lda PORTB
+    MT_ABS(0x8d, rec + 10);
+    t[n++] = 0xa9; t[n++] = 0xa5;                     // lda #$A5
+    MT_ABS(0x8d, rec);                                // sta rec+0      recorded
+    t[beqAt] = (uint8_t)(n - (beqAt + 1));
+    const uint16_t spin = code + n;
+    MT_ABS(0x4c, spin);                               // spin: jmp spin
+#undef MT_ABS
+    // The vectors under the OS ROM ($FFFA NMI, $FFFC RESET, $FFFE IRQ/BRK).
+    __asm__ volatile("sei" ::: "memory");
+    *nmien = 0;
+    *portb = 0xfe; *portb = 0xfe;
+    volatile uint8_t *v = (volatile uint8_t *)0xfffa;
+    for (uint8_t kind = 0; kind < 3; ++kind) {
+        const uint16_t entry = code + kind * 6;
+        v[kind * 2] = (uint8_t)entry;
+        v[kind * 2 + 1] = (uint8_t)(entry >> 8);
+    }
+    *portb = 0xff; *portb = 0xff;
+    *nmien = 0x40;
+    __asm__ volatile("cli" ::: "memory");
+}
+
+// Each round, after the workspace test (memtestRound() runs first in the
+// round, so it's armed before any other test turns the OS off).
+MT_CODE static void mtTrapSetup(void) {
+    for (uint8_t i = 0; i < 16; ++i) mtW[MT_TRAP_REC + i] = 0;
+    mtInstallTrap();
+}
+
 MT_CODE static void mtRound1(void);
 
 // One round over all of it, and its report (called from bank 0 via CART_CALL).
@@ -1365,6 +1438,7 @@ MT_CODE static void mtRound1(void) {
     mtRoundOk = (uint16_t)(mtPageAsmEnd - mtPageAsm) <= sizeof(mtW) - MT_CODE_OFS;
     if (!mtRoundOk) return;
     mtTestWorkspace();
+    mtTrapSetup();                            // the workspace test wiped it
     const uint8_t wPage = (uint8_t)((uint16_t)mtW >> 8);   // and wPage + 1
 
     mtRegion = 'z'; mtBank = 0;
@@ -1523,7 +1597,7 @@ int main() {
         printf("0x%02x, ", observedMap[i]);
         if ((i & 3) == 3) printf("\n");
     }
-    printf("Detected extended memory type %d\n", bankType);
+    printf("ext mem type %d\n", bankType);
     BT_CALL(btSetup);   // reopens E: (AtariMax), which resets LMARGN
     OS.lmargn = 0;
     printf("%s", btLine);
@@ -1538,6 +1612,9 @@ int main() {
 
     long loopCount = 0;
     while(1) { 
+        // First: it also arms the OS-off trap (mtTrapSetup()) before any
+        // test of the round turns the OS ROM off.
+        MT_CALL(memtestRound);
         testExtMem(1, 0);
         CART_CALL(1, testOsBanked);
         CART_CALL(1, testCartBankBanked);
@@ -1549,7 +1626,6 @@ int main() {
         }
 #endif
         BT_CALL(btRound);
-        MT_CALL(memtestRound);
         if (mtLineLen) {                      // the RAM test's new errors
             printf("%s", mtLine);
             int f2 = open("J1:LOG", O_CREAT | O_WRONLY);
