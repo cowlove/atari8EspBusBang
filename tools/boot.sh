@@ -21,7 +21,11 @@ cd "$PROJECT_ROOT"
 # the script's exit status stays as it was. No power control (MQTT_HOST,
 # TAS unset): nothing done.
 boot_power_off_at_exit() {
-	if [[ "${BOOT_POWERED_OFF:-}" == 1 ]]; then return 0; fi
+	if [[ "${BOOT_POWERED_OFF:-}" == 1 ]]; then
+		# boot_power_off_now()'s: let it finish (the plug's confirmation).
+		if [[ -n "${BOOT_POWER_OFF_PID:-}" ]]; then wait "${BOOT_POWER_OFF_PID}" 2>/dev/null || true; fi
+		return 0
+	fi
 	"${PROJECT_ROOT}/tools/power_off.sh" || true
 }
 trap boot_power_off_at_exit EXIT
@@ -30,10 +34,15 @@ trap boot_power_off_at_exit EXIT
 # dump, the crash bundle, a Sidecar's core fetch. Main isn't serving the bus
 # well then, and a 6502 left running against it may hurt the Atari (bus
 # conflicts driving its DRAM). The caller first kills its power-on waiter,
-# so nothing turns it back on; the exit trap then has nothing left to do.
+# so nothing turns it back on. In the background: the plug's confirmation
+# takes seconds, and the caller must read on at once (main's panic output
+# right after a failure DONE is lost if nobody reads its port, "Rebooting"
+# included: boot.sh then waited out its read-on, 2026-12-02). The exit
+# trap waits for it.
 boot_power_off_now() {
 	if [[ "${BOOT_POWERED_OFF:-}" == 1 ]]; then return 0; fi
-	"${PROJECT_ROOT}/tools/power_off.sh" || true
+	"${PROJECT_ROOT}/tools/power_off.sh" &
+	BOOT_POWER_OFF_PID=$!
 	BOOT_POWERED_OFF=1
 }
 
@@ -304,7 +313,7 @@ boot_power_off_now
 run_out="${RUN_CAPTURE_PREFIX:-}.output"
 if [[ -n "${RUN_CAPTURE_PREFIX:-}" && -f "${run_out}" ]] && grep -aqE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${run_out}"; then
 	(while sleep .1; do if [[ -c "${PORT}" ]]; then stty -F "${PORT}" -echo raw || exit; cat "${PORT}" || exit; fi; done) \
-		| ./tools/cat_until.sh -t 180 "Rebooting" "${PORT}" || true
+		| timeout 300 ./tools/cat_until.sh -t 180 "Rebooting" "${PORT}" || true
 fi
 
 # A crash in the console output: pull and decode the core dump and bundle
