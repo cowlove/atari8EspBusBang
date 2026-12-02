@@ -1050,6 +1050,367 @@ void copyCharMap() {
         *nmien = 192;
 }
 
+// ===========================================================================
+// RAM test: every byte of base memory and of each extended bank found by
+// probeExtMem(), written and read back with two patterns each round:
+//
+//   A, rotating by round: $00, $FF, $55, $AA, the address's low byte XOR its
+//      page, and that inverted (stuck bits, shorted neighbours, address bits
+//      within a page);
+//   B, pseudo-random per page and round: (y + add) ^ xor, every value once
+//      in a page, both terms changed every page.
+//
+// Base memory is tested a page at a time, its contents saved first and put
+// back after, so the program and the OS keep running: zero page $00-$7F
+// (the compiler's registers and variables are $80-$FF), the hardware stack
+// below the stack pointer, $0200-$9FFF ($0200-$7FFF on MegaCart, whose
+// cartridge covers $8000-$BFFF), the RAM under the AtariMax cartridge
+// ($A000-$BFFF, cartridge off), and the RAM under the OS ROM ($C000-$CFFF,
+// $D800-$FFFF, OS off). Extended banks: every page of each bank, then
+// pattern B written to all of them and read back once all are written, so
+// banks that alias each other (a stuck bank-select bit) show up too.
+//
+// While a page is under test nothing else may touch it: not the C stack,
+// not an interrupt. So one assembly routine (mtPageAsm) does a page's whole
+// sequence (PORTB/cartridge setup, save, fill, verify, restore) with IRQs
+// and NMIs off, touching only zero page $82-$88 (caller-saved registers)
+// and the workspace mtW (two pages): its parameters and error log, and the
+// routine itself, copied there so it also runs with the cartridge off. It uses no
+// JSR or JMP (relative branches only), so the copy runs anywhere. The
+// workspace is tested from C, the save buffers mtS0/mtS1 each with the
+// other as its buffer. ANTIC still reads the screen, display list and font
+// while their pages are under test: the screen may flicker.
+//
+// Reported: M<errors> on the round's line, and the first errors as
+//   M <region> <address> w<written> r<read> <reread>
+// region: z zero page, s stack, b base, c under the cartridge, o under the
+// OS, w the workspace, x<bank> an extended bank (PORTB index, as in E).
+// The reread is a second read right after the failing one: the same wrong
+// value means the RAM holds it; the right value, that the first read was
+// wrong on the bus.
+// ===========================================================================
+
+#ifdef STRESS_MEGACART
+#define MT_CODE
+#define MT_CALL(function) (function)()
+#define MT_SECTION ".text"
+#define MT_RODATA
+#define MT_BASE_TOP 0x80           // the cartridge from $8000
+#define MT_HAVE_CART 0
+#else
+#define MT_CODE CART_BANK(5)
+#define MT_CALL(function) CART_CALL(5, (function))
+#define MT_SECTION ".section .bank5,\"axR\",@progbits"
+#define MT_RODATA __attribute__((section(".bank5.rodata")))
+#define MT_BASE_TOP 0xa0
+#define MT_HAVE_CART 1
+#define MT_HOME 5                  // $D500+5: this code's bank back
+#endif
+
+// The workspace's layout (offsets into mtW).
+#define MT_FLAGS 0
+#define MT_PAGE 1
+#define MT_LO 2                    // first byte; the loops end at MT_END
+#define MT_END 3                   // (MT_LO == MT_END: all 256)
+#define MT_PORTB 4                 // PORTB while the page is under test
+#define MT_NPAT 5
+#define MT_MASK 6                  // pattern n: ((y & mask) + add) ^ xor
+#define MT_ADD 8
+#define MT_XOR 10
+#define MT_SAVE 12                 // the save buffer's page
+#define MT_HOMEBANK 13
+#define MT_ERRLO 14
+#define MT_ERRHI 15
+#define MT_BITS 16                 // every bit that read wrong, ORed
+#define MT_LOGN 17                 // bytes used in MT_LOG
+#define MT_LOG 18                  // 4 entries: y, written, read, reread
+#define MT_LOG_BYTES 16
+#define MT_CODE_OFS 256            // the routine's copy: the second page
+
+#define MT_F_SAVE 0x01
+#define MT_F_RESTORE 0x02
+#define MT_F_FILL 0x04
+#define MT_F_VERIFY 0x08
+#define MT_F_CART 0x10             // cartridge off ($D510) while under test
+#define MT_F_STACK 0x20            // end below the stack pointer (page 1)
+
+__attribute__((aligned(256))) uint8_t mtW[512];
+__attribute__((aligned(256))) uint8_t mtS0[256];
+__attribute__((aligned(256))) uint8_t mtS1[256];
+
+__asm__(MT_SECTION "\n"
+        ".globl mtPageAsm\nmtPageAsm:\n"
+        "\tsei\n\tlda #0\n\tsta 0xd40e\n"
+        "\tlda mtW+" BT_STR(MT_FLAGS) "\n\tand #" BT_STR(MT_F_CART) "\n\tbeq 1f\n"
+        "\tsta 0xd510\n"
+        "1:\n\tlda mtW+" BT_STR(MT_PORTB) "\n\tsta 0xd301\n"
+        "\tlda #0\n\tsta __rc2\n\tsta __rc4\n"
+        "\tlda mtW+" BT_STR(MT_PAGE) "\n\tsta __rc3\n"
+        "\tlda mtW+" BT_STR(MT_SAVE) "\n\tsta __rc5\n"
+        "\tlda mtW+" BT_STR(MT_FLAGS) "\n\tand #" BT_STR(MT_F_STACK) "\n\tbeq 2f\n"
+        "\ttsx\n\ttxa\n\tsec\n\tsbc #4\n\tsta mtW+" BT_STR(MT_END) "\n"
+        "2:\n\tlda mtW+" BT_STR(MT_FLAGS) "\n\tand #" BT_STR(MT_F_SAVE) "\n\tbeq 3f\n"
+        "\tldy mtW+" BT_STR(MT_LO) "\n"
+        "4:\n\tlda (__rc2),y\n\tsta (__rc4),y\n\tiny\n\tcpy mtW+" BT_STR(MT_END) "\n\tbne 4b\n"
+        "3:\n\tldx #0\n"
+        // A pattern: fill, then verify.
+        "5:\n\tlda mtW+" BT_STR(MT_FLAGS) "\n\tand #" BT_STR(MT_F_FILL) "\n\tbeq 7f\n"
+        "\tldy mtW+" BT_STR(MT_LO) "\n"
+        "6:\n\ttya\n\tand mtW+" BT_STR(MT_MASK) ",x\n\tclc\n\tadc mtW+" BT_STR(MT_ADD) ",x\n"
+        "\teor mtW+" BT_STR(MT_XOR) ",x\n\tsta (__rc2),y\n"
+        "\tiny\n\tcpy mtW+" BT_STR(MT_END) "\n\tbne 6b\n"
+        "7:\n\tlda mtW+" BT_STR(MT_FLAGS) "\n\tand #" BT_STR(MT_F_VERIFY) "\n\tbeq 12f\n"
+        "\tldy mtW+" BT_STR(MT_LO) "\n"
+        "8:\n\ttya\n\tand mtW+" BT_STR(MT_MASK) ",x\n\tclc\n\tadc mtW+" BT_STR(MT_ADD) ",x\n"
+        "\teor mtW+" BT_STR(MT_XOR) ",x\n\tsta __rc6\n"
+        "\tlda (__rc2),y\n\tcmp __rc6\n\tbeq 9f\n"
+        // A wrong byte: count it, OR in its bits, log the first few.
+        "\tsta __rc7\n\teor __rc6\n\tora mtW+" BT_STR(MT_BITS) "\n\tsta mtW+" BT_STR(MT_BITS) "\n"
+        "\tinc mtW+" BT_STR(MT_ERRLO) "\n\tbne 10f\n\tinc mtW+" BT_STR(MT_ERRHI) "\n"
+        "10:\n\tstx __rc8\n\tldx mtW+" BT_STR(MT_LOGN) "\n\tcpx #" BT_STR(MT_LOG_BYTES) "\n\tbcs 11f\n"
+        "\ttya\n\tsta mtW+" BT_STR(MT_LOG) ",x\n"
+        "\tlda __rc6\n\tsta mtW+" BT_STR(MT_LOG) "+1,x\n"
+        "\tlda __rc7\n\tsta mtW+" BT_STR(MT_LOG) "+2,x\n"
+        "\tlda (__rc2),y\n\tsta mtW+" BT_STR(MT_LOG) "+3,x\n"
+        "\tinx\n\tinx\n\tinx\n\tinx\n\tstx mtW+" BT_STR(MT_LOGN) "\n"
+        "11:\n\tldx __rc8\n"
+        "9:\n\tiny\n\tcpy mtW+" BT_STR(MT_END) "\n\tbne 8b\n"
+        "12:\n\tinx\n\tcpx mtW+" BT_STR(MT_NPAT) "\n\tbne 5b\n"
+        "\tlda mtW+" BT_STR(MT_FLAGS) "\n\tand #" BT_STR(MT_F_RESTORE) "\n\tbeq 13f\n"
+        "\tldy mtW+" BT_STR(MT_LO) "\n"
+        "14:\n\tlda (__rc4),y\n\tsta (__rc2),y\n\tiny\n\tcpy mtW+" BT_STR(MT_END) "\n\tbne 14b\n"
+        "13:\n\tlda #0xff\n\tsta 0xd301\n"
+        "\tlda mtW+" BT_STR(MT_FLAGS) "\n\tand #" BT_STR(MT_F_CART) "\n\tbeq 15f\n"
+        "\tldy mtW+" BT_STR(MT_HOMEBANK) "\n\tsta 0xd500,y\n"
+        "15:\n\tlda #0x40\n\tsta 0xd40e\n\tcli\n\trts\n"
+        ".globl mtPageAsmEnd\nmtPageAsmEnd:\n"
+        ".text\n");
+extern const uint8_t mtPageAsm[], mtPageAsmEnd[];
+
+// The first errors since boot, for bank 0 to print and log.
+#define MT_LOGGED 8
+struct MtErr { uint8_t region, bank, page, y, written, read, reread; };
+struct MtErr mtLog[MT_LOGGED];
+uint8_t mtLogged = 0, mtPrinted = 0, mtBitsAll = 0, mtRoundOk = 0;
+uint32_t mtErrors = 0;
+static uint16_t mtSeed = 0xace1;
+static uint8_t mtRound = 0, mtBank = 0, mtRegion = 0;
+
+// One pseudo-random byte: a 16-bit Galois LFSR, no multiply (the compiler
+// runtime is in bank 0).
+MT_CODE static uint8_t mtRand(void) {
+    uint8_t lsb = mtSeed & 1;
+    mtSeed >>= 1;
+    if (lsb) mtSeed ^= 0xb400;
+    return (uint8_t)mtSeed;
+}
+
+MT_CODE static void mtNote(uint8_t page, uint8_t y, uint8_t written, uint8_t read, uint8_t reread) {
+    if (mtLogged >= MT_LOGGED) return;
+    struct MtErr *e = &mtLog[mtLogged++];
+    e->region = mtRegion; e->bank = mtBank; e->page = page;
+    e->y = y; e->written = written; e->read = read; e->reread = reread;
+}
+
+// Pattern A for this round and page into slot n.
+MT_CODE static void mtPatternA(uint8_t n, uint8_t page) {
+    static MT_RODATA const uint8_t constants[4] = { 0x00, 0xff, 0x55, 0xaa };
+    uint8_t k = mtRound & 7;
+    if (k >= 6) k -= 6;                       // 0-5, roughly evenly
+    mtW[MT_MASK + n] = 0; mtW[MT_ADD + n] = 0;
+    if (k < 4) {
+        mtW[MT_XOR + n] = constants[k];
+    } else {
+        mtW[MT_MASK + n] = 0xff;
+        mtW[MT_XOR + n] = page;
+        if (k == 5) mtW[MT_XOR + n] = page ^ 0xff;
+        // ((y & ff) + 0) ^ page; inverted: ^ ~page flips every bit of it.
+    }
+}
+
+MT_CODE static void mtPatternB(uint8_t n, uint8_t add, uint8_t x) {
+    mtW[MT_MASK + n] = 0xff; mtW[MT_ADD + n] = add; mtW[MT_XOR + n] = x;
+}
+
+// Run the routine on one page (its parameters set) and collect its errors.
+MT_CODE static void mtRun(uint8_t page, uint8_t lo, uint8_t end, uint8_t portb, uint8_t flags,
+                          uint8_t npat) {
+    mtW[MT_FLAGS] = flags; mtW[MT_PAGE] = page; mtW[MT_LO] = lo; mtW[MT_END] = end;
+    mtW[MT_PORTB] = portb; mtW[MT_NPAT] = npat;
+    mtW[MT_SAVE] = (uint8_t)((uint16_t)mtS0 >> 8);
+    if (page == mtW[MT_SAVE]) mtW[MT_SAVE] = (uint8_t)((uint16_t)mtS1 >> 8);
+#if MT_HAVE_CART
+    mtW[MT_HOMEBANK] = MT_HOME;
+#endif
+    mtW[MT_ERRLO] = mtW[MT_ERRHI] = mtW[MT_BITS] = mtW[MT_LOGN] = 0;
+    // Not through a function pointer: that compiles to a JSR to
+    // __call_indir, in bank 0, which isn't mapped here.
+    __asm__ volatile("jsr mtW+" BT_STR(MT_CODE_OFS)
+                     ::: "a", "x", "y", "p", "rc2", "rc3", "rc4", "rc5", "rc6", "rc7", "rc8", "memory");
+    mtErrors += (uint16_t)(mtW[MT_ERRLO] | (mtW[MT_ERRHI] << 8));
+    mtBitsAll |= mtW[MT_BITS];
+    for (uint8_t i = 0; i < mtW[MT_LOGN]; i += 4)
+        mtNote(page, mtW[MT_LOG + i], mtW[MT_LOG + i + 1], mtW[MT_LOG + i + 2], mtW[MT_LOG + i + 3]);
+    *watchdog = 0xde;                         // resetWdt(), without the call into bank 0
+}
+
+// A base page: save, A, B, restore, with PORTB as given.
+MT_CODE static void mtBasePage(uint8_t page, uint8_t lo, uint8_t end, uint8_t portb, uint8_t flags) {
+    mtPatternA(0, page);
+    mtPatternB(1, mtRand(), mtRand());
+    mtRun(page, lo, end, portb,
+          flags | MT_F_SAVE | MT_F_RESTORE | MT_F_FILL | MT_F_VERIFY, 2);
+}
+
+// The workspace itself, from C: two patterns a page, then the routine back
+// in. Volatile: the loops must not become a memset/memcmp call (bank 0).
+MT_CODE static void mtTestWorkspace(void) {
+  mtRegion = 'w'; mtBank = 0;
+  for (uint8_t half = 0; half < 2; ++half) {
+    volatile uint8_t *w = mtW + (half ? 256 : 0);
+    const uint8_t page = (uint8_t)((uint16_t)w >> 8), add = mtRand(), x = mtRand();
+    for (uint8_t pass = 0; pass < 2; ++pass) {
+        uint8_t i = 0;
+        do { w[i] = pass ? (uint8_t)((i + add) ^ x) : (uint8_t)(i ^ page); } while (++i);
+        do {
+            const uint8_t want = pass ? (uint8_t)((i + add) ^ x) : (uint8_t)(i ^ page);
+            const uint8_t got = w[i];
+            if (got != want) {
+                ++mtErrors;
+                mtBitsAll |= got ^ want;
+                mtNote(page, i, want, got, w[i]);
+            }
+        } while (++i);
+    }
+  }
+    volatile uint8_t *code = mtW + MT_CODE_OFS;
+    const uint16_t size = (uint16_t)(mtPageAsmEnd - mtPageAsm);
+    for (uint16_t i = 0; i < size; ++i) code[i] = mtPageAsm[i];
+}
+
+// Text for bank 0 to print (no printf here: libc is in bank 0): mtLine, the
+// errors logged since the last round, one per line; mtTally, " M<errors>",
+// then "/<bits>" (every data bit that ever read wrong) once there are any,
+// or " M?" if the routine didn't fit its page.
+MT_RODATA static const char mtHex[] = "0123456789abcdef";
+MT_RODATA static const uint32_t mtPow10[] = {
+    1000000000, 100000000, 10000000, 1000000, 100000, 10000, 1000, 100, 10, 1,
+};
+char mtLine[MT_LOGGED * 26 + 1], mtTally[16];
+uint8_t mtLineLen;
+static uint8_t mtTallyLen;
+MT_CODE static void mtPutC(char *line, uint8_t *len, uint8_t size, char c) {
+    if (*len < size - 1) line[(*len)++] = c;
+    line[*len] = 0;
+}
+MT_CODE static void mtPutHex(char *line, uint8_t *len, uint8_t size, uint8_t v) {
+    mtPutC(line, len, size, mtHex[v >> 4]);
+    mtPutC(line, len, size, mtHex[v & 15]);
+}
+MT_CODE static void mtReport(void) {
+    mtLineLen = 0; mtLine[0] = 0;
+    while (mtPrinted < mtLogged) {
+        const struct MtErr *e = &mtLog[mtPrinted++];
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), 'M');
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), ' ');
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), (char)e->region);
+        if (e->region == 'x') mtPutHex(mtLine, &mtLineLen, sizeof(mtLine), e->bank);
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), ' ');
+        mtPutHex(mtLine, &mtLineLen, sizeof(mtLine), e->page);
+        mtPutHex(mtLine, &mtLineLen, sizeof(mtLine), e->y);
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), ' ');
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), 'w');
+        mtPutHex(mtLine, &mtLineLen, sizeof(mtLine), e->written);
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), ' ');
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), 'r');
+        mtPutHex(mtLine, &mtLineLen, sizeof(mtLine), e->read);
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), ' ');
+        mtPutHex(mtLine, &mtLineLen, sizeof(mtLine), e->reread);
+        mtPutC(mtLine, &mtLineLen, sizeof(mtLine), '\n');
+    }
+    mtTallyLen = 0;
+    mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), ' ');
+    mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), 'M');
+    if (!mtRoundOk) {
+        mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), '?');
+        return;
+    }
+    // Decimal without a division (the compiler runtime is in bank 0).
+    uint32_t value = mtErrors;
+    uint8_t started = 0;
+    for (uint8_t i = 0; i < sizeof(mtPow10) / sizeof(mtPow10[0]); ++i) {
+        char digit = '0';
+        while (value >= mtPow10[i]) { value -= mtPow10[i]; ++digit; }
+        if (digit != '0' || started || i == sizeof(mtPow10) / sizeof(mtPow10[0]) - 1) {
+            mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), digit);
+            started = 1;
+        }
+    }
+    if (mtBitsAll) {
+        mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), '/');
+        mtPutHex(mtTally, &mtTallyLen, sizeof(mtTally), mtBitsAll);
+    }
+}
+
+MT_CODE static void mtRound1(void);
+
+// One round over all of it, and its report (called from bank 0 via CART_CALL).
+MT_CODE void memtestRound(void) {
+    mtRound1();
+    mtReport();
+}
+
+MT_CODE static void mtRound1(void) {
+    mtRoundOk = (uint16_t)(mtPageAsmEnd - mtPageAsm) <= sizeof(mtW) - MT_CODE_OFS;
+    if (!mtRoundOk) return;
+    mtTestWorkspace();
+    const uint8_t wPage = (uint8_t)((uint16_t)mtW >> 8);   // and wPage + 1
+
+    mtRegion = 'z'; mtBank = 0;
+    mtBasePage(0x00, 0x00, 0x80, 0xff, 0);
+    mtRegion = 's';
+    mtBasePage(0x01, 0x00, 0x00, 0xff, MT_F_STACK);
+    mtRegion = 'b';
+    for (uint8_t page = 0x02; page < MT_BASE_TOP; ++page)
+        if (page != wPage && page != (uint8_t)(wPage + 1)) mtBasePage(page, 0, 0, 0xff, 0);
+#if MT_HAVE_CART
+    // Nothing lives under the cartridge: no save, nothing to put back.
+    mtRegion = 'c';
+    for (uint8_t page = 0xa0; page < 0xc0; ++page) {
+        mtPatternA(0, page);
+        mtPatternB(1, mtRand(), mtRand());
+        mtRun(page, 0, 0, 0xff, MT_F_CART | MT_F_FILL | MT_F_VERIFY, 2);
+    }
+#endif
+    mtRegion = 'o';
+    for (uint8_t page = 0xc0; page != 0; ++page)
+        if (page < 0xd0 || page >= 0xd8) mtBasePage(page, 0, 0, 0xfe, 0);
+
+    // Extended banks: each page with A and B, then B checked across all of
+    // them. The banks are the PORTB indexes that read back their own
+    // number in probeExtMem() (an alias reads the lowest index's).
+    mtRegion = 'x';
+    for (uint8_t i = 0; i < 32; ++i) {
+        if (observedMap[i] != i) continue;
+        mtBank = i;
+        for (uint8_t page = 0x40; page < 0x80; ++page) {
+            mtPatternA(0, page);
+            mtRun(page, 0, 0, 0x83 | (i << 2), MT_F_FILL | MT_F_VERIFY, 1);
+            mtPatternB(0, (uint8_t)(page + mtRound), (uint8_t)(i * 8 + 0x35) ^ mtRound);
+            mtRun(page, 0, 0, 0x83 | (i << 2), MT_F_FILL, 1);
+        }
+    }
+    for (uint8_t i = 0; i < 32; ++i) {
+        if (observedMap[i] != i) continue;
+        mtBank = i;
+        for (uint8_t page = 0x40; page < 0x80; ++page) {
+            mtPatternB(0, (uint8_t)(page + mtRound), (uint8_t)(i * 8 + 0x35) ^ mtRound);
+            mtRun(page, 0, 0, 0x83 | (i << 2), MT_F_VERIFY, 1);
+        }
+    }
+    ++mtRound;
+}
+
 // R-Time 8 clock (the board emulates one at $D5B9: main.cpp RTime8Clock),
 // as SDX's driver talks to it: $D5B9 reads 0 when idle; writing a register
 // number starts a command; then two writes set that register's high and low
@@ -1138,7 +1499,7 @@ int mainNO() {
 #endif
 
 // The report has to fit the 40-column screen with LMARGN 0 (no wrap):
-//   <round> E<ext map> S<swap> O<os> K<cart calls> T<rtime8 errors/timeouts>
+//   <round> E<ext map> S<swap> O<os> K<cart calls> M<ram test> T<rtime8 errors/timeouts>
 //    x<ext> c<cart> p<pbi> b<basic> [l<late>] k<cal>   (next-cycle misses)
 int main() { 
     printf("\n\n\nS T R E S S\n\n");
@@ -1156,7 +1517,7 @@ int main() {
     ST_CALL(rtDetect);
     printf("rtime8 %s\n", rtPresent ? "found" : "not found");
 #endif
-    printf("E S O K T: ext swap os cart rtc\n"
+    printf("E S O K M T: ext swap os cart ram rtc\n"
            "x c p b l k: next-cycle misses, cal\n");
     int f = open("J1:DUMPSCREEN", O_CREAT);
     close(f);
@@ -1174,7 +1535,15 @@ int main() {
         }
 #endif
         BT_CALL(btRound);
-        printf("%ld E%ld S%ld O%ld K%ld", loopCount, memErrors, swapErrors, osErrors, cartBankErrors);
+        MT_CALL(memtestRound);
+        if (mtLineLen) {                      // the RAM test's new errors
+            printf("%s", mtLine);
+            int f2 = open("J1:LOG", O_CREAT | O_WRONLY);
+            write(f2, mtLine, mtLineLen);
+            close(f2);
+        }
+        printf("%ld E%ld S%ld O%ld K%ld%s", loopCount, memErrors, swapErrors, osErrors, cartBankErrors,
+               mtTally);
 #ifndef STRESS_MEGACART
         if (rtPresent) printf(" T%ld/%ld", rtErrors, rtTimeouts);
 #endif
