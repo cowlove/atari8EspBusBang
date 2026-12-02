@@ -1408,8 +1408,10 @@ MT_CODE static void mtInstallTrap(void) {
     __asm__ volatile("sei" ::: "memory");
     *nmien = 0;
     *portb = 0xfe; *portb = 0xfe;
+    // IRQ/BRK first: .7 crashed writing $FFFD here (2026-12-02), with the
+    // BRK vector not yet set. Writes under the OS seem to be what fails there.
     volatile uint8_t *v = (volatile uint8_t *)0xfffa;
-    for (uint8_t kind = 0; kind < 3; ++kind) {
+    for (int8_t kind = 2; kind >= 0; --kind) {
         const uint16_t entry = code + kind * 6;
         v[kind * 2] = (uint8_t)entry;
         v[kind * 2 + 1] = (uint8_t)(entry >> 8);
