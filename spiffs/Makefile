@@ -38,6 +38,16 @@ MIN_FREE_BLOCKS ?= 32
 
 .PHONY: all clean
 
+# STRESS_CFLAGS (the environment or the command line): extra flags for
+# stress.c's two builds, e.g. STRESS_CFLAGS=-DSTRESS_BLANK=1 (ANTIC's DMA
+# off; testpool_run.sh can put it in front of a boot.sh line). The stamp is
+# rewritten when the Makefile is read, only when the flags changed, so a
+# change rebuilds both carts and spiffs.bin, and "make -q" stays quiet
+# otherwise (tools/flash_spiffs.sh -u flashes only a changed image).
+STRESS_CFLAGS ?=
+STRESS_CFLAGS_STAMP := $(BUILD_DIR)/stress.cflags
+$(shell mkdir -p $(BUILD_DIR); printf '%s\n' '$(STRESS_CFLAGS)' | cmp -s - $(STRESS_CFLAGS_STAMP) 2>/dev/null || printf '%s\n' '$(STRESS_CFLAGS)' > $(STRESS_CFLAGS_STAMP))
+
 $(CMPHALT_EXE): Makefile cmphalt.c | $(BUILD_DIR)
 	$(LLVM_MOS_BIN)/mos-atari8-dos-clang -Oz cmphalt.c -o $@
 
@@ -46,8 +56,8 @@ cmphalt: $(CMPHALT_EXE)
 
 all: spiffs.bin
 
-$(ROM_BUILD): Makefile stress.c read.s cartridge.h atari_memory.h | $(BUILD_DIR)
-	$(ATARIMAX_CC) stress.c read.s -Oz -Wl,--defsym=__cart_rom_size=128 -o $@
+$(ROM_BUILD): Makefile stress.c read.s cartridge.h atari_memory.h $(STRESS_CFLAGS_STAMP) | $(BUILD_DIR)
+	$(ATARIMAX_CC) $(STRESS_CFLAGS) stress.c read.s -Oz -Wl,--defsym=__cart_rom_size=128 -o $@
 
 $(BUILD_DIR)/hello.rom: Makefile hello.c read.s cartridge.h atari_memory.h | $(BUILD_DIR)
 	$(HELLO_CC) hello.c read.s -Oz -o $@
@@ -58,8 +68,8 @@ $(SIMPLEMEM_BUILD): Makefile simplemem.c | $(BUILD_DIR)
 simplemem.rom: $(SIMPLEMEM_BUILD)
 	cp -- $< $@
 
-$(MEGACART_ROM_BUILD): Makefile stress.c read.s cartridge.h atari_memory.h | $(BUILD_DIR)
-	$(MEGACART_CC) -DSTRESS_MEGACART=1 stress.c read.s -Oz -Wl,--defsym=__cart_rom_size=128 -o $@
+$(MEGACART_ROM_BUILD): Makefile stress.c read.s cartridge.h atari_memory.h $(STRESS_CFLAGS_STAMP) | $(BUILD_DIR)
+	$(MEGACART_CC) $(STRESS_CFLAGS) -DSTRESS_MEGACART=1 stress.c read.s -Oz -Wl,--defsym=__cart_rom_size=128 -o $@
 
 $(CART_BUILD): $(ROM_BUILD) ../tools/make_cart.py
 	python3 ../tools/make_cart.py $(ROM_BUILD) $@ --type 41 --enable-dos

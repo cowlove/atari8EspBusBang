@@ -1297,7 +1297,7 @@ MT_RODATA static const char mtHex[] = "0123456789abcdef";
 MT_RODATA static const uint32_t mtPow10[] = {
     1000000000, 100000000, 10000000, 1000000, 100000, 10000, 1000, 100, 10, 1,
 };
-char mtLine[MT_LOGGED * 26 + 1], mtTally[16];
+char mtLine[MT_LOGGED * 26 + 1], mtTally[24];
 uint8_t mtLineLen;
 static uint8_t mtTallyLen;
 MT_CODE static void mtPutC(char *line, uint8_t *len, uint8_t size, char c) {
@@ -1351,6 +1351,14 @@ MT_CODE static void mtReport(void) {
         mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), '/');
         mtPutHex(mtTally, &mtTallyLen, sizeof(mtTally), mtBitsAll);
     }
+#if defined(STRESS_BLANK) && STRESS_BLANK
+    mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), ' ');
+    mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), 'n');
+    mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), 'o');
+    mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), 'd');
+    mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), 'm');
+    mtPutC(mtTally, &mtTallyLen, sizeof(mtTally), 'a');
+#endif
 }
 
 // The OS-off trap. With the OS ROM switched off, an NMI, RESET or IRQ/BRK
@@ -1423,8 +1431,21 @@ MT_CODE static void mtInstallTrap(void) {
 
 // Each round, after the workspace test (memtestRound() runs first in the
 // round, so it's armed before any other test turns the OS off).
+//
+// -DSTRESS_BLANK=1 (STRESS_CFLAGS, spiffs/Makefile): ANTIC's DMA off for
+// the whole run, from the first round on (SDMCTL, which the OS's VBI copies
+// to DMACTL, and DMACTL itself): no display list, screen or font fetches.
+// With the OS off, the font fetches read $E000 from the RAM under the OS,
+// which main serves: .7 (2026-12-02) took bad opcode fetches with the OS
+// off that no CPU access to $C000+ preceded. The screen goes black; main
+// still logs it (it reads screen memory, not the display). The tally
+// shows " nodma".
 MT_CODE static void mtTrapSetup(void) {
     for (uint8_t i = 0; i < 16; ++i) mtW[MT_TRAP_REC + i] = 0;
+#if defined(STRESS_BLANK) && STRESS_BLANK
+    *sdmctl = 0;
+    *dmactl = 0;
+#endif
     mtInstallTrap();
 }
 
