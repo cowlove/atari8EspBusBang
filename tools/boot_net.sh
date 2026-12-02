@@ -232,6 +232,9 @@ while ((SECONDS < deadline)); do
 	# the Sidecar's fetch of the core.
 	if ((done_at == 0)) && grep -aqE '^(\[[0-9]{5}\] )?DONE ' "${net_log}"; then
 		done_at=${SECONDS}
+		# The Atari off at main's DONE, before any core fetch (boot.sh).
+		kill "${power_pid}" 2>/dev/null || true
+		boot_power_off_now
 	fi
 	if ((done_at)); then
 		if grep -aE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${net_log}" | grep -aqv ' Sidecar: '; then
@@ -243,6 +246,7 @@ while ((SECONDS < deadline)); do
 done
 kill "${power_pid}" 2>/dev/null || true
 power_pid=""
+boot_power_off_now   # main's run is over: the Atari off now (boot.sh)
 
 if ((status == 3)); then
 	printf -- '-net: the update failed (above)\n' >&2

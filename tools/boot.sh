@@ -21,9 +21,21 @@ cd "$PROJECT_ROOT"
 # the script's exit status stays as it was. No power control (MQTT_HOST,
 # TAS unset): nothing done.
 boot_power_off_at_exit() {
+	if [[ "${BOOT_POWERED_OFF:-}" == 1 ]]; then return 0; fi
 	"${PROJECT_ROOT}/tools/power_off.sh" || true
 }
 trap boot_power_off_at_exit EXIT
+# The Atari off as soon as main's run is over (its reader ended: DONE, a
+# timeout, a lost console), before what follows it: a failure exit's core
+# dump, the crash bundle, a Sidecar's core fetch. Main isn't serving the bus
+# well then, and a 6502 left running against it may hurt the Atari (bus
+# conflicts driving its DRAM). The caller first kills its power-on waiter,
+# so nothing turns it back on; the exit trap then has nothing left to do.
+boot_power_off_now() {
+	if [[ "${BOOT_POWERED_OFF:-}" == 1 ]]; then return 0; fi
+	"${PROJECT_ROOT}/tools/power_off.sh" || true
+	BOOT_POWERED_OFF=1
+}
 
 # Write a build's images as idf.py flash would (the build's own argument
 # file: flash_args, everything; flash_app_args, the app), with write-flash's
@@ -282,6 +294,9 @@ cat_status=0
 (while sleep .1; do if [[ -c "${PORT}" ]]; then stty -F "${PORT}" -echo raw 2>/dev/null || continue; cat "${PORT}"; (( $? > 128 )) && exit; fi; done) \
 	| tee -a "${boot_log}" \
 	| ./tools/cat_until.sh -t "${CAT_TIMEOUT}" "^(\[[0-9]{5}\] )?(DONE)|(Rebooting)" "${PORT}" || cat_status=$?
+if [[ -n "${power_pid}" ]]; then kill "${power_pid}" 2>/dev/null || true; fi
+power_pid=""
+boot_power_off_now
 
 # A failure exit (DONE <sec> -<n> ...) panics main after its report, for a
 # core dump (main.cpp, EXIT_COREDUMP): read on to the panic's "Rebooting"
