@@ -2692,7 +2692,7 @@ void IFLASH_ATTR threadFunc(void *) {
                     LOG("%c %04x %02x\n", rw, addr, data);
             }
         }
-        for(int addrCount = 0; addrCount < 5; addrCount++) {
+        for(int addrCount = 0; addrCount < 10; addrCount++) {
             uint16_t hotAddr = 0;
             int hotAddrCount = 0;
             for(int n = 0; n < 64 * 1024; n++) {
