@@ -63,3 +63,4 @@ sidecar/sdkconfig.old
 /csim/a800/soak/
 /csim/a800/webfs/
 spiffs/config/current
+/csim/a800/*.ROM

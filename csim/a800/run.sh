@@ -36,10 +36,19 @@ while [[ ${1-} == --gdb ]]; do
 	shift
 done
 
+# The OS: the real XL OS (rev 2) when REV02.ROM is in this directory (not in
+# git: copy it from your ROMs), unless the arguments name one (-xlxe_rom) or
+# CSIM_OS=altirra asks for atari800's built-in AltirraOS (the only choice
+# without the file).
+OS_ARGS=()
+if [[ ${CSIM_OS-} != altirra && -f "$SCRIPT_DIR/REV02.ROM" && " $* " != *" -xlxe_rom "* ]]; then
+	OS_ARGS=(-xlxe_rom "$SCRIPT_DIR/REV02.ROM")
+fi
+
 if [[ $BUS_CYCLE == 1 ]]; then
-	ATARI_ARGS=("$ATARI800" -xl -nopatchall -turbo "$@")
+	ATARI_ARGS=("$ATARI800" -xl -nopatchall "${OS_ARGS[@]}" -turbo "$@")
 else
-	ATARI_ARGS=("$ATARI800" -xl -nopatchall "${CART:-./SDX451_maxflash1.car}" -turbo -rambo "$@")
+	ATARI_ARGS=("$ATARI800" -xl -nopatchall "${OS_ARGS[@]}" "${CART:-./SDX451_maxflash1.car}" -turbo -rambo "$@")
 fi
 if (( UNDER_GDB )); then
 	ATARI_ARGS=(gdb --args "${ATARI_ARGS[@]}")
