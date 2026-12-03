@@ -18,8 +18,8 @@ cd "$PROJECT_ROOT"
 # signal): once boot.sh is done main has exited or is no longer watched, so
 # nothing is left serving the bus. Every EXIT trap in boot.sh and the
 # scripts it sources (boot_sidecar.sh, boot_net.sh) ends with this call;
-# the script's exit status stays as it was. No power control (MQTT_HOST,
-# TAS unset): nothing done.
+# the script's exit status stays as it was. No power control (neither
+# MQTT_HOST/TAS nor HA_ENTITY set): nothing done.
 boot_power_off_at_exit() {
 	if [[ "${BOOT_POWERED_OFF:-}" == 1 ]]; then
 		# boot_power_off_now()'s: let it finish (the plug's confirmation).
@@ -162,7 +162,7 @@ if $SIDECAR_BOOT || [[ -n "${NET_HOST}" ]]; then
 fi
 
 # Never boot a bench-only build on a machine whose Atari this script powers
-# on (MQTT_HOST and TAS set in tools/config). FAKE_CLOCK drives the 6502's
+# on (MQTT_HOST and TAS, or HA_ENTITY, set in tools/config). FAKE_CLOCK drives the 6502's
 # clock, R/W and A0 from LEDC outputs, and FAKE_SIO's bank ops rewrite the
 # address/data pulls and reroute R/W from core 0 (main/fakeSio.cpp): with a
 # real Atari on the bus that fights its drivers and wrecks core 1's timing.
@@ -178,7 +178,7 @@ bench_only_define() {
 	esac
 	return 0
 }
-if [[ -n "${MQTT_HOST:-}" && -n "${TAS:-}" ]]; then
+if [[ -n "${MQTT_HOST:-}" && -n "${TAS:-}" ]] || [[ -n "${HA_ENTITY:-}" ]]; then
 	bench_only=()
 	for ((i = 0; i < ${#IDF_ARGS[@]}; i++)); do
 		arg="${IDF_ARGS[i]}"
@@ -201,8 +201,8 @@ if [[ -n "${MQTT_HOST:-}" && -n "${TAS:-}" ]]; then
 		done < <(grep -E '^(FAKE_CLOCK|FAKE_SIO):' build/CMakeCache.txt || true)
 	fi
 	if ((${#bench_only[@]})); then
-		printf 'Refusing to boot: %s is a bench-only build (no Atari attached), but this machine powers on an Atari (MQTT_HOST=%s TAS=%s in tools/config).\n' \
-			"${bench_only[*]}" "${MQTT_HOST}" "${TAS}" >&2
+		printf 'Refusing to boot: %s is a bench-only build (no Atari attached), but this machine powers on an Atari (MQTT_HOST=%s TAS=%s HA_ENTITY=%s in tools/config).\n' \
+			"${bench_only[*]}" "${MQTT_HOST:-}" "${TAS:-}" "${HA_ENTITY:-}" >&2
 		exit 2
 	fi
 fi

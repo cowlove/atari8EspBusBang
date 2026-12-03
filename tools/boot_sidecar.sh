@@ -15,7 +15,7 @@
 #      disconnected (the console's "flash"). Same source, same image (no
 #      build time in the app description), so an unchanged main is left
 #      alone; -DBOOT_TOKEN=<n> forces a new image.
-#   5. With power control (MQTT_HOST/TAS), the Atari is off until the
+#   5. With power control (MQTT_HOST/TAS or HA_ENTITY), the Atari is off until the
 #      Sidecar says main runs the staged app ("current"), then on, as boot.sh
 #      does after a flash.
 # -qq: none of 1-3 (nothing built or flashed): the Sidecar is reset over its

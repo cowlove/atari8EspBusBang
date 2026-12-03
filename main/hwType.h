@@ -77,6 +77,7 @@ constexpr HwTypeRow hwTypeTable[] = {
     {"TESTPOOL5",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  130XE: wr sample 18 -> 10 (unified)
     {"TESTPOOL6",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  130XE: as TESTPOOL5
     {"TESTPOOL7",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  130XE: as TESTPOOL5
+    {"TESTPOOL8",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  800XL: as TESTPOOL1
 };
 
 constexpr HwTypeTiming hwTypeTiming() {
