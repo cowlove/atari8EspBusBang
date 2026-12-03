@@ -107,7 +107,6 @@ extern DRAM_ATTR int elapsedSec;
 extern DRAM_ATTR int lastScreenShot;
 extern DRAM_ATTR int ioCount, pbiInterruptCount, memWriteErrors, unmapCount, lastIoSec,
     watchDogCount, spuriousHaltCount, haltCount, sysMonitorRequested;
-extern DRAM_ATTR uint32_t lastVblankTsc;
 #ifdef ATARI800_SIM
 // The app's side of csim's atari800 interface: what csim/a800/
 // csim_atari800.cpp (the board's side of include/csim_atari800.h) calls.

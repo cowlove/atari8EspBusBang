@@ -466,7 +466,6 @@ IFLASH_ATTR void core0_exitHotFinish() {
     exitReason = sfmt(exitHotFormat, (unsigned)exitHotArg);
     exitHotFormat = nullptr;
 }
-DRAM_ATTR uint32_t lastVblankTsc = 0;
 
 DRAM_ATTR Sio sio;
 
@@ -1723,7 +1722,6 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         //if ((lastRead & _0xff00) == 0xd500 && atariCart.accessD500(lastRead)) 
         //    onMmuChange();
         //if (bankNr(lastWrite) == pageNr_d500)) resume6502(); 
-        //if (lastRead == 0xFFFA) lastVblankTsc = XTHAL_GET_CCOUNT();
 #endif
     }    
     //PROFILE_BMON((bHead - bmonTail) & bmonArraySzMask);
