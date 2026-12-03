@@ -441,6 +441,59 @@ DRAM_ATTR static bool refreshLowWarned = false;
 #endif
 DRAM_ATTR string exitReason = "";
 DRAM_ATTR int elapsedSec = 0;
+
+#if defined(NATIVE_TEST) && NATIVE_TEST
+// -DNATIVE_TEST=1 (exp-deadboard): a test of the board's own DRAM.
+// NATIVE_TEST_SEC (default 10) s into the run, the OS booted on main's RAM,
+// core 0 leaves $3000-$3FFF to native RAM (no extSel_, writes not taken),
+// puts this routine at $2D62 in main's RAM and points the OS's deferred VBI (VVBLKD, $0224) at it. Every frame it writes
+// two native pages (the next of $30-$3F each time) with Y EOR seed and reads
+// them back; results at $2F00: frames (2), errors (3), the OR of wrong bits,
+// the last error's address (2), read, expected; page counter, seed, last read.
+// It shows errors, bits and frames in hex on screen row 5 (SAVMSC+200), and
+// chains to the old VVBLKD. Assembled from a scratch script (tiny assembler).
+#ifndef NATIVE_TEST_SEC
+#define NATIVE_TEST_SEC 10
+#endif
+static constexpr uint16_t kNativeTestOrg = 0x2d62, kNativeTestResults = 0x2f00;
+static constexpr int kNativeTestJmp = 115;   // the routine's JMP $E462 (chained to the old VVBLKD)
+static const DRAM_ATTR uint8_t nativeTestProg[] = {
+    0xee, 0x00, 0x2f, 0xd0, 0x03, 0xee, 0x01, 0x2f, 0xa2, 0x02, 0xee, 0x0a, 0x2f, 0xad, 0x0a, 0x2f,
+    0x29, 0x0f, 0x09, 0x30, 0x85, 0xcc, 0xa9, 0x00, 0x85, 0xcb, 0xad, 0x00, 0x2f, 0x18, 0x6d, 0x0a,
+    0x2f, 0x8d, 0x0b, 0x2f, 0xa0, 0x00, 0x98, 0x4d, 0x0b, 0x2f, 0x91, 0xcb, 0xc8, 0xd0, 0xf7, 0xb1,
+    0xcb, 0x8d, 0x0c, 0x2f, 0x98, 0x4d, 0x0b, 0x2f, 0xcd, 0x0c, 0x2f, 0xd0, 0x39, 0xc8, 0xd0, 0xef,
+    0xca, 0xd0, 0xc7, 0xa5, 0x58, 0x85, 0xcb, 0xa5, 0x59, 0x85, 0xcc, 0xa0, 0xc8, 0xad, 0x04, 0x2f,
+    0x20, 0x02, 0x2e, 0xad, 0x03, 0x2f, 0x20, 0x02, 0x2e, 0xad, 0x02, 0x2f, 0x20, 0x02, 0x2e, 0xc8,
+    0xad, 0x05, 0x2f, 0x20, 0x02, 0x2e, 0xc8, 0xad, 0x01, 0x2f, 0x20, 0x02, 0x2e, 0xad, 0x00, 0x2f,
+    0x20, 0x02, 0x2e, 0x4c, 0x62, 0xe4, 0x8d, 0x09, 0x2f, 0x4d, 0x0c, 0x2f, 0x0d, 0x05, 0x2f, 0x8d,
+    0x05, 0x2f, 0xad, 0x0c, 0x2f, 0x8d, 0x08, 0x2f, 0x8c, 0x06, 0x2f, 0xa5, 0xcc, 0x8d, 0x07, 0x2f,
+    0xee, 0x02, 0x2f, 0xd0, 0x08, 0xee, 0x03, 0x2f, 0xd0, 0x03, 0xee, 0x04, 0x2f, 0x4c, 0x9f, 0x2d,
+    0x48, 0x4a, 0x4a, 0x4a, 0x4a, 0x20, 0x0d, 0x2e, 0x68, 0x29, 0x0f, 0xc9, 0x0a, 0x90, 0x02, 0x69,
+    0x06, 0x69, 0x10, 0x91, 0xcb, 0xc8, 0x60,
+};
+static IRAM_ATTR uint8_t *nativeTestPtr(uint16_t a) {
+    uint8_t *page = baseMemPages[pageNr(a)];
+    return page ? page + (a & (pageSize - 1)) : nullptr;
+}
+DRAM_ATTR int nativeTestInstalled = 0;   // 1 installed, -1 main's RAM missing there
+static IRAM_ATTR void nativeTestInstall() {
+    for (uint16_t a : {kNativeTestOrg, uint16_t(kNativeTestOrg + sizeof(nativeTestProg) - 1),
+                       kNativeTestResults, uint16_t(kNativeTestResults + 0x0f), uint16_t(0x0224), uint16_t(0x0225)})
+        if (!nativeTestPtr(a)) { nativeTestInstalled = -1; return; }
+    for (int i = 0; i < 16; i++) *nativeTestPtr(kNativeTestResults + i) = 0;
+    for (int i = 0; i < (int)sizeof(nativeTestProg); i++) *nativeTestPtr(kNativeTestOrg + i) = nativeTestProg[i];
+    // Native only now, the OS's RAM sizing long done (a hole at $3000 at
+    // power-on would set RAMTOP there).
+    mmuUnmapRange(0x3000, 0x3fff);
+    uint8_t *lo = nativeTestPtr(0x0224), *hi = nativeTestPtr(0x0225);
+    *nativeTestPtr(kNativeTestOrg + kNativeTestJmp + 1) = *lo;   // chain to the old vector
+    *nativeTestPtr(kNativeTestOrg + kNativeTestJmp + 2) = *hi;
+    if (*lo != (kNativeTestOrg & 0xff)) *lo = kNativeTestOrg & 0xff;   // (only if not $xx62: may tear)
+    *hi = kNativeTestOrg >> 8;
+    nativeTestInstalled = 1;
+}
+#endif
+
 DRAM_ATTR int exitFlag = 0;
 
 // noinline (IFLASH_ATTR) and cold keep the exit code out of the hot-bus
@@ -2077,6 +2130,9 @@ static inline __attribute__((always_inline)) IRAM_ATTR bool core0_utilityTasks()
     EVERYN_TICKS(240 * 1000010) { // XXSECOND
         CORE0_PHASE(PH_SEC, 0);
         elapsedSec++;
+#if defined(NATIVE_TEST) && NATIVE_TEST
+        if (elapsedSec == NATIVE_TEST_SEC) nativeTestInstall();
+#endif
 #if defined(RESET_AFTER) && RESET_AFTER > 0
         if (resetAfterArmed && elapsedSec == RESET_AFTER) {
             resetAfterArmed = false;
@@ -3086,6 +3142,16 @@ void IFLASH_ATTR threadFunc(void *) {
     LOG("SUMMARY %-10.2f/%d e%d i%d d%d %s\n", millis()/1000.0, config.runSec, memReadErrors, 
         pbiInterruptCount, ioCount, exitReason.c_str());
     LOG("PBI requests caught by the poll, not bmon: %d\n", pbiPollCatches);
+#if defined(NATIVE_TEST) && NATIVE_TEST
+    if (nativeTestInstalled == 1) {
+        const uint8_t *r = nativeTestPtr(kNativeTestResults);
+        LOG("NATIVE_TEST: $3000-$3FFF native; %u frames (2 pages each), %u wrong reads, wrong bits %02x; "
+            "last: $%02x%02x read %02x expected %02x\n", r[0] | r[1] << 8, r[2] | r[3] << 8 | r[4] << 16, r[5],
+            r[7], r[6], r[8], r[9]);
+    } else {
+        LOG("NATIVE_TEST: not installed (%d)\n", nativeTestInstalled);
+    }
+#endif
 #ifdef FAKE_SIO
     LOG("FAKE_SIO: %d requests dispatched by the fake trigger (core0_fakeSioTick())\n", fakeSioTriggers);
     fakeSioReport();
