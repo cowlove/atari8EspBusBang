@@ -466,7 +466,6 @@ IFLASH_ATTR void core0_exitHotFinish() {
     exitReason = sfmt(exitHotFormat, (unsigned)exitHotArg);
     exitHotFormat = nullptr;
 }
-DRAM_ATTR uint32_t lastVblankTsc = 0;
 
 DRAM_ATTR Sio sio;
 
@@ -1723,7 +1722,6 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         //if ((lastRead & _0xff00) == 0xd500 && atariCart.accessD500(lastRead)) 
         //    onMmuChange();
         //if (bankNr(lastWrite) == pageNr_d500)) resume6502(); 
-        //if (lastRead == 0xFFFA) lastVblankTsc = XTHAL_GET_CCOUNT();
 #endif
     }    
     //PROFILE_BMON((bHead - bmonTail) & bmonArraySzMask);
@@ -2539,6 +2537,7 @@ CORE0_HOTSPOTS_ATTR void core0Loop() {
 
 #if !A8BB_SIDECAR && !defined(GPIO19_IN_USE) && !defined(CSIM)
 static void waitForUsbConsoleHost(const char *when, uint32_t timeoutMs);
+void usbConsoleReport();   // pbi.cpp
 #endif
 
 void IFLASH_ATTR threadFunc(void *) { 
@@ -2643,6 +2642,7 @@ void IFLASH_ATTR threadFunc(void *) {
 #endif
 #if !A8BB_SIDECAR && !defined(GPIO19_IN_USE) && !defined(CSIM)
     waitForUsbConsoleHost("exit report", 2000);
+    usbConsoleReport();   // pbi.cpp: the periodic output's waits for the host
 #endif
 #ifdef FAKE_CLOCK
     LOG("Shutdown atariRam[0x0180]=%02x\n", atariRam[0x0180]);
@@ -2690,7 +2690,7 @@ void IFLASH_ATTR threadFunc(void *) {
                     LOG("%c %04x %02x\n", rw, addr, data);
             }
         }
-        for(int addrCount = 0; addrCount < 5; addrCount++) {
+        for(int addrCount = 0; addrCount < 10; addrCount++) {
             uint16_t hotAddr = 0;
             int hotAddrCount = 0;
             for(int n = 0; n < 64 * 1024; n++) {

@@ -58,6 +58,14 @@ void csim_board_pbi_request(uint16_t addr, uint8_t *iocb) {
 	handlePbiRequestHot((PbiIocb *)iocb);
 }
 
+// The default mode has no core 1 to record the program's $D40E writes in
+// d000Write, which handlePbiRequestHot() hands the PBI driver to restore
+// NMIEN from; atari800's cpu.c reports them (the driver's own go to the
+// mirror $D41E and don't come here).
+void csim_board_nmien_write(uint8_t byte) {
+	d000Write[0x40e] = byte;
+}
+
 #ifdef CSIM_BUS_CYCLE
 void csim_core0_resume();
 #endif

@@ -194,18 +194,6 @@ uint8_t ScopedBlinkLED::cur[3];
 #define SCOPED_BLINK_LED(a,b,c) ScopedBlinkLED blink((uint8_t []){a,b,c});
 #endif
 
-void waitVblank(int offset) { 
-    uint32_t vbTicks = 4005300;
-    //int offset = 3700000;
-    //int offset = 0;
-    int window = 1000;
-    while( // Vblank synch is hard hmmm          
-        ((XTHAL_GET_CCOUNT() - lastVblankTsc) % vbTicks) > offset + window
-        ||   
-        ((XTHAL_GET_CCOUNT() - lastVblankTsc) % vbTicks) < offset
-    ) {}
-}
-
 // One line of console input, from main's USB console or the Sidecar's
 // ("main <line>" there, fetched by ConsoleIn below).
 static void IFLASH_ATTR handleSerialLine(const char *line) {
@@ -407,6 +395,40 @@ bool pbiCopyAndMapPagesIntoBasemem(PbiIocb *p, int startPage, int pages, uint8_t
 // flash code, WiFi and FreeRTOS), and its ~530 bytes of IRAM were the
 // margin that keeps core 0's interrupt stack out of core 1's hot-data bank
 // (the post-link check, tools/verify_core1_hot_data.py).
+#if !A8BB_SIDECAR && !defined(GPIO19_IN_USE) && !defined(CSIM)
+// The USB console before a periodic line (standalone builds: the same ones
+// as waitForUsbConsoleHost(), main.cpp). IDF's console drops every write
+// (EIO) while usb_serial_jtag_is_connected() is false, a flag only its
+// FreeRTOS tick hook updates (USB SOFs seen since the last tick). With the
+// bus hot, interrupts are masked: no ticks, so a false flag (a USB glitch,
+// e.g. the Atari's power-on right after BOOT COMPLETE) can outlive its
+// cause. Here, cold with interrupts on, give the ticks up to 20 ms to see
+// the host, and clear stdout's error flag. The counts go in the exit report
+// (usbConsoleReport()): whether this ever happens, and whether it helped.
+DRAM_ATTR static uint32_t usbConsoleWaits = 0, usbConsoleRecovered = 0, usbConsoleGaveUp = 0;
+DRAM_ATTR static uint32_t usbConsoleWaitMsMax = 0;
+static void usbConsoleBeforePrint() {
+    if (!usb_serial_jtag_is_connected()) {
+        usbConsoleWaits++;
+        const uint32_t start = millis();
+        while (!usb_serial_jtag_is_connected() && millis() - start < 20)
+            delay(1);
+        const uint32_t waited = millis() - start;
+        if (waited > usbConsoleWaitMsMax) usbConsoleWaitMsMax = waited;
+        if (usb_serial_jtag_is_connected()) usbConsoleRecovered++;
+        else usbConsoleGaveUp++;
+    }
+    if (ferror(stdout)) clearerr(stdout);
+}
+void usbConsoleReport() {
+    LOG("USB console before periodic output: %u waits for the host (%u recovered, %u gave up, "
+        "longest %u ms)\n", (unsigned)usbConsoleWaits, (unsigned)usbConsoleRecovered,
+        (unsigned)usbConsoleGaveUp, (unsigned)usbConsoleWaitMsMax);
+}
+#else
+static inline void usbConsoleBeforePrint() {}
+#endif
+
 void handleSerialIO(PbiIocb *pbiRequest) { 
     if (0 && (pbiRequest->result & (RES_FLAG_NEED_COPYIN | RES_FLAG_COPYOUT)) != 0) { 
         LOG("copy in/out result=0x%02x, addr 0x%04x len %d\n", 
@@ -415,6 +437,7 @@ void handleSerialIO(PbiIocb *pbiRequest) {
     if (config.logScreen) {
         DRAM_ATTR static int lastScreenLogSample = -1;
         if (elapsedSec != lastScreenLogSample) {
+            usbConsoleBeforePrint();
             logNewAtariScreenLines();
             lastScreenLogSample = elapsedSec;
             fflush(stdout);
@@ -425,6 +448,7 @@ void handleSerialIO(PbiIocb *pbiRequest) {
 #endif
     DRAM_ATTR static int lastPrint = -999;
     if (elapsedSec - lastPrint >= config.serialStatusSec) {
+        usbConsoleBeforePrint();
         handleSerialInput();
         lastPrint = elapsedSec;
         DRAM_ATTR static int lastIoCount = 0;
@@ -520,6 +544,7 @@ void handleSerialIO(PbiIocb *pbiRequest) {
     }
     if (config.serialScreenDumpSec > 0 &&
         elapsedSec - lastScreenShot >= config.serialScreenDumpSec) {
+        usbConsoleBeforePrint();
         handleSerialInput();
         dumpScreenToSerial('Y');
         fflush(stdout);
@@ -705,22 +730,6 @@ __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
         }
         screenMemMapped = true;
         atariCart.initMmuBlocks(); // TODO HACK copy the changed ram mappings into the cart banks
-    }
-
-    if (pbiRequest->cmd == PBICMD_UNMAP_NATIVE_BLOCK) { 
-        mmuUnmapRange(NATIVE_BLOCK_ADDR, NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 1);
-        //waitVblank(3700000);
-        return RES_FLAG_COMPLETE;
-    } else if (pbiRequest->cmd == PBICMD_REMAP_NATIVE_BLOCK) { 
-        mmuRemapBaseRam(NATIVE_BLOCK_ADDR, NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 1);
-        //waitVblank(3700000);
-        return RES_FLAG_COMPLETE;
-    } else if (pbiRequest->cmd == PBICMD_WAIT_VBLANK) { // wait for good vblank timing
-        waitVblank(0.0 * 1000000);
-        return RES_FLAG_COMPLETE;
-    } else if (pbiRequest->cmd == PBICMD_NOP) {
-        mmuUnmapRange(NATIVE_BLOCK_ADDR, NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 1);
-        return RES_FLAG_COMPLETE;
     }
 
     //ScopedPrintStructLog ps(pbiRequest);
@@ -994,6 +1003,10 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
     CORE0_PHASE(PH_PBI, 0);
 
     pbiRequest->result = 0;
+    // NMIEN for the driver to restore on return (it masked NMIs through the
+    // mirror $D41E): the program's last write to $D40E, which core 1 keeps
+    // in d000Write. NMIEN is write-only and the OS has no shadow of it.
+    pbiRequest->nmien = d000Write[0x40e];
     if (diskRotatePending) {   // the idle disk swap (hostSio.h)
         diskRotatePending = false;
         rotateDrives();

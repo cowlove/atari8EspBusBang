@@ -188,6 +188,10 @@ cat_status=0
 		-r '^Sidecar: main booted: ' -R "${main_boot_timeout}" \
 		"^(\[[0-9]{5}\] )?(DONE)|(Rebooting)|MAIN_UPDATE_FAILED" \
 		"${SIDECAR_PORT}" || cat_status=$?
+# main's run is over: the Atari off now, not after the core fetch (boot.sh).
+if [[ -n "${power_pid}" ]]; then kill "${power_pid}" 2>/dev/null || true; fi
+power_pid=""
+boot_power_off_now
 
 if ((cat_status == 125)); then
 	printf -- '-sc: MAIN_NO_BOOT_REPORT: main sent no boot report in %d s after the Sidecar'"'"'s reset (its EN reset not reaching main?)\n' "${main_boot_timeout}" >&2
