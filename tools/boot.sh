@@ -71,7 +71,7 @@ NET_HOST_DEFAULT="${NET_HOST:-${SIDECAR_HOST:-}}"
 NET_HOST=""
 ERASE_CORE=false
 RUN_SEC=""
-CAT_TIMEOUT=180
+CAT_TIMEOUT=${CAT_TIMEOUT:-180}   # the console reader's idle limit (s); a run that prints nothing needs more
 IDF_ARGS=()
 while (($#)); do
 	case "$1" in
