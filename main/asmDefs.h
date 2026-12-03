@@ -31,18 +31,11 @@
 
 #define REQ_MAX_COPYLEN 1024
 
-#define PBICMD_WAIT_VBLANK        10
 #define PBICMD_INTERRUPT          11
-#define PBICMD_UNMAP_NATIVE_BLOCK 12
-#define PBICMD_REMAP_NATIVE_BLOCK 13
 #define PBICMD_PROBE_BEGIN        15   // memory probe: swap in the probe map
 #define PBICMD_PROBE_REPORT       16   // memory probe: results are in the overlay; restore the map
-#define PBICMD_NOP                30
 #define PBICMD_SET_MONITOR_BOOT   31
 
-
-#define NATIVE_BLOCK_ADDR 4096
-#define NATIVE_BLOCK_LEN 2048
 
 #define PBIROM_BASE 55296             //;; 0xd800
 #define DISABLE_BASIC 55328           //;; 0xd820

@@ -18,7 +18,7 @@ struct __attribute__((packed)) PbiIocb {
     uint16_t copylen;
 
     uint8_t kbcode;
-    uint8_t sdmctl;
+    uint8_t nmien;      // main sets it: the program's NMIEN, which the driver restores on return
     uint8_t stackprog;
     uint8_t consol;
 };

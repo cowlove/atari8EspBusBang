@@ -9,6 +9,10 @@ HATABS  =   $031A   //;Device handler table
 CRITIC  =   $0042   //;Critical code section flag
 RTCLOK  =   $0012   //;Real time clock, 3 bytes
 NMIEN   =   $D40E   //;NMI enable mask on Antic
+NMIEN_PBI = $D41E   //;NMIEN through a mirror (ANTIC decodes A0-A3): the
+                    //;driver's own NMIEN writes go here, so core 1's record
+                    //;of $D40E (d000Write[$40E]) keeps the program's value,
+                    //;which main hands back in ESP32_IOCB_NMIEN to restore
 NEWDEV  =   $E486   //;routine to add device to HATABS, doesn't seem to work, see below
 IOCBCHIDZ = $0020   //;page 0 copy of current IOCB
 SDMCTL  =   $022F
@@ -120,7 +124,7 @@ ESP32_IOCB_COPYLENH:
 
 ESP32_IOCB_KBCODE:
     .byte $ad
-ESP32_IOCB_SDMCTL:
+ESP32_IOCB_NMIEN:   // main: the program's NMIEN (its last $D40E write), restored on return
     .byte $be
 ESP32_IOCB_REQ_FLAGS:
     .byte $ef
@@ -157,7 +161,7 @@ IESP32_IOCB_COPYLENH:
     .byte $de
 IESP32_IOCB_KBCODE:
     .byte $ad
-IESP32_IOCB_SDMCTL:
+IESP32_IOCB_NMIEN:
     .byte $be
 IESP32_IOCB_REQ_FLAGS:
     .byte $ef
@@ -432,7 +436,7 @@ STILL_PRESSED:
     nop
     nop
     lda #$00
-    sta NMIEN
+    sta NMIEN_PBI
 #endif
 
     lda #(REQ_FLAG_NORMAL)   
@@ -494,8 +498,8 @@ NO_NEED_DETACH:
     bne NO_CLI
     cli
 NO_CLI:
-    lda #$c0 // TODO find the NMIEN shadow register and restore proper value
-    sta NMIEN
+    lda ESP32_IOCB_NMIEN,y  // NMIEN is write-only and the OS keeps no shadow:
+    sta NMIEN_PBI           // main's copy of the program's last write
 #endif
 
     ;;//lda #1
@@ -554,76 +558,6 @@ stack_res_loop:
     bcs stack_res_loop   // main writes an RTS ($60) over this BCS ($B0)
     rts
 stack_res_wait_end:
-
-SAVE_COPYSRC:
-
-REST_COPYSRC:
-
-/////////////////////////////////////////////////////////////////////////
-// SETUP_NATIVE_BLOCK
-
-SETUP_NATIVE_BLOCK:
-    lda COPYSRC
-    pha
-    lda COPYSRC+1
-    pha
-    lda COPYDST
-    pha
-    lda COPYDST+1
-    pha
-    lda COPYLEN
-    pha
-    lda COPYLEN+1
-    pha
-
-    lda #<NATIVE_BLOCK_ADDR
-    sta COPYDST
-    lda #>NATIVE_BLOCK_ADDR
-    sta COPYDST+1
-    lda 88
-    sta COPYSRC
-    lda 89
-    sta COPYSRC+1
-    lda #<(24 * 40)
-    sta COPYLEN
-    lda #>(24 * 40)
-    sta COPYLEN+1
-    jsr MEMCPY
-
-    //;; TMP: display list is the last 32 bytes of the native block
-    lda #<(NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 32)
-    sta COPYDST
-    lda #>(NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 32)
-    sta COPYDST+1
-    lda 560
-    sta COPYSRC
-    lda 561
-    sta COPYSRC+1
-    lda #<32
-    sta COPYLEN
-    lda #>32
-    sta COPYLEN+1
-    jsr MEMCPY
-
-    //;; TMP: patch the native block screen memory address into the display list
-    lda #<NATIVE_BLOCK_ADDR
-    sta NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 28
-    lda #>NATIVE_BLOCK_ADDR
-    sta NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 27
-
-    pla
-    sta COPYLEN+1
-    pla
-    sta COPYLEN
-    pla
-    sta COPYDST+1
-    pla
-    sta COPYDST
-    pla
-    sta COPYSRC+1
-    pla
-    sta COPYSRC
-    rts
 
 /////////////////////////////////////////////////////////////////////////
 // COPYOUT
@@ -770,7 +704,7 @@ PROBE_GO:
     php
     sei
     lda #0
-    sta NMIEN               // no VBI or DLI touching RAM mid-probe
+    sta NMIEN_PBI           // no VBI or DLI touching RAM mid-probe
     sta DMACTL              // no ANTIC fetches (on a 600XL its display list
                             // and screen are in RAM the probe map unmaps)
     lda PORTB
@@ -853,7 +787,7 @@ PROBE_BANK_READ:
     lda SDMCTL
     sta DMACTL
     lda #PBICMD_PROBE_REPORT
-    jsr PBI_COMMAND_COMMON  // restores NMIEN ($C0); I stays set until plp
+    jsr PBI_COMMAND_COMMON  // restores NMIEN; I stays set until plp
     plp
     rts
 

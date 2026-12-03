@@ -58,6 +58,10 @@ extern uint8_t pbiROM[0x800];
    with the request handled. */
 void csim_board_pbi_request(uint16_t addr, uint8_t *iocb);
 
+/* The default mode: the 6502 wrote NMIEN at $D40E (not a mirror). Core 1
+   records it on the hardware (d000Write), for the PBI driver to restore. */
+void csim_board_nmien_write(uint8_t byte);
+
 /* Bus-cycle mode: one 6502 access through core 1's loop body. Nonzero if
    the board took it (asserted extSel_); then a read's byte is in *data. */
 int csim_board_bus_cycle(uint16_t addr, int read, uint8_t *data);

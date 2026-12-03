@@ -194,18 +194,6 @@ uint8_t ScopedBlinkLED::cur[3];
 #define SCOPED_BLINK_LED(a,b,c) ScopedBlinkLED blink((uint8_t []){a,b,c});
 #endif
 
-void waitVblank(int offset) { 
-    uint32_t vbTicks = 4005300;
-    //int offset = 3700000;
-    //int offset = 0;
-    int window = 1000;
-    while( // Vblank synch is hard hmmm          
-        ((XTHAL_GET_CCOUNT() - lastVblankTsc) % vbTicks) > offset + window
-        ||   
-        ((XTHAL_GET_CCOUNT() - lastVblankTsc) % vbTicks) < offset
-    ) {}
-}
-
 // One line of console input, from main's USB console or the Sidecar's
 // ("main <line>" there, fetched by ConsoleIn below).
 static void IFLASH_ATTR handleSerialLine(const char *line) {
@@ -744,22 +732,6 @@ __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
         atariCart.initMmuBlocks(); // TODO HACK copy the changed ram mappings into the cart banks
     }
 
-    if (pbiRequest->cmd == PBICMD_UNMAP_NATIVE_BLOCK) { 
-        mmuUnmapRange(NATIVE_BLOCK_ADDR, NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 1);
-        //waitVblank(3700000);
-        return RES_FLAG_COMPLETE;
-    } else if (pbiRequest->cmd == PBICMD_REMAP_NATIVE_BLOCK) { 
-        mmuRemapBaseRam(NATIVE_BLOCK_ADDR, NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 1);
-        //waitVblank(3700000);
-        return RES_FLAG_COMPLETE;
-    } else if (pbiRequest->cmd == PBICMD_WAIT_VBLANK) { // wait for good vblank timing
-        waitVblank(0.0 * 1000000);
-        return RES_FLAG_COMPLETE;
-    } else if (pbiRequest->cmd == PBICMD_NOP) {
-        mmuUnmapRange(NATIVE_BLOCK_ADDR, NATIVE_BLOCK_ADDR + NATIVE_BLOCK_LEN - 1);
-        return RES_FLAG_COMPLETE;
-    }
-
     //ScopedPrintStructLog ps(pbiRequest);
     if (structLogs) structLogs->pbi.add(*pbiRequest);
     handleSerialIO(pbiRequest);
@@ -1031,6 +1003,10 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
     CORE0_PHASE(PH_PBI, 0);
 
     pbiRequest->result = 0;
+    // NMIEN for the driver to restore on return (it masked NMIs through the
+    // mirror $D41E): the program's last write to $D40E, which core 1 keeps
+    // in d000Write. NMIEN is write-only and the OS has no shadow of it.
+    pbiRequest->nmien = d000Write[0x40e];
     if (diskRotatePending) {   // the idle disk swap (hostSio.h)
         diskRotatePending = false;
         rotateDrives();
