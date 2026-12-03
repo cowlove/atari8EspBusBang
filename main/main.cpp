@@ -4092,6 +4092,8 @@ void csim_app_reboot() {
 #endif
     sidecarHost.sidecar().end();
     mmuStaticReinit();
+    void memProbeForget();   // pbi.cpp
+    memProbeForget();
     setupComplete = false;
     rebootRequested = 0;
     // The run's clock from 0, as a real boot's: the boot keys (typed at

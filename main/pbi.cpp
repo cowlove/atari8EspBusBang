@@ -568,14 +568,24 @@ DRAM_ATTR int haltLineDetected = -1;   // -1 unprobed, 0 not usable, 1 usable
 // commands. Both run with the bus detached (inside handlePbiRequestHot()'s ScopedInterruptEnable),
 // so the probe map goes into mmuStateSaved, which enableBus() installs on
 // the way out. Results are printed only; nothing is reconfigured yet.
-// The overlay is loaded once, with pbiROM[] at boot; SIO copies overwrite
-// COPYBUF later, so a second PBI init (warm reset, Atari reboot) finds it
-// gone. Reloading it is left for the bring-up/reset design
-// (docs/memory-autodetect.md).
+// SIO copies overwrite COPYBUF, so PROBE_BEGIN (sent by PBI_INIT before
+// it calls the overlay) loads the overlay afresh from pbiROM[]'s flash image
+// every time. The probe runs once per main boot: a later PBI init (an Atari
+// RESET under a running main) skips it, the map it set up still in place.
 DRAM_ATTR bool memProbeActive = false;    // mmuOnChange() leaves the banks alone
 DRAM_ATTR int memProbeTopKb = -1;         // native RAM top (16, 48 ...), -1 unprobed
 DRAM_ATTR int memProbeNativeBanks = 0;    // distinct native 16K banks at $4000
 static MmuState *memProbeSaved = nullptr; // the real map, during the probe
+
+#ifdef CSIM
+// csim's coarse main reboot: globals carry over, but setup() builds the
+// boot map afresh, so the next PBI init probes again, as on a real boot.
+void memProbeForget() {
+    memProbeTopKb = -1;
+    memProbeNativeBanks = 0;
+    haltLineDetected = -1;
+}
+#endif
 
 static void memProbeBegin() {
     if (memProbeSaved == nullptr)
@@ -703,8 +713,9 @@ __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
     //busyWait6502Ticks(5000);  // why does this cause immediate 13.8sec stackprog timeouts?
     if (pbiRequest->cmd == PBICMD_PROBE_BEGIN) {   // before the screen mapping below:
                                                    // SAVMSC isn't set up at PBI init
-        if (!config.autoMem)
-            return RES_FLAG_COMPLETE | RES_FLAG_PROBE_SKIP;   // the overlay returns at once
+        mmuLoadPbiRom(PBIROM_PROBE_OVERLAY - PBIROM_BASE);
+        if (!config.autoMem || memProbeTopKb >= 0)
+            return RES_FLAG_COMPLETE | RES_FLAG_PROBE_SKIP;   // PBI_INIT skips the overlay
         memProbeBegin();
         return RES_FLAG_COMPLETE;
     }

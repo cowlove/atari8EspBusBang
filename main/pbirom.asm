@@ -214,9 +214,17 @@ PBI_INIT:
     sta PUPBT1
 
     ;; The native memory probe (docs/memory-autodetect.md): an overlay in
-    ;; COPYBUF ($DC00), loaded with the ROM at boot (nothing uses the buffer
-    ;; before PBI init). Only AUTO-memory configs probe (PROBE_BEGIN says).
+    ;; COPYBUF ($DC00). SIO copies overwrite the buffer, so PROBE_BEGIN has
+    ;; the ESP load it afresh from its ROM image first (an Atari RESET's
+    ;; second PBI init found garbage there). Only AUTO-memory configs probe,
+    ;; once per ESP boot (PROBE_BEGIN says).
+    lda #PBICMD_PROBE_BEGIN
+    jsr PBI_COMMAND_COMMON
+    lda ESP32_IOCB_RESULT
+    and #RES_FLAG_PROBE_SKIP
+    bne PROBE_SKIPPED
     jsr PROBE_OVERLAY
+PROBE_SKIPPED:
 
     ;; try to disable basic
     lda DISABLE_BASIC
@@ -692,21 +700,14 @@ COPY_DONE:
 
 /////////////////////////////////////////////////////////////////////////
 // The native memory probe overlay (docs/memory-autodetect.md). It sits in
-// COPYBUF, $DC00-$DFFF, the second half of this image: the ESP loads it at
-// boot and copies it back after PROBE_REPORT (SIO copies overwrite the
-// buffer). PBI_INIT calls it once; it brackets the probe with
-// PBICMD_PROBE_BEGIN (the ESP maps only $0000-$3FFF and this window) and
+// COPYBUF, $DC00-$DFFF, the second half of this image, where SIO copies
+// overwrite it: the ESP loads it afresh from its ROM image at every
+// PBICMD_PROBE_BEGIN, which PBI_INIT sends before calling it (the ESP has
+// then mapped only $0000-$3FFF and this window); it ends with
 // PBICMD_PROBE_REPORT (the ESP reads the results below and restores the
 // map).
 .org 0x400
 PROBE_OVERLAY:
-    lda #PBICMD_PROBE_BEGIN
-    jsr PBI_COMMAND_COMMON
-    lda ESP32_IOCB_RESULT   // only AUTO-memory configs probe; the rest
-    and #RES_FLAG_PROBE_SKIP // touch nothing
-    beq PROBE_GO
-    rts
-PROBE_GO:
     php
     sei
     lda #0

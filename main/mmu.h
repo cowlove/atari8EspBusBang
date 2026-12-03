@@ -92,6 +92,7 @@ extern RAM_VOLATILE uint8_t *screenMem;
 extern RAM_VOLATILE uint8_t *atariRam;
 extern RAM_VOLATILE uint8_t cartROM[];
 extern "C" RAM_VOLATILE uint8_t pbiROM[2 * 1024];
+void mmuLoadPbiRom(size_t from);   // pbiROM[from...] from its flash image (cold only)
 #ifdef CSIM
 void mmuStaticReinit();   // csim's coarse main reboot: pbiROM[] and the shadows as at boot
 #endif

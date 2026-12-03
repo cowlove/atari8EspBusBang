@@ -33,14 +33,23 @@ CORE1_HOT_BSS uint8_t d000Write[0x800];   // core 1 hot data: .bss (mmu.h)
 CORE1_HOT_BSS uint8_t d000Read[0x800];
 
 DRAM_ATTR uint8_t *screenMem = NULL;
-// pbiROM[] ($D800-$DFFF) is core 1 hot data too: .bss, filled from
-// pbiROMImage[] (flash rodata) by the static constructor below.
+// pbiROM[] ($D800-$DFFF) is core 1 hot data too: .bss, loaded from
+// pbiROMImage[] (flash rodata) by mmuLoadPbiRom(): all of it by the static
+// constructor below, the probe overlay again at every PROBE_BEGIN.
 extern "C" uint8_t pbiROM[0x800];
 CORE1_HOT_BSS uint8_t pbiROM[0x800];
 static const uint8_t pbiROMImage[] = {
 #include "pbirom.h"
 };
 static_assert(sizeof(pbiROMImage) <= sizeof(pbiROM), "PBI ROM image larger than pbiROM[]");
+static_assert(sizeof(pbiROMImage) >= PBIROM_PROBE_OVERLAY_END - PBIROM_BASE, "PBI ROM image lacks the probe overlay");
+
+// pbiROM[] from offset `from` ($D800 + from) up from the image; the rest of
+// the 2K (past the image) untouched. Flash: cold only.
+void mmuLoadPbiRom(size_t from) {
+    if (from < sizeof(pbiROMImage))
+        memcpy(&pbiROM[from], &pbiROMImage[from], sizeof(pbiROMImage) - from);
+}
 // L1 blocks are 1.5K each; four entries use about 6K.
 CORE1_HOT_BSS L1Block l1Blocks[nrL1Blocks]; // 6K, core 1 hot data: .bss (mmu.h)
 CORE1_HOT_BSS L1Block basicEnabledL1Block, basicDisabledL1Block, osRomEnabledL1Block, osRomEnabledPbiL1Block, osRomDisabledL1Block, dummyL1BlockWithHalt, dummyL1Block; // 9K
@@ -64,7 +73,7 @@ static struct MmuStaticInit {
         // constructor (init_priority below) and anything else touches it.
         memset(_core1_hot_start, 0, _core1_hot_end - _core1_hot_start);
 #endif
-        memcpy(pbiROM, pbiROMImage, sizeof(pbiROMImage));
+        mmuLoadPbiRom(0);
         mmuState.pinReleaseMask = kPinReleaseMaskInit;
         d000Read[0] = 0xff;
     }
@@ -96,7 +105,7 @@ void mmuStaticReinit() {
     memset(pbiROM, 0, sizeof(pbiROM));
     memset((void *)d000Write, 0, sizeof(d000Write));
     memset((void *)d000Read, 0, sizeof(d000Read));
-    memcpy(pbiROM, pbiROMImage, sizeof(pbiROMImage));
+    mmuLoadPbiRom(0);
     mmuState.pinReleaseMask = kPinReleaseMaskInit;
     d000Read[0] = 0xff;
 }
