@@ -2371,8 +2371,14 @@ volatile float foo = 1.01;
 CORE0_HOTSPOTS_ATTR void core0Loop() {
     psramPtr = psram;
 
-    // disable PBI ROM by corrupting it 
-    //pbiROM[0x03] = 0xff;
+#if defined(PBI_DISABLE) && PBI_DISABLE
+    // -DPBI_DISABLE=1 (exp-deadboard): hide the PBI device from the OS's
+    // scan, which wants $80 at $D803 and $91 at $D80B: no PBI init, no
+    // requests, so never the stack wait, whose loop runs on native RAM while
+    // main is detached (a board with bad DRAM can't hold it).
+    pbiROM[0x03] = 0x00;
+    pbiROM[0x0b] = 0x00;
+#endif
 
     int bmonCaptureDepth = 0;
 
