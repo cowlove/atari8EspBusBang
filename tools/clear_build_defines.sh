@@ -44,6 +44,8 @@ names=$(
         printf '%s\n' "${!default[@]}"
         # The foreach list, which spans lines up to its closing parenthesis.
         sed -n '/foreach(define_name /,/)/p' "$lists" | sed 's/foreach(define_name//; s/)//' | tr -s ' \t' '\n'
+        # The top level's link knobs (I2SLINK_FRAMES_PER_SECOND...), one line.
+        sed -n 's/^foreach(link_define_name \([^)]*\)).*/\1/p' "$here/CMakeLists.txt" | tr -s ' \t' '\n'
     } | grep -E '^[A-Z_0-9]+$' | sort -u
 )
 passed=" "

@@ -16,6 +16,13 @@ set(EXTRA_COMPONENT_DIRS
     "${CMAKE_CURRENT_LIST_DIR}/../components/libsmb2")   # disk_image: smb: diskSpecs
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# The link's wire rate and RX edge: as main's (../CMakeLists.txt), which
+# boot.sh passes on here (and clears from this cache when not given).
+foreach(link_define_name I2SLINK_FRAMES_PER_SECOND I2SLINK_RX_BCLK_INVERT)
+    if(DEFINED ${link_define_name})
+        idf_build_set_property(COMPILE_DEFINITIONS "${link_define_name}=${${link_define_name}}" APPEND)
+    endif()
+endforeach()
 project(sidecar)
 
 # libsmb2 (components/libsmb2, a wrapper around its libsmb2/ submodule) warns about these in its
