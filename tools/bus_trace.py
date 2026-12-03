@@ -23,6 +23,10 @@ inputs, pulled up: OS on).
 The word: A0-15 | data<<16 | R/W<<24 (1 read) | refresh_<<25 (0: refresh) |
 halt_<<26 (0: DMA) | 1<<27 early (~P1) and late address/RW samples differ |
 1<<28 in A0 | 1<<29 in R/W; bit 31 set: a marker, bits 0-30 cycles lost.
+
+-DBUS_TRACE_STOP=1 captures into a ring and stops once the CPU hasn't
+written for BUS_TRACE_STOP_IDLE cycles: the summary's "last at word" is
+then where the CPU stopped.
 """
 import argparse
 import os
@@ -141,6 +145,10 @@ def main():
         markers = [w & 0x7fffffff for w in words if w is not None and w >> 31]
         print('cycles: %d reads, %d writes, %d refresh, %d DMA; %d markers (%d cycles lost)' % (
             kinds['R'], kinds['W'], kinds['F'], kinds['D'], len(markers), sum(markers)))
+        lw = [i for i, w in enumerate(words) if w is not None and not w >> 31 and kind(w) == 'W']
+        if lw:
+            print('CPU writes: first at word %d, last at word %d (%d words from the end; list it with '
+                  '--list %d:80)' % (lw[0], lw[-1], len(words) - 1 - lw[-1], max(0, lw[-1] - 60)))
         ew = [w for w in words if w is not None and not w >> 31 and (w >> 27) & 1]
         print('early/late address samples differ: %d cycles (A0 in %d, R/W in %d)' % (
             len(ew), sum((w >> 28) & 1 for w in ew), sum((w >> 29) & 1 for w in ew)))

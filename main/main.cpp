@@ -2567,6 +2567,15 @@ void usbConsoleReport();   // pbi.cpp
 #ifndef BUS_TRACE_START
 #define BUS_TRACE_START 0
 #endif
+// BUS_TRACE_STOP=1: the buffer is a ring, and the capture stops once the
+// CPU has written (64 times) and then not for BUS_TRACE_STOP_IDLE cycles
+// (default 90000, ~50 ms): the buffer then holds the CPU's last moments.
+#ifndef BUS_TRACE_STOP
+#define BUS_TRACE_STOP 0
+#endif
+#ifndef BUS_TRACE_STOP_IDLE
+#define BUS_TRACE_STOP_IDLE 90000
+#endif
 DRAM_ATTR static uint32_t *busTraceBuf;
 DRAM_ATTR static uint32_t busTraceCap, busTraceN, busTraceLost, busTraceLaps;
 DRAM_ATTR static uint32_t busTraceHeadAtStart;    // cycles core 1 saw before the capture began
@@ -2576,6 +2585,8 @@ DRAM_ATTR static bool busTraceFull;
 DRAM_ATTR static uint32_t busTraceStartCycle;     // the trace's word 0: cycles since the first clock
 DRAM_ATTR static uint32_t busTraceTriggerCycle;   // BUS_TRACE_START 1: the first write's cycle
 DRAM_ATTR static bool busTraceTriggered;
+DRAM_ATTR static uint32_t busTraceFirst;          // BUS_TRACE_STOP: the oldest word's index in the ring
+DRAM_ATTR static bool busTraceStopped;            // BUS_TRACE_STOP: stopped for the CPU's idle
 
 static IRAM_ATTR __attribute__((noinline)) void busTraceCapture() {
     constexpr unsigned kRing = bmonArraySz, kKeep = kRing - 64;   // 64 entries of margin
@@ -2592,7 +2603,11 @@ static IRAM_ATTR __attribute__((noinline)) void busTraceCapture() {
     uint32_t n = 0;
     bool started = BUS_TRACE_START == 0;
     busTraceStartCycle = tail;
-    while (n < busTraceCap) {
+    constexpr bool ring = BUS_TRACE_STOP != 0;
+    uint32_t pos = 0, sinceWrite = 0;   // ring mode: the next slot; cycles since the CPU's last write
+    bool wrapped = false, anyWrite = false, stop = false;
+    uint32_t writes = 0;
+    while (ring ? !stop : n < busTraceCap) {
         const uint32_t now = XTHAL_GET_CCOUNT();
         elapsed += now - last;
         last = now;
@@ -2624,14 +2639,37 @@ static IRAM_ATTR __attribute__((noinline)) void busTraceCapture() {
             busTraceLost += lost;
             busTraceLaps++;
             tail = h - kKeep;
-            if (!skip) busTraceBuf[n++] = 0x80000000u | (lost & 0x7fffffffu);
+            if (!skip) {
+                const uint32_t m = 0x80000000u | (lost & 0x7fffffffu);
+                if (ring) {
+                    busTraceBuf[pos] = m;
+                    if (++pos == busTraceCap) { pos = 0; wrapped = true; }
+                    sinceWrite += lost;
+                } else {
+                    busTraceBuf[n++] = m;
+                }
+            }
         }
-        while (tail != h && n < busTraceCap) {
+        while (tail != h && (ring || n < busTraceCap)) {
             const uint32_t w = bmonArray[tail & bmonArraySzMask].r0;
             tail++;
             if (skip) { skip--; busTraceStartCycle = tail; continue; }
-            busTraceBuf[n++] = w;
+            if (ring) {
+                busTraceBuf[pos] = w;
+                if (++pos == busTraceCap) { pos = 0; wrapped = true; }
+                // Armed after 64 writes: a power-on glitch reads as one.
+                if ((w >> 25 & 1) && !(w >> 24 & 1)) { sinceWrite = 0; anyWrite = anyWrite || ++writes >= 64; }
+                else if (++sinceWrite >= uint32_t(BUS_TRACE_STOP_IDLE) && anyWrite) { stop = true; break; }
+            } else {
+                busTraceBuf[n++] = w;
+            }
         }
+    }
+    if (ring) {
+        n = wrapped ? busTraceCap : pos;
+        busTraceFirst = wrapped ? pos : 0;
+        busTraceStopped = stop;
+        busTraceStartCycle = tail - n;   // (markers aside)
     }
     busTraceN = n;
     busTraceFull = n >= busTraceCap;
@@ -2639,6 +2677,8 @@ static IRAM_ATTR __attribute__((noinline)) void busTraceCapture() {
     busTraceFullUs = seen ? uint32_t((elapsed - firstAt) / 240) : 0;
     if (!seen) CORE0_EXIT_HOT(1, "0 BUS_TRACE: no bus clock (the Atari off?)");
     else if (!started) CORE0_EXIT_HOT(1, "0 BUS_TRACE: no CPU write seen (the trigger)");
+    else if (ring && stop) CORE0_EXIT_HOT(1, "0 BUS_TRACE: the CPU stopped writing");
+    else if (ring) CORE0_EXIT_HOT(1, "0 BUS_TRACE: run time reached, the CPU still writing (or never wrote)");
     else if (busTraceFull) CORE0_EXIT_HOT(1, "0 BUS_TRACE: the buffer is full");
     else CORE0_EXIT_HOT(1, "0 BUS_TRACE: run time reached before the buffer filled");
 }
@@ -2656,6 +2696,10 @@ static void busTraceDump() {
     LOG("BUS_TRACE: word 0 is cycle %u from the first clock (~%u ms at 1.79 MHz)%s",
         (unsigned)busTraceStartCycle, (unsigned)(busTraceStartCycle / 1790),
         BUS_TRACE_START == 0 ? "\n" : "");
+    if (BUS_TRACE_STOP != 0)
+        LOG("BUS_TRACE: ring mode: %s; the last %u words end %u cycles after the CPU's last write\n",
+            busTraceStopped ? "stopped, the CPU idle" : "NOT stopped (run time)", (unsigned)busTraceN,
+            (unsigned)BUS_TRACE_STOP_IDLE);
     if (BUS_TRACE_START != 0) {
         if (busTraceTriggered)
             LOG("; the trigger, the first CPU write, is cycle %u (~%u ms), word %u\n",
@@ -2672,7 +2716,8 @@ static void busTraceDump() {
     for (uint32_t i = 0; i < n; i += 16) {
         int len = snprintf(line, sizeof(line), "BT %06x", (unsigned)i);
         for (uint32_t j = i; j < n && j < i + 16; j++)
-            len += snprintf(line + len, sizeof(line) - len, " %08x", (unsigned)busTraceBuf[j]);
+            len += snprintf(line + len, sizeof(line) - len, " %08x",
+                            (unsigned)busTraceBuf[(busTraceFirst + j) % busTraceCap]);
         LOG("%s\n", line);
     }
     LOG("BUS_TRACE_END %u\n", (unsigned)n);
