@@ -6,7 +6,8 @@
 # Nop round trips at boot, then FAKE_SIO_SEQ's sequential reads of D1 on
 # the Sidecar (BENCH_LINK: D1 from its spiffs) with no gap, and the
 # Sidecar's 20 s link stats (its relocks: locks=).
-#   tools/link_sweep.sh ["<rate>:<inv> ..."]
+#   tools/link_sweep.sh ["<rate>:<inv> ..."]   (<inv>: both ends' RX edge, 1 falling)
+#   tools/link_sweep.sh ["<rate>:<main inv>:<sidecar inv> ..."]   (each end's)
 # Summary: stash/link_sweep.summary (tools/link_sweep_table.py makes the
 # table); stop after the current point: touch stash/link_sweep.STOP.
 cd "$(dirname "$0")/.." || exit 1
@@ -16,11 +17,16 @@ RUN=${RUN:-75}
 SUM=stash/link_sweep.summary
 rm -f stash/link_sweep.STOP
 for p in $POINTS; do
-	r=${p%:*}; i=${p#*:}
+	IFS=: read -r r i s <<< "$p"
+	if [[ -n "$s" ]]; then
+		EDGES=(-DMAIN_RX_BCLK_INVERT=$i -DSIDECAR_RX_BCLK_INVERT=$s); i="$i/$s"
+	else
+		EDGES=(-DI2SLINK_RX_BCLK_INVERT=$i)
+	fi
 	[[ -e stash/link_sweep.STOP ]] && break
 	ARGS=(-DSIDECAR=ON -DBOARD_VERSION=${BOARD_VERSION:-2} -DFAKE_CLOCK=1 -DFAKE_SIO=1 -DFAKE_SIO_SEQ=1
 	      -DFAKE_SIO_GAP_MS=0 -DLINK_TEST=3 -DI2SLINK_STATS_LOG=1
-	      -DI2SLINK_FRAMES_PER_SECOND=$r -DI2SLINK_RX_BCLK_INVERT=$i -bc BENCH_LINK)
+	      -DI2SLINK_FRAMES_PER_SECOND=$r "${EDGES[@]}" -bc BENCH_LINK)
 	echo "=== $(date +%T) point $r inv $i: USB flash of main"
 	tools/boot.sh -q "${ARGS[@]}" -t 10 > stash/link_sweep.usb.log 2>&1
 	echo "    usb exit $?"

@@ -728,12 +728,20 @@ void SidecarHost::begin()
         .log = nullptr,   // the Sidecar protocol's (LOG())
     };
 #else
+    // The RX edge, this end's (-D{MAIN,SIDECAR}_RX_BCLK_INVERT=0 rising, 1
+    // falling; the top-level CMakeLists.txt): else i2slink's default.
+#ifdef MAIN_RX_BCLK_INVERT
+#define MAIN_RX_EDGE ((MAIN_RX_BCLK_INVERT) ? I2SLINK_RX_EDGE_FALLING : I2SLINK_RX_EDGE_RISING)
+#else
+#define MAIN_RX_EDGE I2SLINK_RX_EDGE_DEFAULT
+#endif
     const i2slink_config_t config = {
         .clock = I2SLINK_CLOCK_SOURCE,
         .i2s_port = 0,
         .bclk_gpio = sidecarBclkPin,
         .tx_gpio = sidecarTxPin,
         .rx_gpio = sidecarRxPin,
+        .rx_edge = MAIN_RX_EDGE,
         .sync_timeout_us = 0,
         .loopback = false,
         .tx_auto_sync = false,   // the Sidecar syncs its TX to us

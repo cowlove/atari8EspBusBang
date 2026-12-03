@@ -10,11 +10,14 @@ idf_build_set_property(COMPILE_DEFINITIONS "I2SLINK_TX_AUTO_SYNC_CODE=0" APPEND)
 # smbNetwork.h): without WiFi, libsmb2 and lwIP drop out of the link. The
 # Sidecar app always has them.
 idf_build_set_property(COMPILE_DEFINITIONS "DISK_IMAGE_SMB_KCONFIG=1" APPEND)
-# The link's wire rate and RX edge (components/i2slink/include/i2slink.h),
-# for sweeps: both ends must agree, so boot.sh passes these on to the
-# Sidecar's build too (boot_sidecar.sh, boot_net.sh), and
-# tools/clear_build_defines.sh clears them (this list) when not given.
-foreach(link_define_name I2SLINK_FRAMES_PER_SECOND I2SLINK_RX_BCLK_INVERT)
+# The link's wire rate and RX edges (components/i2slink/include/i2slink.h),
+# for sweeps: the rate both ends must agree on; I2SLINK_RX_BCLK_INVERT is
+# both ends' default edge, MAIN_RX_BCLK_INVERT / SIDECAR_RX_BCLK_INVERT
+# (0 rising, 1 falling) one end's (main/sidecarHost.cpp,
+# sidecar/main/sidecarApp.cpp). boot.sh passes these on to the Sidecar's
+# build too (boot_sidecar.sh, boot_net.sh), and tools/clear_build_defines.sh
+# clears them (this list) when not given.
+foreach(link_define_name I2SLINK_FRAMES_PER_SECOND I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT)
     if(DEFINED ${link_define_name})
         idf_build_set_property(COMPILE_DEFINITIONS "${link_define_name}=${${link_define_name}}" APPEND)
     endif()

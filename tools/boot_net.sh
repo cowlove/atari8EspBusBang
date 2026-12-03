@@ -81,10 +81,10 @@ fi
 read -r -a SIDECAR_ARGS <<< "${SIDECAR_DEFINES:-}"
 for arg in "${IDF_ARGS[@]}"; do
 	[[ "${arg}" == -DI2SLINK_STATS_LOG=* || "${arg}" == -DI2SLINK_FRAMES_PER_SECOND=* ||
-	   "${arg}" == -DI2SLINK_RX_BCLK_INVERT=* ]] && SIDECAR_ARGS+=("${arg}")
+	   "${arg}" == -DI2SLINK_RX_BCLK_INVERT=* || "${arg}" == -D*_RX_BCLK_INVERT=* ]] && SIDECAR_ARGS+=("${arg}")
 done
 if [[ -f sidecar/build/CMakeCache.txt ]]; then
-	for knob in SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG I2SLINK_FRAMES_PER_SECOND I2SLINK_RX_BCLK_INVERT BOOT_TOKEN TEST_UNHEALTHY; do
+	for knob in SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG I2SLINK_FRAMES_PER_SECOND I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT BOOT_TOKEN TEST_UNHEALTHY; do
 		# BOOT_TOKEN among boot.sh's own -D args is main's: the Sidecar's comes from SIDECAR_DEFINES only.
 		given=" ${SIDECAR_DEFINES:-} ${IDF_ARGS[*]} "
 		[[ "${knob}" == BOOT_TOKEN ]] && given=" ${SIDECAR_DEFINES:-} "

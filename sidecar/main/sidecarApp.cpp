@@ -1408,12 +1408,20 @@ void pollConsole()
 // - 46 is a strapping pin, but with GPIO0 high (a flash boot) it only sets
 //   ROM boot logging, and host GPIO18 at the far end at most pulls weakly.
 // - BCLK on the outer pin, so only RX runs next to it.
+// The RX edge, this end's (-D{MAIN,SIDECAR}_RX_BCLK_INVERT=0 rising, 1
+// falling; the top-level CMakeLists.txt): else i2slink's default.
+#ifdef SIDECAR_RX_BCLK_INVERT
+#define SIDECAR_RX_EDGE ((SIDECAR_RX_BCLK_INVERT) ? I2SLINK_RX_EDGE_FALLING : I2SLINK_RX_EDGE_RISING)
+#else
+#define SIDECAR_RX_EDGE I2SLINK_RX_EDGE_DEFAULT
+#endif
 const i2slink_config_t sidecarLinkConfig = {
     .clock = I2SLINK_CLOCK_FOLLOWER,
     .i2s_port = 0,         // I2S_NUM_0
     .bclk_gpio = 10,       // from the host's BCLK (GPIO48)
     .tx_gpio = 46,         // to the host's RX (GPIO18)
     .rx_gpio = 9,          // from the host's TX (GPIO0)
+    .rx_edge = SIDECAR_RX_EDGE,
     .sync_timeout_us = 0,  // default: four wire cycles
     .loopback = false,
     // TX frame auto sync: shift our TX until main hears it at bit phase 0,
