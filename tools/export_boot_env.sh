@@ -15,6 +15,9 @@ if [[ ! -e "${config_file}" ]]; then
 # export PORT=/dev/ttyACM0
 # export MQTT_HOST=192.168.1.10
 # export TAS=tasmota_DEVICE
+# or a Home Assistant switch instead of Tasmota over MQTT:
+# export HA_ENTITY=switch.DEVICE
+# export HA_TOKEN=<long-lived access token>
 EOF
 	) || return 1
 fi
