@@ -57,6 +57,10 @@ enum class CartBankSelect : uint8_t {
 // the linker fragment and rechecking the linked IRAM placement.
 template <CartBankSelect BankSelect>
 __attribute__((section(".text.iloop_pbi"), noinline, used)) void iloop_pbi();
+#if defined(BUS_TRACE) && BUS_TRACE
+void iloop_trace();   // -DBUS_TRACE=1: core 1's listen-only bus analyzer (core1.cpp)
+extern volatile uint32_t busTraceEarlyXorBits, busTraceEarlyXorCycles;
+#endif
 
 // Usable pins
 // 0-18 21            (20)

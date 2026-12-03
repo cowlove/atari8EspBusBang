@@ -550,4 +550,86 @@ waitFall:
 template void iloop_pbi<CartBankSelect::D500_ADDR_BANK_SEL>();
 template void iloop_pbi<CartBankSelect::D500_DATA_BANK_SEL>();
 
+#if defined(BUS_TRACE) && BUS_TRACE
+// -DBUS_TRACE=1: a listen-only bus analyzer (exp-deadboard). Core 1 runs
+// this loop in place of iloop_pbi(): it drives nothing (no extSel_, mpd_,
+// data or halt_; the board's own RAM and ROM answer every access) and
+// pushes one word per bus cycle, refresh and DMA cycles included, into the
+// write ring (bmonArray, head bmonHead), which core 0 copies into PSRAM
+// (busTraceCapture(), main.cpp). The word (tools/bus_trace.py decodes it):
+//   bits 0-15  the address, sampled late in phi2 (just before the fall)
+//   16-23      the data lines, sampled with it
+//   24         R/W (1 = read)       25 refresh_ (0 = a refresh cycle)
+//   26         halt_ (0 = ANTIC has the bus: a DMA cycle)
+//   27         the early address sample (at ~P1, where iloop_pbi() reads it)
+//              differed from the late one   28 in A0   29 R/W differed
+//   31         0 (core 0's marker words set it)
+// The late samples are the last pair read before the loop saw the fall
+// (the pass that saw phi2 still high after them), so they precede it.
+#ifndef BUS_TRACE_EARLY_NOPS
+#define BUS_TRACE_EARLY_NOPS 8   // the fall's detection + this ~ iloop_pbi()'s P1
+#endif
+DRAM_ATTR volatile uint32_t busTraceEarlyXorBits;   // OR of every early ^ late (GPIO_IN bits)
+DRAM_ATTR volatile uint32_t busTraceEarlyXorCycles; // cycles where they differed
+
+IRAM_ATTR __attribute__((noinline, used)) void iloop_trace() {
+    Core1Hot *hot = &core1Hot;
+    __asm__ ("" : "+r" (hot));
+    BmonEntry *const ring = hot->bmonWr;
+    uint32_t gpioInReg = GPIO_IN_REG, gpioIn1Reg = GPIO_IN1_REG;
+    __asm__ ("" : "+r" (gpioInReg), "+r" (gpioIn1Reg));
+    constexpr uint32_t cmpMask = r0AddrMask | uint32_t(bus.rw.mask);
+    unsigned head = hot->mmu.wrHead;
+    uint32_t prevEarly = 0, prevLate = 0, prevIn1 = 0;
+    bool havePrev = false;
+    uint32_t xorBits = 0, xorCycles = 0;
+
+    while (dedic_gpio_cpu_ll_read_in() == 0) {}   // sync: the clock high
+    for (;;) {
+        while (dedic_gpio_cpu_ll_read_in() != 0) {}   // the fall: a cycle starts
+        loopNezDelay(BUS_TRACE_EARLY_NOPS);
+        const uint32_t early = REG_READ(gpioInReg);
+        if (havePrev) {
+            // Last cycle's word, packed here (phi1 has time to spare).
+            const uint32_t x = (prevEarly ^ prevLate) & cmpMask;
+            uint32_t w = r0ToAddr(prevLate)
+                       | (((prevIn1 & bus.data.mask) >> bus.data.shift) << 16)
+                       | (((prevLate & bus.rw.mask) ? 1u : 0u) << 24)
+#ifdef HAVE_REFRESH
+                       | (((prevLate & bus.refresh_.mask) ? 1u : 0u) << 25)
+#else
+                       | (1u << 25)
+#endif
+                       | (((prevIn1 & bus.halt_.mask) ? 1u : 0u) << 26);
+            if (x) {
+                w |= 1u << 27;
+                if (x & addrToR0(1)) w |= 1u << 28;
+                if (x & bus.rw.mask) w |= 1u << 29;
+                xorBits |= x;
+                xorCycles++;
+                busTraceEarlyXorBits = xorBits;
+                busTraceEarlyXorCycles = xorCycles;
+            }
+            ring[head & bmonArraySzMask].r0 = w;
+            head++;
+            __asm__ volatile ("" ::: "memory");
+            hot->mmu.wrHead = head;
+        }
+        while (dedic_gpio_cpu_ll_read_in() == 0) {}   // phi2 rises
+        uint32_t late = REG_READ(gpioInReg), in1 = REG_READ(gpioIn1Reg);
+        uint32_t lateP = late, in1P = in1;
+        while (dedic_gpio_cpu_ll_read_in() != 0) {
+            lateP = late;
+            in1P = in1;
+            late = REG_READ(gpioInReg);
+            in1 = REG_READ(gpioIn1Reg);
+        }
+        prevEarly = early;
+        prevLate = lateP;
+        prevIn1 = in1P;
+        havePrev = true;
+    }
+}
+#endif
+
 #endif  // CSIM

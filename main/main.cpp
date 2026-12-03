@@ -2542,6 +2542,143 @@ static void waitForUsbConsoleHost(const char *when, uint32_t timeoutMs);
 void usbConsoleReport();   // pbi.cpp
 #endif
 
+#if defined(BUS_TRACE) && BUS_TRACE
+// -DBUS_TRACE=1 (exp-deadboard): core 1 runs iloop_trace() (core1.cpp), a
+// listen-only bus analyzer pushing one word per bus cycle into the write
+// ring; core 0, hot in place of core0Loop(), copies them into one PSRAM
+// buffer from the first cycle on (after BUS_TRACE_SKIP cycles) until it is
+// full or the run time is up, and the exit report prints it (BT lines, for
+// tools/bus_trace.py). BUS_TRACE_KB caps the buffer (default: the largest
+// free PSRAM block less 64 KB); BUS_TRACE_DUMP caps the printed cycles.
+// Core 0 falling more than the ring behind (it shouldn't: it does nothing
+// else) skips ahead and records a marker word: bit 31 | the cycles lost.
+#ifndef BUS_TRACE_KB
+#define BUS_TRACE_KB 0
+#endif
+#ifndef BUS_TRACE_SKIP
+#define BUS_TRACE_SKIP 0
+#endif
+#ifndef BUS_TRACE_DUMP
+#define BUS_TRACE_DUMP 0
+#endif
+// BUS_TRACE_START: 0 records from the first cycle; 1 waits for the first
+// CPU write (R/W low, not a refresh cycle) and keeps the kPre cycles before
+// it from the ring (the reset vector fetch, if the CPU starts late).
+#ifndef BUS_TRACE_START
+#define BUS_TRACE_START 0
+#endif
+DRAM_ATTR static uint32_t *busTraceBuf;
+DRAM_ATTR static uint32_t busTraceCap, busTraceN, busTraceLost, busTraceLaps;
+DRAM_ATTR static uint32_t busTraceHeadAtStart;    // cycles core 1 saw before the capture began
+DRAM_ATTR static uint32_t busTraceFirstUs;        // the capture's start to its first cycle
+DRAM_ATTR static uint32_t busTraceFullUs;         // the first cycle to the buffer full
+DRAM_ATTR static bool busTraceFull;
+DRAM_ATTR static uint32_t busTraceStartCycle;     // the trace's word 0: cycles since the first clock
+DRAM_ATTR static uint32_t busTraceTriggerCycle;   // BUS_TRACE_START 1: the first write's cycle
+DRAM_ATTR static bool busTraceTriggered;
+
+static IRAM_ATTR __attribute__((noinline)) void busTraceCapture() {
+    constexpr unsigned kRing = bmonArraySz, kKeep = kRing - 64;   // 64 entries of margin
+    unsigned tail = bmonHead;
+    busTraceHeadAtStart = tail;
+    // Cycles core 1 already recorded (the clock ran before core 0 got here):
+    // keep what the ring still holds.
+    tail = tail > kKeep ? tail - kKeep : 0;
+    uint32_t skip = BUS_TRACE_SKIP;
+    const uint64_t budget = uint64_t(config.runSec > 0 ? config.runSec : 10) * 240000000ULL;
+    uint64_t elapsed = 0, firstAt = 0;
+    uint32_t last = XTHAL_GET_CCOUNT();
+    bool seen = tail != bmonHead;
+    uint32_t n = 0;
+    bool started = BUS_TRACE_START == 0;
+    busTraceStartCycle = tail;
+    while (n < busTraceCap) {
+        const uint32_t now = XTHAL_GET_CCOUNT();
+        elapsed += now - last;
+        last = now;
+        if (elapsed >= budget) break;
+        const unsigned h = bmonHead;
+        if (h == tail) continue;
+        if (!seen) { seen = true; firstAt = elapsed; }
+        if (!started) {
+            // Look for the trigger, keeping up with the ring (no markers yet).
+            if (h - tail > kKeep) tail = h - kKeep;
+            constexpr unsigned kPre = 384;
+            for (; tail != h; tail++) {
+                const uint32_t w = bmonArray[tail & bmonArraySzMask].r0;
+                if ((w >> 25 & 1) && !(w >> 24 & 1)) {   // a CPU write
+                    busTraceTriggerCycle = tail;
+                    busTraceTriggered = true;
+                    started = true;
+                    unsigned from = tail > kPre ? tail - kPre : 0;
+                    if (h - from > kKeep) from = h - kKeep;
+                    tail = from;
+                    busTraceStartCycle = from;
+                    break;
+                }
+            }
+            if (!started) continue;
+        }
+        if (h - tail > kKeep) {
+            const unsigned lost = h - kKeep - tail;
+            busTraceLost += lost;
+            busTraceLaps++;
+            tail = h - kKeep;
+            if (!skip) busTraceBuf[n++] = 0x80000000u | (lost & 0x7fffffffu);
+        }
+        while (tail != h && n < busTraceCap) {
+            const uint32_t w = bmonArray[tail & bmonArraySzMask].r0;
+            tail++;
+            if (skip) { skip--; busTraceStartCycle = tail; continue; }
+            busTraceBuf[n++] = w;
+        }
+    }
+    busTraceN = n;
+    busTraceFull = n >= busTraceCap;
+    busTraceFirstUs = uint32_t(firstAt / 240);
+    busTraceFullUs = seen ? uint32_t((elapsed - firstAt) / 240) : 0;
+    if (!seen) CORE0_EXIT_HOT(1, "0 BUS_TRACE: no bus clock (the Atari off?)");
+    else if (!started) CORE0_EXIT_HOT(1, "0 BUS_TRACE: no CPU write seen (the trigger)");
+    else if (busTraceFull) CORE0_EXIT_HOT(1, "0 BUS_TRACE: the buffer is full");
+    else CORE0_EXIT_HOT(1, "0 BUS_TRACE: run time reached before the buffer filled");
+}
+
+// The exit report's part: a header, then 16 words a line, each line with
+// its first word's index (tools/bus_trace.py checks for gaps).
+static void busTraceDump() {
+    LOG("BUS_TRACE: %u words (%u KB buffer; %u cycles before the capture began; first cycle %u us "
+        "after its start, buffer %s %u us after that); %u cycles lost in %u laps; skipped %u; "
+        "early (~P1) and late address/RW samples differed on %u cycles, GPIO_IN bits %08x\n",
+        (unsigned)busTraceN, (unsigned)(busTraceCap * 4 / 1024), (unsigned)busTraceHeadAtStart,
+        (unsigned)busTraceFirstUs, busTraceFull ? "full" : "not full", (unsigned)busTraceFullUs,
+        (unsigned)busTraceLost, (unsigned)busTraceLaps, (unsigned)BUS_TRACE_SKIP,
+        (unsigned)busTraceEarlyXorCycles, (unsigned)busTraceEarlyXorBits);
+    LOG("BUS_TRACE: word 0 is cycle %u from the first clock (~%u ms at 1.79 MHz)%s",
+        (unsigned)busTraceStartCycle, (unsigned)(busTraceStartCycle / 1790),
+        BUS_TRACE_START == 0 ? "\n" : "");
+    if (BUS_TRACE_START != 0) {
+        if (busTraceTriggered)
+            LOG("; the trigger, the first CPU write, is cycle %u (~%u ms), word %u\n",
+                (unsigned)busTraceTriggerCycle, (unsigned)(busTraceTriggerCycle / 1790),
+                (unsigned)(busTraceTriggerCycle - busTraceStartCycle));
+        else
+            LOG("; no trigger (no CPU write)\n");
+    }
+    LOG("BUS_TRACE: word: A0-15 | data<<16 | R/W<<24 | refresh_<<25 | halt_<<26 | early/late addr "
+        "differ<<27 | A0 differ<<28 | R/W differ<<29; bit 31: a marker, cycles lost in bits 0-30\n");
+    uint32_t n = busTraceN;
+    if (BUS_TRACE_DUMP > 0 && n > uint32_t(BUS_TRACE_DUMP)) n = BUS_TRACE_DUMP;
+    char line[16 + 16 * 9 + 2];
+    for (uint32_t i = 0; i < n; i += 16) {
+        int len = snprintf(line, sizeof(line), "BT %06x", (unsigned)i);
+        for (uint32_t j = i; j < n && j < i + 16; j++)
+            len += snprintf(line + len, sizeof(line) - len, " %08x", (unsigned)busTraceBuf[j]);
+        LOG("%s\n", line);
+    }
+    LOG("BUS_TRACE_END %u\n", (unsigned)n);
+}
+#endif
+
 void IFLASH_ATTR threadFunc(void *) { 
     LOG("CORE0: threadFunc() start\n");
 
@@ -2580,6 +2717,18 @@ void IFLASH_ATTR threadFunc(void *) {
     // bootloader's time included).
     LOG("BOOT_TIME: %u ms of uptime: core 1 running, core 0 going hot (the sled or the real map next)\n",
         (unsigned)(esp_timer_get_time() / 1000));
+#if defined(BUS_TRACE) && BUS_TRACE
+    {
+        size_t bytes = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        bytes = bytes > 64 * 1024 ? bytes - 64 * 1024 : 0;
+        if (BUS_TRACE_KB > 0 && bytes > size_t(BUS_TRACE_KB) * 1024) bytes = size_t(BUS_TRACE_KB) * 1024;
+        busTraceBuf = (uint32_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+        busTraceCap = busTraceBuf ? bytes / 4 : 0;
+        LOG("BUS_TRACE: listen-only analyzer: core 1 drives nothing; %u words (%u KB) of PSRAM "
+            "for the trace, %u cycles skipped first\n",
+            (unsigned)busTraceCap, (unsigned)(bytes / 1024), (unsigned)BUS_TRACE_SKIP);
+    }
+#endif
 #if A8BB_HOT_CACHE_TRAP
     LOG("HOT_CACHE_TRAP: caches suspended while core 0 is hot (a hidden flash/PSRAM access panics)\n");
 #endif
@@ -2588,7 +2737,12 @@ void IFLASH_ATTR threadFunc(void *) {
     //_xt_intexc_hooks[XCHAL_NMILEVEL] = my_nmi; 
     //__asm__ __volatile__("rsil %0, 1" : "=r"(oldint) : );
 
-#if A8BB_HOT_CACHE_TRAP
+#if defined(BUS_TRACE) && BUS_TRACE
+    busTraceCapture();   // in place of core0Loop(): core 1 listens only
+    // Never runs (busTraceCapture() always sets exitFlag), but keeps
+    // core0Loop() linked for the post-build hot-code checks.
+    if (!exitFlag) core0Loop();
+#elif A8BB_HOT_CACHE_TRAP
     core0LoopCacheTrapped();   // IRAM all the way: threadFunc() itself is flash
 #else
     core0Loop();
@@ -2645,6 +2799,9 @@ void IFLASH_ATTR threadFunc(void *) {
 #if !A8BB_SIDECAR && !defined(GPIO19_IN_USE) && !defined(CSIM)
     waitForUsbConsoleHost("exit report", 2000);
     usbConsoleReport();   // pbi.cpp: the periodic output's waits for the host
+#endif
+#if defined(BUS_TRACE) && BUS_TRACE
+    busTraceDump();
 #endif
 #ifdef FAKE_CLOCK
     LOG("Shutdown atariRam[0x0180]=%02x\n", atariRam[0x0180]);
@@ -3944,6 +4101,9 @@ static void app_cpu_main() {
         volatile uintptr_t bad = 4;
         *(volatile uint32_t *)bad = 0;
     }
+#endif
+#if defined(BUS_TRACE) && BUS_TRACE
+    iloop_trace();   // listen only: drives nothing, records every cycle
 #endif
     if (atariCart.header.type == AtariCart::MegaCart128)
         iloop_pbi<CartBankSelect::D500_DATA_BANK_SEL>();
