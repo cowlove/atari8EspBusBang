@@ -66,5 +66,12 @@ void SysConfig::applyBuildOverrides() {
     // configuration says (e.g. \"sidecar!/sd/SDX451_atarimax128.car.gz\"; "" none).
     cartImage = CART_IMAGE;
 #endif
+#if defined(PBI_DISABLE) && PBI_DISABLE
+    // No PBI device for the OS: nothing would answer main's PBI interrupts
+    // (an IRQ storm), and no I/O ever comes: no I/O timeout or watchdog.
+    interruptTicks = 0;
+    ioTimeoutSec = 0;
+    wdTimeoutSec = 0;
+#endif
 }
 
