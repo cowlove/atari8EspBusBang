@@ -49,6 +49,7 @@ up() {
 deadline=$((SECONDS + timeout_sec))
 while ((SECONDS < deadline)); do
 	if up; then
+		sleep 2 #TMP: delay so that eps32 is completely intialized before broken 800XL .8 boots up
 		./tools/power_on.sh
 		exit 0
 	fi
