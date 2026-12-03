@@ -411,6 +411,12 @@ PBI_ALL:
     // on return - A,X,Y restored to original values from IOCB save locations
 
     sta ESP32_IOCB_CMD,y
+    lda #$08                // release the console lines before reading them: a 1
+    sta CONSOL              // written to bits 0-2 drives that key's line low, and
+                            // the XL OS's keyclick stores a falling X ($7E, $7C...)
+                            // there, so an interrupt mid-click read SELECT+OPTION
+                            // held ($01) and opened the monitor, frozen in it.
+                            // The OS's VBI writes $08 every frame too.
     lda CONSOL
     sta ESP32_IOCB_CONSOL,Y
     lda KBCODE
