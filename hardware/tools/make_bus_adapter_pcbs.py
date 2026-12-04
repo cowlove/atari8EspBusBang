@@ -193,14 +193,27 @@ def build_eci(xl_pcb, eci_pcb, net, dst):
     link(dst, net)
     board = pcbnew.LoadBoard(dst)
     j1, j2 = board.FindFootprintByReference("J1"), board.FindFootprintByReference("J2")
-    # J1 as on sidecar_pcb_xe: turned 180, tabs below y 100, x 100..180.64.
-    X0, X1, YTAB, YTOP = 100.0, 180.64, 100.0, 78.0
+    # J1 as on sidecar_pcb_xe: turned 180, tabs down, x 100..180.64. Its
+    # tabs reach 20 mm below the body, but only their last 7 mm carry
+    # contacts, and the cards go in only that far: the tab roots and the
+    # relief between the tabs move to RELIEF mm above the contacts. J2's
+    # nearer row is GAP_E mm above that, the board's top edge just above J2.
+    X0, X1, YTAB = 100.0, 180.64, 100.0
+    RELIEF, GAP_E = 2.0, 12.5
     j1.SetOrientationDegrees(180)
     j1.SetPosition(V(X1 + 0.016, YTAB - 0.055))
+    root = min(p.GetBoundingBox().GetTop() for p in j1.Pads()) - mm(RELIEF)
+    for g in j1.GraphicalItems():
+        if g.GetLayer() == pcbnew.Edge_Cuts and g.GetShape() == pcbnew.SHAPE_T_SEGMENT:
+            for get, put in ((g.GetStart, g.SetStart), (g.GetEnd, g.SetEnd)):
+                p = get()
+                if abs(p.y - mm(YTAB)) < mm(0.01):
+                    put(pcbnew.VECTOR2I(p.x, root))
     j2.SetOrientationDegrees(HEADER_ROT)
-    pin1 = V((X0 + X1) / 2 - 30.48, YTOP + 7.0)
+    pin1 = V((X0 + X1) / 2 - 30.48, pcbnew.ToMM(root) - GAP_E)
     j2.SetPosition(pin1)
     j2.Move(pin1 - {p.GetNumber(): p.GetPosition() for p in j2.Pads()}["1"])
+    YTOP = pcbnew.ToMM(root) - GAP_E - 2.54 - 0.85 - 0.6
     # Close the tabs' open outline around the body.
     ends = {}
     for g in j1.GraphicalItems():
