@@ -72,6 +72,12 @@ LABELS = {
     "sidecar_pcb_xe": [J3_IO21] + BARE_MODULES + [
         ("J9", "USB", "J9: SIDECAR USB (USB POWER: PULL J6)", None),
     ],
+    # The XL circuit (re-spun J3) with the Sidecar's USB-C, on the bus header.
+    "sidecar_pcb_hdr": [("J3", "RST", "J3: 1-2 = RESET ON MAIN IO19 (PIN 3 NC)", {"1": "RST", "2": "IO19"})]
+        + BARE_MODULES + [
+        ("J9", "USB", "J9: SIDECAR USB (USB POWER: PULL J6)", None),
+        ("J1", "BUS", "J1: BUS HEADER (ADAPTER ON BACK)", None),
+    ],
     "espBusBangSidecar": [
         ("J2", "SD CARD", ("J2: SD CARD", sd), None),
         ("J4", "SIDECAR PROG", "J4: SIDECAR PROG", None),
