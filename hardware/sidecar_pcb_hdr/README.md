@@ -1,7 +1,7 @@
 # sidecar_pcb_hdr: one Sidecar board for every Atari, on a 2x25 bus header (draft)
 
-The bare-module Sidecar board ([sidecar_pcb_xe](../sidecar_pcb_xe/)'s
-layout, [sidecar_pcb_xl](../sidecar_pcb_xl/)'s circuit), with the
+The bare-module Sidecar board ([sidecar_pcb_xl](../sidecar_pcb_xl/)'s
+circuit, [sidecar_pcb_xe](../sidecar_pcb_xe/)'s parts and top half), with the
 machine-specific edge connector replaced by a **2x25, 2.54 mm through-hole socket**
 (J1). A small adapter per machine plugs into it:
 
@@ -70,10 +70,12 @@ On this board, 47 is `VCC50_1` (to J6, as on the XL board) and 48 is
   edge, the modules 60 mm apart, outside each other's antenna keep-out
   (24 mm either side of a module's centre). J9 (USB-C) is on the right edge
   by U2, J8 (the optional RCA) on the left, and J1 is centred along the
-  bottom edge. Tried and abandoned: 68 mm wide, with the modules 48 mm apart
-  and the slot beside U2 (U2's SD pins face the edge), or with the headers
-  and passives packed between the modules and J1. Neither routed (60+
-  connections left). The through-hole socket saved nothing in area over the
+  bottom edge. Tried and abandoned: 68 mm wide, the modules 48 mm apart
+  (the keep-out's limit) with the slot between them, which leaves U2's SD
+  pins against the right edge; two placements of the rest, neither routed
+  (60+ connections left). Nothing between 68 and 80.6 mm was tried. Height: 48.3 and 47.6 mm
+  (J1 closer to the bottom edge) left 1-2 connections unrouted: the router
+  uses the strip below J1. The through-hole socket saved nothing in area over the
   SMD one: nothing else goes on J1's strip either way. The stack height
   (about 8.5 mm with a standard socket and header) and the fit behind each
   machine are unchecked.
@@ -115,8 +117,9 @@ cp $S/hdr-routed.kicad_pcb hardware/sidecar_pcb_hdr/sidecar_pcb_hdr.kicad_pcb
 ```
 
 Check DRC (`kicad-cli pcb drc --schematic-parity`) before copying: the
-2026-12-04 route had one GND stitching via 0.2 mm from another
-(`hole_to_hole`), deleted by hand (zones refilled).
+2026-12-04 route needed two hand fixes: a GND stitching via 0.2 mm from
+another (`hole_to_hole`), deleted, and an A11 segment by U3's pin 1 0.002 mm
+short of clearance, narrowed to 0.2 mm (zones refilled after both).
 
 The adapter boards come first (this script checks J1 against the PBI
 adapter's header). `make_sidecar_hdr_pcb.py` imports helpers from

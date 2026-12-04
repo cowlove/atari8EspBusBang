@@ -64,16 +64,15 @@ PLACE = {
     "R12": (144.0, 84.0, 0, False), "R13": (148.5, 84.0, 0, False),
     "C10": (134.5, 88.0, 0, False), "R22": (139.5, 88.0, 0, False), "R7": (144.0, 88.0, 0, False),
     "D1": (149.5, 89.0, 0, False),
-    "J4": (159.0, 84.0, 0, False),
-    "R18": (164.6, 83.5, 90, False), "R19": (167.0, 83.5, 90, False),
-    "R20": (164.6, 88.0, 90, False), "R21": (167.0, 88.0, 90, False),
+    "J4": (156.5, 84.0, 0, False),
+    "R18": (166.5, 82.8, 0, False), "R19": (166.5, 85.4, 0, False),
+    "R20": (166.5, 88.0, 0, False), "R21": (166.5, 90.6, 0, False),
     "J9": (XR - 3.68, 86.6, 90, False),
     # below
     "C1": (115.5, 94.0, 0, False), "C2": (115.5, 97.5, 0, False),
     "J7": (150.5, 97.0, 90, False),
-    "R23": (171.5, 93.5, 0, False), "R24": (176.2, 93.5, 0, False),
-    "D3": (172.0, 96.5, 0, False), "C5": (177.0, 96.5, 0, False),
-    "C9": (171.5, 99.5, 0, False), "C6": (176.2, 99.5, 0, False),
+    "R23": (170.5, 94.0, 0, False), "R24": (170.5, 97.4, 0, False), "C6": (170.5, 100.8, 0, False),
+    "C5": (177.0, 94.0, 0, False), "C9": (177.0, 97.4, 0, False), "D3": (177.0, 101.6, 0, False),
     "U3": (108.0, 95.5, 180, True), "U4": (175.8, 97.0, 180, True),
 }
 for ref, (x, y, rot, back) in PLACE.items():
@@ -82,6 +81,11 @@ for ref, (x, y, rot, back) in PLACE.items():
         fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
     fp.SetOrientationDegrees(rot)
     fp.SetPosition(V(x, y))
+# Reference texts beside their part where the default (above) collides.
+for ref in ("R18", "R19", "R20", "R21"):
+    fp = board.FindFootprintByReference(ref)
+    fp.Reference().SetTextAngleDegrees(0)
+    fp.Reference().SetPosition(fp.GetPosition() + V(-3.4, 0))
 unplaced = [fp.GetReference() for fp in board.GetFootprints() if fp.GetReference() not in PLACE and fp.GetReference() != "J1"]
 assert not unplaced, unplaced
 j1.SetPosition(V(CX, CY))
