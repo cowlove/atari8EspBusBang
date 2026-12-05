@@ -49,6 +49,7 @@ up() {
 deadline=$((SECONDS + timeout_sec))
 while ((SECONDS < deadline)); do
 	if up; then
+		sleep 3 # TMP: avoid race between powering-on Atari and esp32 bootup UART TX glitch 
 		./tools/power_on.sh
 		exit 0
 	fi
