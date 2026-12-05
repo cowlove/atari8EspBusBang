@@ -51,11 +51,11 @@ PBI_NC = (33, 37, 39)
 # Signals with no ECI/cartridge pin: open on the ECI adapter.
 NOT_ON_ECI = ("EXTDEC", "CAS", "RAS")
 
-# Footprints. The board's socket is SMD (insertion force goes to the
-# adapter, which is cheap to replace); the adapters' headers are through-hole.
-# Keying is still to choose (see the READMEs): a shrouded header needs a
-# mate the shroud admits.
-SOCKET_FP = "Connector_PinSocket_2.54mm:PinSocket_2x25_P2.54mm_Vertical_SMD"
+# Footprints. Both through-hole: the board's socket carries the board's
+# weight and USB-C insertions (an SMD socket saved no board area: the strip
+# below the modules holds nothing else either way). Keying is still to
+# choose (see the READMEs): a shrouded header needs a mate the shroud admits.
+SOCKET_FP = "Connector_PinSocket_2.54mm:PinSocket_2x25_P2.54mm_Vertical"
 HEADER_FP = "Connector_PinHeader_2.54mm:PinHeader_2x25_P2.54mm_Vertical"
 
 
