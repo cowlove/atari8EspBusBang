@@ -69,6 +69,11 @@ int csim_board_bus_cycle(uint16_t addr, int read, uint8_t *data);
    instruction, but one csim_board_halt_cycle() and a one-cycle tick. */
 int csim_board_halted(void);
 void csim_board_halt_cycle(void);
+/* The 6502 held on halt_ (RDY) at an instruction boundary: one bus cycle
+   that repeats its stalled read, the next opcode fetch at pc, as a real
+   6502 held by RDY does (csim_board_halt_cycle()'s $FFFF is for ANTIC's
+   and the idle cycles). */
+void csim_board_halt_cycle_at(unsigned int pc);
 
 /* The Atari's RESET line, as the Sidecar drives it (csim_atari_reset.cpp).
    Held: bus-cycle mode's 6502 runs no instruction, as for halt_ (the

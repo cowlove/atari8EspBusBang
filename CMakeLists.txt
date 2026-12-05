@@ -183,6 +183,8 @@ add_custom_command(
         --cold-call "core0Loop>core1Stalled"
         --cold-call "handlePbiRequestHot>coldCore1Stall"
         --cold-call "handlePbiRequestHot>coldCore1Release"
+        --cold-call "core1FreezeForExit>core1RunStallForExit"
+        --cold-call "core1FreezeForExit>core1SamplePinsForExit"
         ${FAKE_SIO_BENCH_PINS_OK}
         --check-data --what "core0Loop()"
     COMMENT "Verifying core0Loop() (core 0's hot regime) is hot-safe"

@@ -431,6 +431,94 @@ DRAM_ATTR int ioCount = 0, pbiInterruptCount = 0, memWriteErrors = 0, unmapCount
 // resume6502()'s 20 us limit reached before core 1 recorded 2 reads (the
 // halt release was blind: the resume-halt race's window). Normally 0.
 DRAM_ATTR unsigned resumeTimeouts = 0;
+
+// The wedge detector (-DWEDGE_DETECT=0: off). A wedged 6502 (.8's long-run
+// -2 IO timeouts, 2026-12-05) stops: every cycle of its own is a read of one
+// address ($00FF there), between ANTIC's DMA reads, and it writes nothing
+// more, so the write ring keeps the lead-up but the read ring (256) holds
+// only ~150 us and is all stuck reads long before the 120 s IO timeout.
+// This catches it within a few dozen reads: kWedgeHits (3/4) of the last
+// kWedgeWindow reads core 0 drained (core0_onBmonReads()) at one address.
+// Running code can't: every instruction fetches its opcode and operands
+// (a JMP * or BCS * loop reads each of its addresses a third of the time).
+// ANTIC's DMA reads distinct addresses but for the character set (not
+// counted, below), so a stuck 6502 dominates what's left.
+// What holds a live 6502 on one read is excluded: main's halt_ (re-armed
+// after resume6502(): the halted reads don't count) and ANTIC's WSYNC (up
+// to a line, ~105 reads, after a write to $D40A or a mirror: skipped). Any
+// write re-arms it (a 6502 that writes isn't wedged). The exit freezes core
+// 1 (core0_exitHot()), with the read ring still holding the reads before
+// the wedge; the exit report prints both rings in order.
+#ifndef WEDGE_DETECT
+#define WEDGE_DETECT 1
+#endif
+#if WEDGE_DETECT && !defined(FAKE_CLOCK)
+#define A8BB_WEDGE_DETECT 1
+static constexpr int kWedgeWindow = 64;   // a power of 2
+static constexpr int kWedgeHits = 48;
+static constexpr unsigned kWedgeWsyncSkip = 160;
+DRAM_ATTR static uint16_t wedgeHist[kWedgeWindow];
+DRAM_ATTR static uint32_t wedgeN = 0;           // reads noted since the re-arm
+DRAM_ATTR static uint16_t wedgeCand = 0;        // Boyer-Moore majority candidate
+DRAM_ATTR static int32_t wedgeVotes = 0;
+DRAM_ATTR static unsigned int wedgeSkipTo = 0;  // read ring index: earlier ones don't count
+DRAM_ATTR static bool wedgeFired = false;
+// What the exit report prints (and the core holds): the address, its hits,
+// the read ring's head then, and the state that might explain a hold.
+DRAM_ATTR uint16_t wedgeAddr = 0;
+DRAM_ATTR uint8_t wedgeHits = 0;
+DRAM_ATTR unsigned int wedgeRdHead = 0;
+DRAM_ATTR uint32_t wedgePinReleaseMask = 0;
+DRAM_ATTR uint8_t wedgePortb = 0, wedgeD1ff = 0, wedgeCartBank = 0, wedgeNmien = 0;
+static inline __attribute__((always_inline)) void wedgeRearm(unsigned int rdIndex) {
+    wedgeSkipTo = rdIndex;
+    wedgeN = 0;
+    wedgeVotes = 0;
+}
+static IRAM_ATTR __attribute__((noinline)) void wedgeCheck() {
+    int hits = 0;
+#pragma GCC unroll 1
+    for (int i = 0; i < kWedgeWindow; i++)
+        hits += wedgeHist[i] == wedgeCand;
+    if (hits < kWedgeHits || wedgeFired) return;
+    wedgeFired = true;
+    wedgeAddr = wedgeCand;
+    wedgeHits = hits;
+    wedgeRdHead = bmonRdHead;
+    wedgePinReleaseMask = mmuState.pinReleaseMask;
+    wedgePortb = d000Write[_0x301];
+    wedgeD1ff = d000Write[_0x1ff];
+    wedgeCartBank = cartBankLatch;
+    wedgeNmien = d000Write[0x40e];
+    CORE0_EXIT_HOT(1, "-16 6502 wedged: reads stuck at $%04x", wedgeCand);
+}
+static inline __attribute__((always_inline)) void wedgeNote(unsigned int rdIndex, uint16_t addr) {
+    if ((int)(rdIndex - wedgeSkipTo) < 0) return;
+#ifdef CSIM
+    if (addr == 0xffff) return;   // atari800's idle/DMA cycles (not a real bus's)
+#endif
+    // ANTIC's character fetches: a row of blank characters reads one
+    // address 40 times a scanline, every other cycle (.8's ring: R00ff
+    // Re007 R00ff Re007...). Not counted: CHBASE's 1 KB (the register's
+    // last write).
+    if (((addr >> 8) & 0xfc) == (d000Write[0x409] & 0xfc)) return;
+    wedgeHist[wedgeN & (kWedgeWindow - 1)] = addr;
+    wedgeN++;
+    if (addr == wedgeCand) wedgeVotes++;
+    else if (wedgeVotes <= 0) { wedgeCand = addr; wedgeVotes = 1; }
+    else wedgeVotes--;
+    if ((wedgeN & 15) == 0 && wedgeN >= (uint32_t)kWedgeWindow && wedgeVotes > 0)
+        wedgeCheck();
+}
+static inline __attribute__((always_inline)) void wedgeOnWrite(uint16_t addr) {
+    const unsigned int head = bmonRdHead;
+    wedgeRearm((addr & 0xff0f) == 0xd40a ? head + kWedgeWsyncSkip : head);   // WSYNC: skip a line
+}
+#else
+static inline void wedgeRearm(unsigned int) {}
+static inline void wedgeNote(unsigned int, uint16_t) {}
+static inline void wedgeOnWrite(uint16_t) {}
+#endif
 #ifdef HAVE_REFRESH
 // Writes that saw refresh_ low. A write is never a refresh cycle, so any
 // means refresh_ is stuck low or miswired, and core 1 then records no reads
@@ -455,10 +543,59 @@ IFLASH_ATTR __attribute__((cold)) void core0_exit(int flag, const char *format, 
     exitHotFormat = nullptr;
     exitFlag = flag;
 }
+// A failure exit freezes core 1 at once (core1FreezeForExit()), so the bmon
+// rings, their heads and the MMU state in the exit report and the core dump
+// are the moment core 0 decided, not ~50 ms or more later (core0Loop()'s
+// pass, the exit path). The heads at the freeze are kept here (.data/.bss:
+// in the core dump, unlike core1_hot, which the exit path copies to
+// core1HotCopy). Entries past them were pushed during the detach's settle.
+DRAM_ATTR bool core1Frozen = false;
+DRAM_ATTR unsigned int core1FrozenWrHead = 0, core1FrozenRdHead = 0;
+// Detach (core 1 on the transparent map: drives nothing), settle, stall:
+// the exit path's order, moved to the decision. RUNSTALL is a peripheral
+// register: core1RunStallForExit() is a declared cold call (top-level
+// CMakeLists.txt): the hot bus
+// ends here. csim has no RUNSTALL: the heads are kept, core 1's loop body
+// runs on (its entries after the heads are the detached bus).
+// The bus pins at the decision, before the detach (the exit report's own
+// GPIO lines are read after it, with core 1 on the transparent map, so they
+// can't show whether halt_ or irq_ was driven when the failure happened).
+// Peripheral reads: a declared cold call, as the stall.
+DRAM_ATTR uint32_t freezeIn0 = 0, freezeIn1 = 0, freezeEn0 = 0, freezeEn1 = 0;
+static IRAM_ATTR __attribute__((noinline)) void core1SamplePinsForExit() {
+#ifndef CSIM
+    freezeIn0 = REG_READ(GPIO_IN_REG);
+    freezeIn1 = REG_READ(GPIO_IN1_REG);
+    freezeEn0 = REG_READ(GPIO_ENABLE_REG);
+    freezeEn1 = REG_READ(GPIO_ENABLE1_REG);
+#endif
+}
+static IRAM_ATTR __attribute__((noinline)) void core1RunStallForExit() {
+#ifndef CSIM
+    REG_SET_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
+#endif
+}
+IRAM_ATTR __attribute__((noinline)) void core1FreezeForExit() {
+    if (core1Frozen) return;
+    core1FrozenWrHead = bmonHead;
+    core1FrozenRdHead = bmonRdHead;
+    core1SamplePinsForExit();
+    disableBus();
+    busyWait6502Ticks(20);
+    core1RunStallForExit();
+    core1Frozen = true;
+}
 IRAM_ATTR void core0_exitHot(int flag, const char *format, uint32_t arg) {
+    // The first reason wins: after a freeze, waits on core 1 (a PBI
+    // request's stack loop) would time out and name the wrong failure.
+    if (exitHotFormat != nullptr) return;
     exitHotFormat = format;
     exitHotArg = arg;
     exitFlag = flag;
+#ifndef FAKE_CLOCK
+    if (format != nullptr && format[0] == '-')   // a failure: freeze the evidence
+        core1FreezeForExit();
+#endif
 }
 IRAM_ATTR bool core0_exitPending() { return exitHotFormat != nullptr || exitReason.length() != 0; }
 IFLASH_ATTR void core0_exitHotFinish() {
@@ -1240,6 +1377,7 @@ IRAM_ATTR void resume6502() {
     mmuState.pinReleaseMask &= haltMaskNOT;
     if (bmonRdHead - mark < 2U)
         resumeTimeouts++;
+    wedgeRearm(bmonRdHead);   // the halted 6502's repeated reads don't count
 }
 
 static DRAM_ATTR uint8_t savedCartBank = 0;
@@ -1635,6 +1773,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
     uint16_t addr = r0ToAddr(r0);
     if ((r0 & bus.rw.mask) == 0) {   // always: the write ring (reads: core0_onBmonReads())
         CORE0_PHASE(PH_WRITE, addr);
+        wedgeOnWrite(addr);   // a 6502 that writes isn't wedged
 #ifdef HAVE_REFRESH
         if ((r0 & bus.refresh_.mask) == 0)   // never a refresh cycle (writesRefreshLow)
             writesRefreshLow++;
@@ -1681,6 +1820,14 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
             if (config.haltAvailable) {
                 bmonTail = bmonHead;
                 haltCount++;
+#if defined(TEST_WEDGE) && TEST_WEDGE > 0
+                // -DTEST_WEDGE=<n>: past n s, the first halting write is
+                // never resumed: the 6502 held on one read (halt_), a wedge
+                // for the detector (-16), which re-arms only at a release.
+                if (elapsedSec > TEST_WEDGE) {
+                    wedgeRearm(bmonRdHead);
+                } else
+#endif
                 resume6502();
             }
         }
@@ -1834,6 +1981,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonReads() {
     for (int n = 0; n < bmonRdBatch && bmonRdTail != rHead; ++n) {
         const uint32_t r0 = (bmonRdArray[bmonRdTail & bmonRdArraySzMask].r0 & bmonMask) >> bmonR0Shift;
         bmonRdTail++;   // (refresh cycles aren't in the ring: core 1 skips them)
+        wedgeNote(bmonRdTail - 1, r0ToAddr(r0));
 #ifdef RTIME8_CLOCK
         if (r0ToAddr(r0) == _0xd5b9) {
             rtime8.read(&d000Read[_0x5b9]);
@@ -2481,6 +2629,7 @@ CORE0_HOTSPOTS_ATTR void core0Loop() {
 #endif
 
     bmonTail = bmonHead;
+    wedgeRearm(bmonRdHead);
 #ifdef FAKE_SIO
     // Short bmon passes for the fake 6502 (core0_fakeSioTick()); the utility
     // tasks still every ~50 ms, every fakeSioUtilityEvery-th pass.
@@ -2494,7 +2643,7 @@ CORE0_HOTSPOTS_ATTR void core0Loop() {
 #else
         const static DRAM_ATTR uint32_t bmonTimeout = 240 * 1000 * 50;
 #endif
-	    while(XTHAL_GET_CCOUNT() - stsc < bmonTimeout) {
+	    while(XTHAL_GET_CCOUNT() - stsc < bmonTimeout && !exitFlag) {   // a hot exit: at once (a frozen core 1 moves no head)
             CSIM_HOOK();
 #if !defined(CSIM) || defined(CSIM_BUS_CYCLE)
             // Warning: this is a core0 ifetch hotspot, with a hand-tuned loop delay.
@@ -2530,7 +2679,7 @@ CORE0_HOTSPOTS_ATTR void core0Loop() {
             continue;
         fakeSioPasses = 0;
 #endif
-        if (core0_utilityTasks())
+        if (core0_exitPending() || core0_utilityTasks())   // a hot exit named: no utility pass after it
             break;
     }
 }
@@ -2538,6 +2687,53 @@ CORE0_HOTSPOTS_ATTR void core0Loop() {
 #if !A8BB_SIDECAR && !defined(GPIO19_IN_USE) && !defined(CSIM)
 static void waitForUsbConsoleHost(const char *when, uint32_t timeoutMs);
 void usbConsoleReport();   // pbi.cpp
+#endif
+
+// The core dump holds .data, .bss and the heap, not core 1's hot section
+// (.dram0.core1_hot, core1_last.ld: mmuState with the bmon heads, both
+// rings, l1Blocks, d000Read/d000Write, pbiROM, cartBankLatch, the bmon
+// tails). The exit path copies it whole into a PSRAM block allocated before
+// the bus goes hot, so a core has it: in gdb, a symbol X of that section is
+// at core1HotCopy + (&X - core1HotCopyBase); tools/bmon_core.py prints the rings from it.
+extern "C" uint8_t _core1_hot_start[], _core1_hot_end[];   // core1_last.ld
+DRAM_ATTR uint8_t *core1HotCopy = nullptr;
+DRAM_ATTR uintptr_t core1HotCopyBase = 0, core1HotCopySize = 0;
+DRAM_ATTR unsigned int bmonCopyWrHead = 0, bmonCopyRdHead = 0;
+#ifndef CSIM   // csim: no such section, no core dump
+static IFLASH_ATTR void core1HotCopyAlloc() {
+    core1HotCopyBase = (uintptr_t)_core1_hot_start;
+    core1HotCopySize = _core1_hot_end - _core1_hot_start;
+    core1HotCopy = (uint8_t *)heap_caps_malloc(core1HotCopySize, MALLOC_CAP_SPIRAM);
+}
+static IFLASH_ATTR void core1HotCopyFill() {
+    if (core1HotCopy != nullptr)
+        memcpy(core1HotCopy, _core1_hot_start, core1HotCopySize);
+}
+#else
+static void core1HotCopyAlloc() {}
+static void core1HotCopyFill() {}
+#endif
+#ifndef FAKE_CLOCK
+// The exit report's ring listing: oldest first, ending at the newest
+// (head - 1), 16 a line ("W0015", "R00ff"); "|F|" marks the head at a
+// failure's freeze (entries after it: the detach's settle), "|D|" the
+// wedge detector's head (the reads it judged end there).
+static IFLASH_ATTR void bmonPrintRing(const char *name, const BmonEntry *ring, unsigned size, unsigned head,
+                                      unsigned frozenHead, bool frozen, unsigned detHead, bool det) {
+    LOG("bmon %s ring, oldest first (head %u%s):\n", name, head, frozen ? ", |F| the freeze" : "");
+    std::string line;
+    for (unsigned k = 0; k < size; k++) {
+        const unsigned idx = head - size + k;
+        if (frozen && idx == frozenHead) line += "|F| ";
+        if (det && idx == detHead) line += "|D| ";
+        const uint32_t r0 = ring[idx & (size - 1)].r0 >> bmonR0Shift;
+        char e[8];
+        snprintf(e, sizeof(e), "%c%04x ", (r0 & bus.rw.mask) ? 'R' : 'W', (unsigned)r0ToAddr(r0));
+        line += e;
+        if (k % 16 == 15) { LOG("bmon %s: %s\n", name, line.c_str()); line.clear(); }
+    }
+    if (!line.empty()) LOG("bmon %s: %s\n", name, line.c_str());
+}
 #endif
 
 void IFLASH_ATTR threadFunc(void *) { 
@@ -2571,6 +2767,7 @@ void IFLASH_ATTR threadFunc(void *) {
     // return is still hot (core 1 serving), so no malloc there.
     BmonEntry *bmonCopy = new BmonEntry[bmonArraySz + bmonRdArraySz];
 #endif
+    core1HotCopyAlloc();
     // Boot time, the last cold moment: core 1 running (on the transparent
     // map), core 0 about to go hot, where core0Loop() first chooses the
     // sled's map or the real one (sledRun()). esp_timer_get_time() is the
@@ -2615,6 +2812,9 @@ void IFLASH_ATTR threadFunc(void *) {
 #endif
 #ifndef FAKE_CLOCK
     // Both rings (writes, then reads): the reads show a wedged 6502's loop.
+    // With their heads: the report prints them oldest first.
+    bmonCopyWrHead = bmonHead;
+    bmonCopyRdHead = bmonRdHead;
     for(int i = 0; i < bmonArraySz; i++)
         bmonCopy[i].r0 = bmonArray[i].r0;
     for(int i = 0; i < bmonRdArraySz; i++)
@@ -2622,11 +2822,16 @@ void IFLASH_ATTR threadFunc(void *) {
 #endif
     // Detach before stalling core 1: stalled mid-cycle, it could hold
     // extSel_, MPD or the data bus driven under the Atari. Then put the
-    // tables back (core 1 is stopped): the exit report reads them.
-    disableBus();
-    busyWait6502Ticks(20);
-    REG_SET_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
+    // tables back (core 1 is stopped): the exit report reads them. A
+    // failure exit did it already, at the decision (core1FreezeForExit()):
+    // a second disableBus() would save the transparent tables over the real.
+    if (!core1Frozen) {
+        disableBus();
+        busyWait6502Ticks(20);
+        REG_SET_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
+    }
     mmuState.safeCopy(mmuStateSaved);
+    core1HotCopyFill();   // core 1 stopped, its real tables back: into the core dump
     uint32_t in0 = REG_READ(GPIO_IN_REG);
     uint32_t in1 = REG_READ(GPIO_IN1_REG);
     uint32_t en0 = REG_READ(GPIO_ENABLE_REG);
@@ -2649,6 +2854,14 @@ void IFLASH_ATTR threadFunc(void *) {
 #endif
     //_xt_intexc_hooks[XCHAL_NMILEVEL] = oldnmi;
     //__asm__("wsr %0,PS" : : "r"(oldint));
+#ifndef CSIM   // (csim has no GPIO registers to sample)
+    if (core1Frozen) {
+        LOG("FREEZE pins (at the failure, before the detach): GPIO_IN %08" PRIx32 " %08" PRIx32
+            " EN %08" PRIx32 " %08" PRIx32 ": halt_ %s%s, irq_ %s%s\n", freezeIn0, freezeIn1, freezeEn0, freezeEn1,
+            (freezeIn1 & bus.halt_.mask) ? "high" : "LOW", (freezeEn1 & bus.halt_.mask) ? " (driven)" : "",
+            (freezeIn1 & bus.irq_.mask) ? "high" : "LOW", (freezeEn1 & bus.irq_.mask) ? " (driven)" : "");
+    }
+#endif
     LOG("GPIO_IN_REG: %08" PRIx32 " %08" PRIx32 "\n", in0, in1);
     LOG("GPIO_EN_REG: %08" PRIx32 " %08" PRIx32 "\n", en0, en1);
     LOG("in1: ");
@@ -2703,6 +2916,22 @@ void IFLASH_ATTR threadFunc(void *) {
             addrHistogram[hotAddr] = 0;
        }
     }
+#if A8BB_WEDGE_DETECT
+    if (wedgeFired)
+        LOG("WEDGE: reads stuck at $%04x (%u of the last %d drained), read head %u; pinReleaseMask %08" PRIx32
+            " (halt_ %s), PORTB %02x, D1FF %02x, cart bank %02x, NMIEN %02x\n",
+            wedgeAddr, wedgeHits, kWedgeWindow, wedgeRdHead, wedgePinReleaseMask,
+            (wedgePinReleaseMask & bus.halt_.mask) ? "released" : "held where core 1 asserts it",
+            wedgePortb, wedgeD1ff, wedgeCartBank, wedgeNmien);
+    const bool wedgeDet = wedgeFired;
+    const unsigned wedgeDetHead = wedgeRdHead;
+#else
+    const bool wedgeDet = false;
+    const unsigned wedgeDetHead = 0;
+#endif
+    bmonPrintRing("writes", bmonCopy, bmonArraySz, bmonCopyWrHead, core1FrozenWrHead, core1Frozen, 0, false);
+    bmonPrintRing("reads", bmonCopy + bmonArraySz, bmonRdArraySz, bmonCopyRdHead, core1FrozenRdHead, core1Frozen,
+                  wedgeDetHead, wedgeDet);
  #endif
 
 

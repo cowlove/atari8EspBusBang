@@ -263,6 +263,14 @@ void csim_board_halt_cycle(void) {
 	uint8_t data;
 	csimTrackedCycle(0xffff, true, &data);
 }
+// Held on halt_ at pc: the read it repeats is that opcode fetch (core 0's
+// wedge detector sees what a real RDY hold looks like).
+void csim_board_halt_cycle_at(unsigned int pc) {
+	if (!csimBusUp)
+		return;
+	uint8_t data;
+	csimTrackedCycle((uint16_t)pc, true, &data);
+}
 
 // Core 0 as a coroutine (bus-cycle mode). On the hardware core 0 runs
 // beside core 1; here atari800's CPU loop is core 1's clock, and core 0
