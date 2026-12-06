@@ -1850,7 +1850,11 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         // failed the bench's FAKE_SIO bank test (canary errors, even with
         // only the wait), unexplained; the bench's fake 6502 never halts,
         // so an artifact is suspected but not proven.
-        if (pageNr(lastWrite) == pageNr_d301 || pageNr(lastWrite) == pageNr_d1ff) {
+        if (pageNr(lastWrite) == pageNr_d301 || pageNr(lastWrite) == pageNr_d1ff
+#if defined(HALT_STRESS) && HALT_STRESS
+            || pageNr(lastWrite) == 1   // the stack page halts too (mmuSetPortbHalt())
+#endif
+        ) {
             if (lastWrite == _0xd301) {
                 mmuState.l1Blocks[l1Block40] = mmuState.extBanks[d000Write[_0x301]];
                 mmuOnChange();

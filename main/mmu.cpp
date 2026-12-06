@@ -435,6 +435,17 @@ void mmuSetPortbHalt(bool on) {
         auto &c = b->ctrl[(pageNr(0xd301) & pageInL1BlockMask) | PAGESEL_CPU | PAGESEL_WR];
         c = on ? (c | bus.halt_.mask) : (c & bus.halt_.maskInverse);
     }
+#if defined(HALT_STRESS) && HALT_STRESS
+    // -DHALT_STRESS=1: every stack-page write halts too (JSR, PHA, an
+    // interrupt's pushes), and core 0 resumes it like a PORTB write's
+    // (core0_onBmonChange()): many more halt releases a second, to see
+    // whether a failure scales with them. Set here, with the PORTB halt,
+    // after the sled (AUTO_MEM's PBI-init probe): the sled never resumes.
+    {
+        auto &c = l1Blocks[page2L1Block(pageNr(0x0100))].ctrl[(pageNr(0x0100) & pageInL1BlockMask) | PAGESEL_CPU | PAGESEL_WR];
+        c = on ? (c | bus.halt_.mask) : (c & bus.halt_.maskInverse);
+    }
+#endif
 }
 
 void mmuInit() { 
