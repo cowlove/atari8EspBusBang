@@ -29,6 +29,8 @@ def main():
     ap.add_argument("--addr-at", type=float, default=200.0)
     ap.add_argument("--data-before", type=float, default=20.0)
     ap.add_argument("--rdy-edges", action="store_true")
+    ap.add_argument("--check-skew", action="store_true",
+                    help="the PBI adapter: D0-D1 (J3 board) against D2-D7 (J4): edge offsets in samples")
     a = ap.parse_args()
 
     with open(a.capture) as f:
@@ -49,6 +51,20 @@ def main():
     def word(s, names):
         return sum(rows[s][col[n]] << i for i, n in enumerate(names))
 
+    if a.check_skew:
+        import collections
+        def edges(names):
+            return [i for i in range(1, len(rows)) if any(rows[i][col[n]] != rows[i - 1][col[n]] for n in names)]
+        ea, eb = edges(["D0", "D1"]), edges([f"D{i}" for i in range(2, 8)])
+        d = collections.Counter()
+        j = 0
+        for e in ea:
+            while j + 1 < len(eb) and abs(eb[j + 1] - e) <= abs(eb[j] - e):
+                j += 1
+            if eb and abs(eb[j] - e) < 15:
+                d[eb[j] - e] += 1
+        print("D2-D7 edge minus nearest D0-D1 edge (samples): count:", " ".join(f"{k}:{v}" for k, v in sorted(d.items())))
+        return
     falls = [s for s in range(1, len(rows)) if rows[s - 1][phi2] == 1 and rows[s][phi2] == 0]
     cycles = []
     for k in range(len(falls) - 1):

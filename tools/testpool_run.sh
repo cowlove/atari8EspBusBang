@@ -19,7 +19,8 @@ HW_TYPE=`pwd | sed -E 's/[^.]*//' | tr -d .`
 SOAK="-DHOT_CACHE_TRAP=1"
 # 2026-12-06: HALT_STRESS (stack-page writes halt too, ~25x the halt
 # releases) on .8 (fails after halting PORTB writes) and .1 (an 800XL
-# without a Sidecar, v1 board: the comparison).
+# without a Sidecar, v1 board: the comparison). .8 also LA_TRIGGER: a failure
+# exit marks the bus for the logic analyzer on its PBI adapter (AGENTS.md).
 HSTRESS="-DHALT_STRESS=1"
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
 case "${HW_TYPE}" in
@@ -40,5 +41,5 @@ case "${HW_TYPE}" in
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
-"8") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${HSTRESS} ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03)
+"8") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${HSTRESS} -DLA_TRIGGER=1 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03)
 esac

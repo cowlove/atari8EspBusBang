@@ -22,6 +22,7 @@
 #include "soc/rtc_cntl_reg.h"   // pad hold across main's restart (RESTART_PAD_HOLD)
 #endif
 #include "soc/gpio_reg.h"
+#include "soc/gpio_sig_map.h"
 #include <rtc_wdt.h>
 #include <hal/cache_hal.h>
 #include <hal/cache_ll.h>
@@ -625,6 +626,27 @@ static IRAM_ATTR __attribute__((noinline)) void core1RunStallForExit() {
     REG_SET_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
 #endif
 }
+// -DLA_TRIGGER=1: mark a failure exit on the bus for the logic analyzer
+// (tools/la_capture.py --trigger fast:1:3:4, the PBI adapter's J3 board:
+// REFRESH, EXTSEL, PHI2 on its channels 1-3). With core 1 stalled, extSel_
+// goes from core 1's dedicated channel to the pin's plain GPIO output bit
+// (0 since setup: the open-drain pad pulls low) for ~2 scanlines, so the
+// next refresh cycle's phi2 shows refresh_ and extSel_ low together, which
+// never happens otherwise where main doesn't serve page $FF (ANTIC's
+// refresh addresses; .8: 0 in 2.85M samples, 2026-12-06; main's extSel_
+// from a served cycle does overlap a refresh's phi1, never its phi2). Then
+// the pin goes back to core 1's channel (stalled: released).
+static IRAM_ATTR __attribute__((noinline)) void laTriggerForExit() {
+#if defined(LA_TRIGGER) && LA_TRIGGER && !defined(CSIM)
+    const uint32_t cfg = GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * bus.extSel.pin;
+    const uint32_t saved = REG_READ(cfg);
+    REG_WRITE(GPIO_OUT1_W1TC_REG, bus.extSel.mask);
+    REG_WRITE(cfg, SIG_GPIO_OUT_IDX | GPIO_FUNC0_OEN_SEL);   // the pad follows GPIO_OUT1: low
+    const uint32_t t0 = XTHAL_GET_CCOUNT();
+    while (XTHAL_GET_CCOUNT() - t0 < 240U * 130U) {}          // ~2 scanlines: a refresh's phi2
+    REG_WRITE(cfg, saved);                                    // core 1's channel again: released
+#endif
+}
 IRAM_ATTR __attribute__((noinline)) void core1FreezeForExit() {
     if (core1Frozen) return;
     core1FrozenWrHead = bmonHead;
@@ -633,6 +655,7 @@ IRAM_ATTR __attribute__((noinline)) void core1FreezeForExit() {
     disableBus();
     busyWait6502Ticks(20);
     core1RunStallForExit();
+    laTriggerForExit();
     core1Frozen = true;
 }
 IRAM_ATTR void core0_exitHot(int flag, const char *format, uint32_t arg) {

@@ -32,8 +32,9 @@ Options:
   pre = 80% of what fits)  --channels N (per board; default all)
   --names FILE (one name per line, global channel order; '#' comments)
   --out PREFIX (default traces/la): PREFIX.<YYYYmmdd.HHMMSS>.csv, a header of
-  channel names then one row of 0/1 per sample, the trigger at row
-  pre + 1 (printed); --loop: re-arm after each capture until Ctrl-C.
+  channel names then one row of 0/1 per sample (the trigger's sample index
+  is printed: la_decode.py --trigger-row); --loop: re-arm after each
+  capture until Ctrl-C. Chained boards are aligned (--skew).
 Ctrl-C while armed stops every board (0xFF, as StopCapture()).
 """
 import argparse
@@ -212,6 +213,8 @@ def main():
     ap.add_argument("--names")
     ap.add_argument("--out", default="traces/la")
     ap.add_argument("--loop", action="store_true")
+    ap.add_argument("--skew", type=int, help="rows to drop from the master's start to align the boards "
+                    "(default: the arming offsets' difference; 4 at 100 MHz with a complex trigger)")
     a = ap.parse_args()
 
     if not 1 <= len(a.dev) <= 5:
@@ -275,6 +278,13 @@ def main():
             if errors:
                 raise errors[0]
             ts = time.strftime("%Y%m%d.%H%M%S")
+            # Align: the master was armed with off_m extra pre-trigger samples,
+            # the others with off_s, so the same instant is off_m - off_s rows
+            # later in the master's data (measured on hardware, 2026-12-06: the
+            # J4 board's data edges 4-5 samples before the J3 master's; the
+            # vendor's GUI leaves this in). Drop that many master rows.
+            skew = (a.skew if a.skew is not None else off_m - off_s) if len(boards) > 1 else 0
+            results[0] = (results[0][0], results[0][1][skew:])
             n = min(len(r[1]) for r in results)
             path = f"{a.out}.{ts}.csv"
             with open(path, "w") as f:
@@ -285,8 +295,9 @@ def main():
                         w = samples[s]
                         row.extend("1" if (w >> k) & 1 else "0" for k in range(len(cl)))
                     f.write(",".join(row) + "\n")
-            print(f"CAPTURED {ts} {path}: {n} samples, the trigger near row {pre + 1} "
-                  f"(master pre {pre + off_m}, others {pre + off_s})", flush=True)
+            trig_row = pre + off_m - skew
+            print(f"CAPTURED {ts} {path}: {n} samples, the trigger at sample {trig_row} "
+                  f"(la_decode.py --trigger-row {trig_row}; boards aligned by {skew})", flush=True)
             if not a.loop:
                 break
     except KeyboardInterrupt:
