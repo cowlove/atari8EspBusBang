@@ -17,6 +17,10 @@ HW_TYPE=`pwd | sed -E 's/[^.]*//' | tr -d .`
 # 2026-11-29, later: no more safe-reboot soak (RESET_AFTER): plain 20000 s
 # runs; SOAK keeps HOT_CACHE_TRAP.
 SOAK="-DHOT_CACHE_TRAP=1"
+# 2026-12-06: HALT_STRESS (stack-page writes halt too, ~25x the halt
+# releases) on .8 (fails after halting PORTB writes) and .1 (an 800XL
+# without a Sidecar, v1 board: the comparison).
+HSTRESS="-DHALT_STRESS=1"
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
@@ -29,12 +33,12 @@ case "${HW_TYPE}" in
 # 2026-11-29, later: no -DBOOT_CONFIG: -bc SDX_AUTO writes config/current
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
-"1") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;; #800XL
+"1") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ${HSTRESS} ;; #800XL
 "2") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;; #800XL
 "3") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
 "4") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
-"8") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03)
+"8") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${HSTRESS} ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03)
 esac
