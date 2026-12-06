@@ -499,13 +499,20 @@ static IRAM_ATTR __attribute__((noinline)) void wedgeCheck() {
 // operand reads are $0206 then $0207 at once; ANTIC may steal a cycle or
 // two between them, so $0207 within 3 reads of $0206 counts. CPU code
 // otherwise puts at least 3 reads between them (LDA $0206 / LDA $0207: the
-// opcode and operand fetches; a copy loop more). The first one exits -17
+// opcode and operand fetches; a copy loop more). ANTIC's playfield reads
+// walk through page 2 too (the 600XLs .3/.4, 2026-12-06: a line from $01E5
+// to $020C, charset fetches between), so not after a $0205 within 8 reads,
+// and not if $0208 follows within 4 (the JMP goes on at VBREAK's target).
+// The first one exits -17
 // at once: the handler takes ~150 reads from the BRK to $0206, so ~100
 // reads before the BRK are still in the ring (ANTIC's DMA reads among them).
 #ifndef BRK_TRAP
 #define BRK_TRAP 1
 #endif
-DRAM_ATTR static uint8_t brkArm = 0;   // reads left in which $0207 fires
+DRAM_ATTR static uint8_t brkArm = 0;       // reads left in which $0207 counts
+DRAM_ATTR static uint8_t brkPending = 0;   // reads left in which a $0208 cancels
+DRAM_ATTR static uint8_t brkSince0205 = 255;
+DRAM_ATTR static unsigned int brkAt = 0;   // the $0207 read's index
 DRAM_ATTR bool wedgeBrk = false;   // what fired: the BRK trap, not stuck reads
 static IRAM_ATTR __attribute__((noinline)) void brkTrapFire(unsigned int rdIndex) {
     if (wedgeFired) return;
@@ -527,8 +534,13 @@ static inline __attribute__((always_inline)) void wedgeNote(unsigned int rdIndex
     if (addr != 0xffff)   // atari800's idle/DMA cycles
 #endif
     {
-        if (addr == 0x0207 && brkArm) brkTrapFire(rdIndex);
-        brkArm = addr == 0x0206 ? 3 : (brkArm ? brkArm - 1 : 0);
+        if (brkPending) {
+            if (addr == 0x0208) brkPending = 0;
+            else if (--brkPending == 0) brkTrapFire(brkAt);
+        }
+        if (addr == 0x0207 && brkArm) { brkPending = 4; brkAt = rdIndex; }
+        brkArm = addr == 0x0206 ? (brkSince0205 > 8 ? 3 : 0) : (brkArm ? brkArm - 1 : 0);
+        brkSince0205 = addr == 0x0205 ? 0 : (brkSince0205 < 255 ? brkSince0205 + 1 : 255);
     }
 #endif
     if ((int)(rdIndex - wedgeSkipTo) < 0) return;
