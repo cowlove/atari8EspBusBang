@@ -435,8 +435,8 @@ DRAM_ATTR unsigned resumeTimeouts = 0;
 // The wedge detector (-DWEDGE_DETECT=0: off). A wedged 6502 (.8's long-run
 // -2 IO timeouts, 2026-12-05) stops: every cycle of its own is a read of one
 // address ($00FF there), between ANTIC's DMA reads, and it writes nothing
-// more, so the write ring keeps the lead-up but the read ring (256) holds
-// only ~150 us and is all stuck reads long before the 120 s IO timeout.
+// more, so the write ring keeps the lead-up but the read ring (2048 since 2026-12-06) holds
+// only ~1.2 ms and is all stuck reads long before the 120 s IO timeout.
 // This catches it within a few dozen reads: kWedgeHits (3/4) of the last
 // kWedgeWindow reads core 0 drained (core0_onBmonReads()) at one address.
 // Running code can't: every instruction fetches its opcode and operands
@@ -2024,7 +2024,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonReads() {
         bmonFakeRdBacklog = false;
     if (bmonFakeRdBacklog) {
         if (depth > bmonFakeRdHwm) bmonFakeRdHwm = depth;
-        if (depth > bmonRdArraySz) bmonFakeRdLaps++;
+        if (depth > bmonRdDrainSz) bmonFakeRdLaps++;
     } else
 #endif
     {
@@ -2034,15 +2034,15 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonReads() {
             bmonRdHwm = depth;
             bmonRdMaxTag = BmonMaxTag{now - bmonRdLastDrain, core0PhaseAddr, core0Phase};
         }
-        if (depth > bmonRdArraySz) bmonRdLaps++;   // reads lost: fine (see bmon.h)
+        if (depth > bmonRdDrainSz) bmonRdLaps++;   // reads skipped: fine (see bmon.h)
         bmonRdLastDrain = now;
     }
     // No CORE0_PHASE() here: a read drain is short (bmonRdBatch reads), and
     // with the rings alternating it runs between a write's handling and
     // the next write drain, so marking it would hide that write (a $D1FF
     // write's ~10 us showed as "reads").
-    if (depth > bmonRdArraySz)
-        bmonRdTail = rHead - (bmonRdArraySz - 16);
+    if (depth > bmonRdDrainSz)   // only the newest: core 0's work as with a 256 ring
+        bmonRdTail = rHead - (bmonRdDrainSz - 16);
     // Not unrolled: IRAM is tight (GCC's unrolled copy was ~1 KB, and
     // pushed .data, core 0's interrupt stack with it, into core 1's hot
     // data bank: verify_core1_hot_data).
