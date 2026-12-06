@@ -101,9 +101,13 @@ template <int Cycles> struct LoopNezDelay {
 };
 #define loopNezDelay(cycles) LoopNezDelay<(cycles)>::generate()
 
-// Warning: this is a core0 ifetch hotspot, with a hand-tuned loop delay.
-// About ticks * 132 cycles plus the call and loop setup (a runtime count).
-static CORE0_HOTSPOTS_ATTR __attribute__((noclone)) void busyWait6502Ticks(uint32_t ticks) {
+// About ticks * 132 cycles plus the loop setup (a runtime count). Always
+// inlined (2026-12-06): as a static function each file had its own copy,
+// placed wherever that file's IRAM code fell, and one straddled into core
+// 1's loop bank by a byte (verify_iram_hotspots, the HALT_STRESS build on
+// .1). Inlined, the loopnez spin runs inside its callers, which the checks
+// cover; it fetches nothing while it spins.
+static inline __attribute__((always_inline)) void busyWait6502Ticks(uint32_t ticks) {
     static const DRAM_ATTR int ticksPer6502Tick = 132;
     loopNezPasses(ticks * ticksPer6502Tick);
 }

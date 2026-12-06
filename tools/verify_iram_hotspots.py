@@ -54,11 +54,13 @@ def main():
         return 1
 
     hotspot_patterns = (
-        "busyWait6502Ticks",
         "core0Loop",
         "handlePbiRequestHot",
     )
+    # busyWait6502Ticks: always inlined since 2026-12-06 (util.h); checked
+    # here if a build ever emits it again (csim's stubs, a change).
     optional_hotspot_patterns = (
+        "busyWait6502Ticks",
         "profileGpioSampleForCycles",
     )
     # The Sidecar call chain: core 0 runs it from handlePbiRequestHot() while
@@ -92,7 +94,7 @@ def main():
         if not matches:
             print(f"Expected hotspot symbol {pattern} was not found", file=sys.stderr)
             return 1
-        if pattern != "busyWait6502Ticks" and len(matches) != 1:
+        if len(matches) != 1:
             print(f"Expected one {pattern} symbol, found {len(matches)}", file=sys.stderr)
             return 1
         hotspots.extend(matches)
