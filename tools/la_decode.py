@@ -44,7 +44,7 @@ def main():
     trig = a.trigger_row if a.trigger_row is not None else 0
     phi2 = col["PHI2"]
     rdy = col.get("RDY")
-    extra = [n for n in hdr if n.upper() not in set(need) | {"RDY"} and not n.startswith("ch")]
+    extra = [n for n in hdr if n.upper() not in set(need) | {"RDY"} and not n.startswith("ch") and "_NC" not in n]
 
     def word(s, names):
         return sum(rows[s][col[n]] << i for i, n in enumerate(names))

@@ -1,0 +1,56 @@
+# Channel names for tools/la_capture.py --names: the PBI logic analyzer adapter
+# (hardware/pbiLogicAnalyzerAdapter) with two Gusman LogicAnalyzer V2 boards, one
+# on J3, one on J4. Global channel n = board n // 24 (the --dev order: --dev <J3 board> --dev <J4 board>), its
+# channel n % 24. Derived from the adapter's netlist and the V2 board's (its 2x16
+# input header J2 interleaves: pin 9 = DIN12, 10 = DIN13, 11 = DIN11 ... 31 = DIN1,
+# 32 = DIN24; firmware channel = DIN - 1). Agrees with tools/analyze.py's old
+# 24-channel map (PHI2 3, EXTSEL 2, RW 20, RDY 21, A0 11, D0 0, D1 23).
+# RW is the PBI READ line (high = read), RDY its READY (main's halt_).
+0 D0
+1 REFRESH
+2 EXTSEL
+3 PHI2
+4 A14
+5 A12
+6 A10
+7 A8
+8 A6
+9 A4
+10 A2
+11 A0
+12 A1
+13 A3
+14 A5
+15 A7
+16 A9
+17 A11
+18 A13
+19 A15
+20 RW
+21 RDY
+22 EXTDEC
+23 D1
+24 J4_NC0
+25 J4_NC1
+26 J4_NC2
+27 H7
+28 H5
+29 H3
+30 H1
+31 CAS
+32 IRQ
+33 D6
+34 D4
+35 D2
+36 D3
+37 D5
+38 D7
+39 MPD
+40 RAS
+41 H2
+42 H4
+43 H6
+44 J4_NC20
+45 J4_NC21
+46 J4_NC22
+47 J4_NC23
