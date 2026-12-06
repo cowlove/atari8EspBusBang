@@ -492,7 +492,45 @@ static IRAM_ATTR __attribute__((noinline)) void wedgeCheck() {
     wedgeNmien = d000Write[0x40e];
     CORE0_EXIT_HOT(1, "-16 6502 wedged: reads stuck at $%04x", wedgeCand);
 }
+// The BRK trap (-DBRK_TRAP=0: off; with the wedge detector). .8's wedges
+// (2026-12-06) began with a jump to $0000 and a walk of BRKs through zero
+// page, ending in a KIL; by the time the 6502 stops, the read ring holds
+// only the last BRK. Every OS's BRK path ends JMP ($0206) (VBREAK), whose
+// operand reads are $0206 then $0207 at once; ANTIC may steal a cycle or
+// two between them, so $0207 within 3 reads of $0206 counts. CPU code
+// otherwise puts at least 3 reads between them (LDA $0206 / LDA $0207: the
+// opcode and operand fetches; a copy loop more). The first one exits -17
+// at once: the handler takes ~150 reads from the BRK to $0206, so ~100
+// reads before the BRK are still in the ring (ANTIC's DMA reads among them).
+#ifndef BRK_TRAP
+#define BRK_TRAP 1
+#endif
+DRAM_ATTR static uint8_t brkArm = 0;   // reads left in which $0207 fires
+DRAM_ATTR bool wedgeBrk = false;   // what fired: the BRK trap, not stuck reads
+static IRAM_ATTR __attribute__((noinline)) void brkTrapFire(unsigned int rdIndex) {
+    if (wedgeFired) return;
+    wedgeFired = true;
+    wedgeBrk = true;
+    wedgeAddr = 0x0206;
+    wedgeHits = 0;
+    wedgeRdHead = rdIndex;
+    wedgePinReleaseMask = mmuState.pinReleaseMask;
+    wedgePortb = d000Write[_0x301];
+    wedgeD1ff = d000Write[_0x1ff];
+    wedgeCartBank = cartBankLatch;
+    wedgeNmien = d000Write[0x40e];
+    CORE0_EXIT_HOT(1, "-17 6502 BRK: JMP ($0206) at read %u", rdIndex);
+}
 static inline __attribute__((always_inline)) void wedgeNote(unsigned int rdIndex, uint16_t addr) {
+#if BRK_TRAP
+#ifdef CSIM
+    if (addr != 0xffff)   // atari800's idle/DMA cycles
+#endif
+    {
+        if (addr == 0x0207 && brkArm) brkTrapFire(rdIndex);
+        brkArm = addr == 0x0206 ? 3 : (brkArm ? brkArm - 1 : 0);
+    }
+#endif
     if ((int)(rdIndex - wedgeSkipTo) < 0) return;
 #ifdef CSIM
     if (addr == 0xffff) return;   // atari800's idle/DMA cycles (not a real bus's)
@@ -1828,6 +1866,25 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
                     wedgeRearm(bmonRdHead);
                 } else
 #endif
+#if defined(TEST_BRK) && TEST_BRK > 0
+                // -DTEST_BRK=<n>: past n s, at a halting write (the 6502
+                // held), VVBLKI ($0222) is pointed at BRK, NOP, JMP <the old
+                // VVBLKI> at $05FB: every VBI executes a BRK and carries on
+                // (OS's VBREAK RTIs to the JMP), for the BRK trap (-17).
+                {
+                    DRAM_ATTR static bool testBrkDone = false;
+                    if (elapsedSec > TEST_BRK && !testBrkDone) {
+                        testBrkDone = true;
+                        atariRam[0x05fb] = 0x00;   // BRK
+                        atariRam[0x05fc] = 0xea;   // (its padding byte)
+                        atariRam[0x05fd] = 0x4c;   // JMP old VVBLKI
+                        atariRam[0x05fe] = atariRam[0x0222];
+                        atariRam[0x05ff] = atariRam[0x0223];
+                        atariRam[0x0222] = 0xfb;
+                        atariRam[0x0223] = 0x05;
+                    }
+                }
+#endif
                 resume6502();
             }
         }
@@ -2917,7 +2974,13 @@ void IFLASH_ATTR threadFunc(void *) {
        }
     }
 #if A8BB_WEDGE_DETECT
-    if (wedgeFired)
+    if (wedgeFired && wedgeBrk)
+        LOG("BRK TRAP: JMP ($0206) at read head %u; pinReleaseMask %08" PRIx32
+            " (halt_ %s), PORTB %02x, D1FF %02x, cart bank %02x, NMIEN %02x\n",
+            wedgeRdHead, wedgePinReleaseMask,
+            (wedgePinReleaseMask & bus.halt_.mask) ? "released" : "held where core 1 asserts it",
+            wedgePortb, wedgeD1ff, wedgeCartBank, wedgeNmien);
+    else if (wedgeFired)
         LOG("WEDGE: reads stuck at $%04x (%u of the last %d drained), read head %u; pinReleaseMask %08" PRIx32
             " (halt_ %s), PORTB %02x, D1FF %02x, cart bank %02x, NMIEN %02x\n",
             wedgeAddr, wedgeHits, kWedgeWindow, wedgeRdHead, wedgePinReleaseMask,

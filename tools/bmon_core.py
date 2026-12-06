@@ -5,7 +5,7 @@ The core dump has .data, .bss and the heap, not core 1's hot section
 (.dram0.core1_hot: mmuState with the ring heads, both rings, d000Read/Write,
 pbiROM...). The exit path copies that section whole into a PSRAM block
 (core1HotCopy, main.cpp), which the core has; this reads the rings and heads
-from it, and the freeze and wedge-detector heads (core1Frozen*, wedge*).
+from it, and the freeze and wedge-detector/BRK-trap heads (core1Frozen*, wedge*).
 Cores from before that copy have no core1HotCopy: nothing to print.
 
 Usage: tools/bmon_core.py [--board 1|2] [--gdb GDB] <core.bin|core.elf> <main.elf>
@@ -99,6 +99,12 @@ def main():
             wedge = w[1:]
     except SystemExit:
         pass   # a WEDGE_DETECT=0 build
+    brk = False
+    if wedge:
+        try:
+            brk = bool(gdb_values(a.gdb, a.elf, core, ["wedgeBrk"], [])[0])
+        except SystemExit:
+            pass   # a build from before the BRK trap
 
     def ring(name, off, n, head, fz_head, det_head):
         ents = struct.unpack_from(f"<{n}I", data, off)
@@ -120,7 +126,9 @@ def main():
         if line:
             print("  " + " ".join(line))
 
-    if wedge:
+    if brk:
+        print(f"BRK trap: JMP ($0206) at read {wedge[2]}")
+    elif wedge:
         print(f"wedge detector: reads stuck at ${wedge[0]:04x} ({wedge[1]} of 64), read head {wedge[2]}")
     ring("writes", wr_off, wr_n, wr_head, fz_wr, None)
     ring("reads", rd_off, rd_n, rd_head, fz_rd, wedge[2] if wedge else None)
