@@ -19,7 +19,7 @@ HW_TYPE=`pwd | sed -E 's/[^.]*//' | tr -d .`
 SOAK="-DHOT_CACHE_TRAP=1"
 # 2026-12-06: HALT_STRESS (stack-page writes halt too, ~25x the halt
 # releases) on .8 (fails after halting PORTB writes) and .1 (an 800XL
-# without a Sidecar, v1 board: the comparison). .8 also LA_TRIGGER: a failure
+# without a Sidecar, v1 board: the comparison). .8 and .1 (analyzers on both, 2026-12-06) also LA_TRIGGER: a failure
 # exit marks the bus for the logic analyzer on its PBI adapter (AGENTS.md).
 HSTRESS="-DHALT_STRESS=1"
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
@@ -34,7 +34,7 @@ case "${HW_TYPE}" in
 # 2026-11-29, later: no -DBOOT_CONFIG: -bc SDX_AUTO writes config/current
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
-"1") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ${HSTRESS} ;; #800XL
+"1") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ${HSTRESS} -DLA_TRIGGER=1 ;; #800XL
 "2") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;; #800XL
 "3") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
 "4") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
