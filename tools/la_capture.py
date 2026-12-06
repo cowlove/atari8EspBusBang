@@ -35,7 +35,8 @@ Options:
   channel names then one row of 0/1 per sample (the trigger's sample index
   is printed: la_decode.py --trigger-row); --loop: re-arm after each
   capture until Ctrl-C. Chained boards are aligned (--skew).
-Ctrl-C while armed stops every board (0xFF, as StopCapture()).
+Ctrl-C or SIGTERM while armed stops every board (0xFF, as StopCapture());
+a board left capturing is stopped at the next start.
 """
 import argparse
 import os
@@ -86,6 +87,12 @@ class Board:
             self.sp.rts = True
         except OSError:   # a pty (the test emulator): no modem lines
             pass
+        # A board left capturing (a client killed while armed) ignores the
+        # handshake: stop it first (0xFF, StopCapture()); idle, the firmware
+        # drops the byte (not a frame start).
+        self.sp.write(b"\xff")
+        self.sp.flush()
+        time.sleep(0.3)
         self.sp.reset_input_buffer()
         self.sp.write(frame(bytes((CMD_INFO,))))
         self.version = self._line()
@@ -202,6 +209,8 @@ def load_names(path, n):
 
 
 def main():
+    import signal
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))   # stop the boards on kill too
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dev", action="append", required=True, help="serial port; repeat for chained boards (master first)")
     ap.add_argument("--info", action="store_true")
