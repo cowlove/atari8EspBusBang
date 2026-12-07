@@ -326,6 +326,8 @@ bench supply, with J6 open.
   `VDD_SPI_FORCE` (IO45 is D7). Through the Sidecar: its console's
   `flash main yes`, then `flash efuse yes` (`flash efuse` alone reports).
   Through J5: `tools/efuse_check.sh -p <port>` (`boot.sh` runs it on `PORT`).
+  All of it in one run, a blank board off the Atari, the Sidecar's USB on
+  J7 as `SIDECAR_PORT`: `tools/boot.sh -sc --bringup -t 60 -DBOARD_VERSION=2`.
 
 ## Open questions before this could be built
 

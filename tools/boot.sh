@@ -70,6 +70,7 @@ SIDECAR_BOOT=false
 NET_HOST_DEFAULT="${NET_HOST:-${SIDECAR_HOST:-}}"
 NET_HOST=""
 ERASE_CORE=false
+BRINGUP=""
 RUN_SEC=""
 CAT_TIMEOUT=180
 IDF_ARGS=()
@@ -80,7 +81,7 @@ while (($#)); do
 		-p) TESTPOOL=true ;;
 		-t)
 			if (($# < 2)) || [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
-				printf 'Usage: %s [-q|-qq] [-p] [-sc [--erase-core] | -net [<sidecar host>]] [-bc <config>] [-t run_seconds] [--noflash] [idf.py args...]\n' "$0" >&2
+				printf 'Usage: %s [-q|-qq] [-p] [-sc [--erase-core] [--bringup|--bringup-erase] | -net [<sidecar host>]] [-bc <config>] [-t run_seconds] [--noflash] [idf.py args...]\n' "$0" >&2
 				exit 2
 			fi
 			RUN_SEC="$2"
@@ -123,6 +124,13 @@ while (($#)); do
 		# The Sidecar built with -DERASE_CORE=1: main's core dumps are erased,
 		# not fetched (bringing up a board; a core that can't be fetched).
 		--erase-core) ERASE_CORE=true ;;
+		# A new board's one-time setup through the Sidecar's console, after
+		# -sc's flash (tools/sidecar_bringup.py): main's flash-voltage eFuse
+		# (burned only if missing) and main's first serial flash, main off
+		# the Atari. --bringup-erase: erase main's flash first (a used
+		# module as from the factory, for testing this).
+		--bringup) BRINGUP=bringup ;;
+		--bringup-erase) BRINGUP=erase ;;
 		# The string defines: -DHW_TYPE=TESTPOOL1 gets the C string literal's
 		# quotes added, so no '-DHW_TYPE="TESTPOOL1"' or
 		# -DHW_TYPE=\"TESTPOOL1\" (both still work). Same for CART_IMAGE.
@@ -232,6 +240,11 @@ if $ERASE_CORE; then
 		exit 2
 	fi
 	export SIDECAR_DEFINES="${SIDECAR_DEFINES:+${SIDECAR_DEFINES} }-DERASE_CORE=1"
+fi
+
+if [[ -n "${BRINGUP}" ]] && { ! $SIDECAR_BOOT || $QUICK_RESET || $QUICK; }; then
+	printf -- '--bringup needs -sc (not -q or -qq): the Sidecar is flashed first, with main'"'"'s images staged\n' >&2
+	exit 2
 fi
 
 if [[ -n "${NET_HOST}" ]]; then

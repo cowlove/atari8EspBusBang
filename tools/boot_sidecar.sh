@@ -41,6 +41,13 @@
 # MAIN_BOOT_TIMEOUT s, default 120: the Sidecar's EN reset didn't reach
 # main, or main is stuck before its link), else cat_until's.
 #
+# --bringup / --bringup-erase (BRINGUP, from boot.sh): a new board's
+# one-time setup before 4: tools/sidecar_bringup.py is the console's reader
+# while it sends [flash erase yes,] flash efuse [, flash efuse yes if not
+# yet burned], flash main yes (main off the Atari); it then execs cat, and
+# the run goes on as any -sc (main boots the staged app). Exit 9 if a step
+# failed (BRINGUP_FAILED).
+#
 # Not done in this mode: flashing main's own SPIFFS image (built only), its
 # bootloader and partition table (OTA installs the app only), and the eFuse check.
 #
@@ -182,19 +189,32 @@ fi
 # firing when main never boots at all, so its boot report has its own
 # deadline (-r/-R): without it a run waited out RUN_SEC (hours).
 main_boot_timeout="${MAIN_BOOT_TIMEOUT:-120}"
+bringup_cmd=()
+if [[ -n "${BRINGUP:-}" ]]; then
+	# The bring-up's serial flashes come before main's first boot report.
+	main_boot_timeout="${MAIN_BOOT_TIMEOUT:-900}"
+	bringup_cmd=(./tools/sidecar_bringup.py)
+	[[ "${BRINGUP}" == erase ]] && bringup_cmd+=(--erase)
+	bringup_cmd+=("${SIDECAR_PORT}")
+fi
 cat_status=0
-(while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
+( if ((${#bringup_cmd[@]})); then stty -F "${SIDECAR_PORT}" -echo raw && "${bringup_cmd[@]}" || exit; fi
+while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
 	| tee -a "${sc_log}" \
 	| "${overall[@]}" ./tools/cat_until.sh -t "${CAT_TIMEOUT}" \
 		-a '^SAMPLER_PERIOD_END .* stop' -w 10 \
 		-r '^Sidecar: main booted: ' -R "${main_boot_timeout}" \
-		"^(\[[0-9]{5}\] )?(DONE)|(Rebooting)|MAIN_UPDATE_FAILED" \
+		"^(\[[0-9]{5}\] )?(DONE)|(Rebooting)|MAIN_UPDATE_FAILED|^BRINGUP_FAILED" \
 		"${SIDECAR_PORT}" || cat_status=$?
 # main's run is over: the Atari off now, not after the core fetch (boot.sh).
 if [[ -n "${power_pid}" ]]; then kill "${power_pid}" 2>/dev/null || true; fi
 power_pid=""
 boot_power_off_now
 
+if grep -aq '^BRINGUP_FAILED' "${sc_log}"; then
+	printf -- '-sc --bringup: %s\n' "$(grep -a '^BRINGUP_FAILED' "${sc_log}" | head -1)" >&2
+	exit 9
+fi
 if ((cat_status == 125)); then
 	printf -- '-sc: MAIN_NO_BOOT_REPORT: main sent no boot report in %d s after the Sidecar'"'"'s reset (its EN reset not reaching main?)\n' "${main_boot_timeout}" >&2
 	exit 8
