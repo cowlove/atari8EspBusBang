@@ -47,7 +47,7 @@ constexpr uint32_t kMainFlashBytes = 8 << 20; // N8R2 / WROOM-1-N8R2
 
 enum Cmd : uint8_t {
     FLASH_BEGIN = 0x02, FLASH_DATA = 0x03, FLASH_END = 0x04, SYNC = 0x08,
-    READ_REG = 0x0a, SPI_SET_PARAMS = 0x0b, SPI_ATTACH = 0x0d, CHANGE_BAUDRATE = 0x0f,
+    WRITE_REG = 0x09, READ_REG = 0x0a, SPI_SET_PARAMS = 0x0b, SPI_ATTACH = 0x0d, CHANGE_BAUDRATE = 0x0f,
     SPI_FLASH_MD5 = 0x13,
 };
 
@@ -556,6 +556,133 @@ void resetMainUnchecked()
     gpio_set_direction(kBootGpio, GPIO_MODE_INPUT);
 }
 
+// main's eFuses through the ROM loader's register access (READ_REG /
+// WRITE_REG), the way espefuse burns an ESP32-S3's BLOCK0 without a stub
+// (espefuse/efuse/esp32s3: fields.py, mem_definition.py; esp32s3 efuse_reg.h).
+constexpr uint32_t kEfuseBase = 0x60007000;
+constexpr uint32_t kEfusePgmData0 = kEfuseBase + 0x000;   // 8 words, then 3 check words
+constexpr uint32_t kEfuseRdWrDis = kEfuseBase + 0x02c;    // BLOCK0 word 0
+constexpr uint32_t kEfuseRdRepeat1 = kEfuseBase + 0x034;  // BLOCK0 word 2: VDD_SPI_* in bits 4-6
+constexpr uint32_t kEfuseRdMacSys4 = kEfuseBase + 0x054;  // BLOCK1: PSRAM_VENDOR in bits 7-8
+constexpr uint32_t kEfuseRepeatErr0 = kEfuseBase + 0x17c; // 4 words; the fifth at +0x190
+constexpr uint32_t kEfuseRepeatErr4 = kEfuseBase + 0x190;
+constexpr uint32_t kEfuseConf = kEfuseBase + 0x1cc;
+constexpr uint32_t kEfuseCmd = kEfuseBase + 0x1d4;
+constexpr uint32_t kEfuseDacConf = kEfuseBase + 0x1e8;
+constexpr uint32_t kEfuseWrTim1 = kEfuseBase + 0x1f4;
+constexpr uint32_t kEfuseWrTim2 = kEfuseBase + 0x1f8;
+constexpr uint32_t kEfuseWriteOp = 0x5a5a, kEfuseReadOp = 0x5aa5;
+constexpr uint32_t kEfuseReadCmd = 0x1, kEfusePgmCmd = 0x2;
+// set-flash-voltage 3.3V: VDD_SPI_XPD (4), VDD_SPI_TIEH (5), VDD_SPI_FORCE (6)
+// of BLOCK0 word 2; WR_DIS bit 3 would protect them.
+constexpr uint32_t kVddSpiXpd = 1u << 4, kVddSpiTieh = 1u << 5, kVddSpiForce = 1u << 6;
+constexpr uint32_t kVddSpi33 = kVddSpiXpd | kVddSpiTieh | kVddSpiForce;
+constexpr uint32_t kChipMagicReg = 0x40001000, kEsp32S3Magic = 0x9;
+
+esp_err_t readReg(uint32_t addr, uint32_t &value)
+{
+    uint8_t data[4];
+    put32(data, addr);
+    const esp_err_t err = command(READ_REG, data, sizeof(data), 0, 500);
+    if (err == ESP_OK) value = rxValue;
+    return err;
+}
+
+// A delay after the write is esptool's way: a second, masked-out write to
+// the UART date register carrying the delay (its 4th word: the delay
+// before that write), so the ROM waits before it looks at anything.
+constexpr uint32_t kUartDateReg = 0x60000080;   // esptool's ESP32-S3 UART_DATE_REG_ADDR
+
+esp_err_t writeReg(uint32_t addr, uint32_t value, uint32_t delayAfterUs = 0)
+{
+    uint8_t data[32];
+    put32(data + 0, addr);
+    put32(data + 4, value);
+    put32(data + 8, 0xffffffff);   // mask
+    put32(data + 12, 0);           // delay before, us
+    size_t len = 16;
+    if (delayAfterUs) {
+        put32(data + 16, kUartDateReg);
+        put32(data + 20, 0);
+        put32(data + 24, 0);       // mask 0: nothing written
+        put32(data + 28, delayAfterUs);
+        len = 32;
+    }
+    return command(WRITE_REG, data, len, 0, 500);
+}
+
+esp_err_t updateReg(uint32_t addr, uint32_t mask, uint32_t value)
+{
+    uint32_t v;
+    esp_err_t err = readReg(addr, v);
+    if (err != ESP_OK) return err;
+    const int shift = __builtin_ctz(mask);
+    return writeReg(addr, (v & ~mask) | ((value << shift) & mask));
+}
+
+// The controller idle: no read or program command pending (read twice, as
+// espefuse does: a read command's completion needs a second look).
+esp_err_t efuseWaitIdle()
+{
+    const int64_t deadline = esp_timer_get_time() + 1000000;
+    while (esp_timer_get_time() < deadline) {
+        uint32_t cmd;
+        esp_err_t err = readReg(kEfuseCmd, cmd);
+        if (err != ESP_OK) return err;
+        if ((cmd & (kEfuseReadCmd | kEfusePgmCmd)) == 0) {
+            err = readReg(kEfuseCmd, cmd);
+            if (err != ESP_OK) return err;
+            if ((cmd & (kEfuseReadCmd | kEfusePgmCmd)) == 0) return ESP_OK;
+        }
+    }
+    return ESP_ERR_TIMEOUT;
+}
+
+esp_err_t efuseClearPgm()
+{
+    esp_err_t err = efuseWaitIdle();
+    for (uint32_t r = kEfusePgmData0; err == ESP_OK && r < kEfusePgmData0 + 32; r += 4) err = writeReg(r, 0);
+    return err;
+}
+
+// Reload the read registers from the eFuses.
+esp_err_t efuseRead()
+{
+    esp_err_t err = efuseWaitIdle();
+    if (err == ESP_OK) err = writeReg(kEfuseConf, kEfuseReadOp);
+    // As espefuse: 1 ms after the read command, since the ROM loader checks
+    // some eFuse registers after each command it completes.
+    if (err == ESP_OK) err = writeReg(kEfuseCmd, kEfuseReadCmd, 1000);
+    if (err == ESP_OK) err = efuseWaitIdle();
+    return err;
+}
+
+// One burn of BLOCK0 word 2's bits (espefuse's burn_words for one block):
+// timing for the 40 MHz crystal, program registers cleared, the word, the
+// program command, then a read back.
+esp_err_t efuseBurnBlock0Word2(uint32_t bits)
+{
+    esp_err_t err = updateReg(kEfuseDacConf, 0xff << 9, 0xff);     // DAC_NUM
+    if (err == ESP_OK) err = updateReg(kEfuseDacConf, 0xff, 0x28);  // DAC_CLK_DIV
+    if (err == ESP_OK) err = updateReg(kEfuseWrTim1, 0xffff << 8, 0x3000);   // PWR_ON_NUM
+    if (err == ESP_OK) err = updateReg(kEfuseWrTim2, 0xffff, 0x190);         // PWR_OFF_NUM
+    if (err == ESP_OK) err = efuseClearPgm();
+    if (err == ESP_OK) err = efuseWaitIdle();
+    if (err == ESP_OK) err = writeReg(kEfusePgmData0 + 8, bits);
+    if (err == ESP_OK) err = efuseWaitIdle();
+    if (err == ESP_OK) err = writeReg(kEfuseConf, kEfuseWriteOp);
+    if (err == ESP_OK) err = writeReg(kEfuseCmd, kEfusePgmCmd | (0 << 2));   // BLOCK0
+    if (err == ESP_OK) err = efuseWaitIdle();
+    if (err == ESP_OK) err = efuseClearPgm();
+    if (err == ESP_OK) err = efuseRead();
+    return err;
+}
+
+const char *psramVendorName(uint32_t v)
+{
+    return v == 0 ? "none" : v == 1 ? "AP_3v3" : v == 2 ? "AP_1v8" : "?";
+}
+
 }  // namespace
 
 esp_err_t resetMain()
@@ -643,6 +770,110 @@ bool checkBusSelfTest()
     const bool detected = a.edges[1] > kNoiseEdges;   // kBusLines[1] is D0
     printf("mainFlasher: self-test %s\n", detected ? "PASSED" : "FAILED");
     return detected;
+}
+
+namespace {
+// One download-mode session: report, and with burn, burn the missing bits.
+// forced: VDD_SPI forced to 3.3 V as read in this session.
+esp_err_t efuseSession(bool burn, bool &forced)
+{
+    forced = false;
+    esp_err_t err = enterDownloadMode();   // the bus check first
+    if (err != ESP_OK) return err;
+    err = uartBegin();
+    if (err != ESP_OK) {
+        printf("mainFlasher: UART setup failed: %s\n", esp_err_to_name(err));
+        resetMainUnchecked();
+        return err;
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+    uart_flush_input(kUart);
+    err = sync();
+    bool reported = false;
+    if (err != ESP_OK) {
+        printf("mainFlasher: no answer from the main board's ROM (%s): check EN/IO0/UART wiring, and that the "
+               "Atari is off (MPD must be low)\n", esp_err_to_name(err));
+        reported = true;
+    }
+    uint32_t magic = 0, word2 = 0, wrDis = 0, sys4 = 0;
+    if (err == ESP_OK) err = readReg(kChipMagicReg, magic);
+    if (err == ESP_OK) err = readReg(kEfuseRdRepeat1, word2);
+    if (err == ESP_OK) err = readReg(kEfuseRdWrDis, wrDis);
+    if (err == ESP_OK) err = readReg(kEfuseRdMacSys4, sys4);
+    const uint32_t psram = (sys4 >> 7) & 3;
+    if (err == ESP_OK) {
+        printf("mainFlasher: efuse: chip magic 0x%" PRIx32 "%s; VDD_SPI_FORCE %d TIEH %d XPD %d; PSRAM vendor %s; "
+               "WR_DIS 0x%08" PRIx32 "\n", magic, magic == kEsp32S3Magic ? " (ESP32-S3)" : " (NOT an ESP32-S3)",
+               !!(word2 & kVddSpiForce), !!(word2 & kVddSpiTieh), !!(word2 & kVddSpiXpd), psramVendorName(psram),
+               wrDis);
+    }
+    const uint32_t missing = kVddSpi33 & ~word2;
+    if (err != ESP_OK) {
+        // reported below
+    } else if (magic != kEsp32S3Magic) {
+        printf("mainFlasher: efuse: not an ESP32-S3: left alone\n");
+        err = ESP_ERR_NOT_SUPPORTED;
+        reported = true;
+    } else if (!missing) {
+        printf("mainFlasher: efuse: flash voltage already forced to 3.3 V: ok\n");
+        forced = true;
+    } else if ((word2 & kVddSpiForce) && !(word2 & kVddSpiTieh)) {
+        printf("mainFlasher: efuse: WARNING: VDD_SPI_FORCE is burned, but not to 3.3 V: left alone\n");
+        err = ESP_ERR_INVALID_STATE;
+        reported = true;
+    } else if (psram == 2) {
+        printf("mainFlasher: efuse: 1.8 V PSRAM suggests a 1.8 V-flash module: left alone\n");
+        err = ESP_ERR_NOT_SUPPORTED;
+        reported = true;
+    } else if (wrDis & (1u << 3)) {
+        printf("mainFlasher: efuse: VDD_SPI_* are write-disabled (WR_DIS bit 3): can't burn\n");
+        err = ESP_ERR_INVALID_STATE;
+        reported = true;
+    } else if (!burn) {
+        printf("mainFlasher: efuse: flash voltage NOT forced: \"flash efuse yes\" burns VDD_SPI_FORCE, TIEH and "
+               "XPD (3.3 V; permanent)\n");
+    } else {
+        printf("mainFlasher: efuse: burning flash voltage 3.3 V (VDD_SPI_FORCE, TIEH, XPD: bits 0x%02" PRIx32
+               " of BLOCK0 word 2; PSRAM vendor %s)\n", missing, psramVendorName(psram));
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            err = efuseBurnBlock0Word2(missing);
+            if (err != ESP_OK) break;
+            uint32_t errs[5] = {};
+            for (int i = 0; i < 4 && err == ESP_OK; ++i) err = readReg(kEfuseRepeatErr0 + 4 * i, errs[i]);
+            if (err == ESP_OK) err = readReg(kEfuseRepeatErr4, errs[4]);
+            if (err == ESP_OK) err = readReg(kEfuseRdRepeat1, word2);
+            if (err != ESP_OK) break;
+            const bool repeatErr = errs[1] & kVddSpi33;   // word 2's repeat-check errors
+            printf("mainFlasher: efuse: after burn %d: word 2 0x%08" PRIx32 ", repeat errors %08" PRIx32 " %08" PRIx32
+                   " %08" PRIx32 " %08" PRIx32 " %08" PRIx32 "\n", attempt + 1, word2, errs[0], errs[1], errs[2],
+                   errs[3], errs[4]);
+            if ((word2 & kVddSpi33) == kVddSpi33 && !repeatErr) break;
+            err = ESP_ERR_INVALID_CRC;
+        }
+        printf("mainFlasher: efuse: %s\n", err == ESP_OK ? "burned (as read back in this session)" : "burn FAILED");
+        reported = true;
+    }
+    if (err != ESP_OK && !reported) printf("mainFlasher: efuse: %s\n", esp_err_to_name(err));
+    uartEnd();
+    resetMainUnchecked();   // it's in download mode: checked on the way in
+    return err;
+}
+}  // namespace
+
+esp_err_t flashVoltageEfuse(bool burn)
+{
+    bool forced = false;
+    esp_err_t err = efuseSession(burn, forced);
+    if (err != ESP_OK || !burn || forced) return err;
+    // Burned this session: the proof is a fresh look, from an EN reset into
+    // download mode again (the ROM reloads the eFuses at reset).
+    vTaskDelay(pdMS_TO_TICKS(300));
+    printf("mainFlasher: efuse: checking again after a reset\n");
+    err = efuseSession(false, forced);
+    if (err == ESP_OK && !forced) err = ESP_ERR_INVALID_CRC;
+    printf("mainFlasher: efuse: %s\n", err == ESP_OK ? "flash voltage forced to 3.3 V: confirmed after a reset"
+                                                   : "NOT confirmed after a reset");
+    return err;
 }
 
 esp_err_t flashImages(const Image *images, size_t count, bool reverify)

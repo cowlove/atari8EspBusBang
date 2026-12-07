@@ -47,6 +47,9 @@ nets (link, R/W regroup) and the firmware changes they need.
 
 ## The 2026-11-18 re-spin: main's pins, as on the DevKitC carrier
 
+**This is the board PCBWay built** (5 assembled, delivered 2026-12): its
+silkscreen reads `REV 6d0de9f6 2026-11-18`.
+
 Made from the board **as first ordered** (a2bb641^, the board behind the
 2026-11-13 Gerbers), before PCBWay finished that order. Main module only:
 
@@ -289,7 +292,7 @@ ESP_TXD/ESP_RXD are named from the target's side (the ESP-Prog's own RX
 reads ESP_TXD); the guide implies it rather than saying it, so check one
 connection the first time.
 
-**Power.** Pin 2 feeds the board's 5 V rail, ahead of the AMS1117s, so set
+**Power.** Pin 2 feeds the board's 5 V rail, ahead of the AP7361C regulators, so set
 the ESP-Prog's PROG PWR SEL to 5 V (at 3.3 V the regulators can't start the
 modules). With J6 fitted and the Atari on, the rail already has 5 V: don't
 also power it from the ESP-Prog (check the ESP-Prog schematic for how to
@@ -320,8 +323,9 @@ bench supply, with J6 open.
 - **The unattended test-farm machines** flash the main module only by OTA,
   over the link from the Sidecar, never serially.
 - **First flash of a new main module**, before it ever sees the Atari: burn
-  `VDD_SPI_FORCE` (IO45 is D7; `tools/efuse_check.sh` does it, and `boot.sh`
-  runs it, through J5 as through USB).
+  `VDD_SPI_FORCE` (IO45 is D7). Through the Sidecar: its console's
+  `flash main yes`, then `flash efuse yes` (`flash efuse` alone reports).
+  Through J5: `tools/efuse_check.sh -p <port>` (`boot.sh` runs it on `PORT`).
 
 ## Open questions before this could be built
 

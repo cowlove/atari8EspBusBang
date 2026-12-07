@@ -2870,6 +2870,8 @@ void flashUsage()
            "                                   /spiffs/main/partition-table.bin\n"
            "  flash check | flash selftest     the bus check now / prove it catches a clock on D0\n"
            "  flash download                   leave main in ROM download mode (\"reset\" to leave)\n"
+           "  flash efuse [yes]                main's flash-voltage eFuse (VDD_SPI forced to 3.3 V: GPIO45\n"
+           "                                   is D7); without yes, report only. Burning is permanent\n"
            "  -v: after all the writes, verify every image again (its file re-read, main's ROM\n"
            "      re-reading and hashing the flash): each is already checked as it's written\n"
            "  An image may be .gz (inflated as sent). Main's spiffs image: tools/flash_spiffs.sh\n"
@@ -2903,6 +2905,12 @@ void flashCommand(const char *rawArgs)
             printf("Sidecar: flash download: main's TXD0 on GPIO13 (pulled down) reads high %d/100: %s\n", highs,
                    highs > 90 ? "driven: connected" : highs == 0 ? "low: not connected, or held low" : "noisy");
         }
+        return;
+    }
+    if (n >= 1 && strcmp(what, "efuse") == 0) {
+        const bool burn = n >= 2 && strcmp(yes, "yes") == 0;
+        const esp_err_t err = mainFlasher::flashVoltageEfuse(burn);
+        printf("Sidecar: flash efuse: %s\n", err == ESP_OK ? "OK" : esp_err_to_name(err));
         return;
     }
     if (n >= 1 && strcmp(what, "selftest") == 0) {
