@@ -501,6 +501,17 @@ void handleSerialIO(PbiIocb *pbiRequest) {
         }
 #endif
         LOG(DRAM_STR("\n"));
+        // Halt latency since the last line (main.cpp, haltLatNote()): halts
+        // by how long the 6502 may have been held, and the longest.
+        if (haltLatMax.us >= 100) {
+            LOG(DRAM_STR("halts: held <20/<100/<300/<1000/>=1000 us %u/%u/%u/%u/%u; longest %u us (%u handling) at $%04x after core 0's %s %04x\n"),
+                (unsigned)haltLatBuckets[0], (unsigned)haltLatBuckets[1], (unsigned)haltLatBuckets[2],
+                (unsigned)haltLatBuckets[3], (unsigned)haltLatBuckets[4], (unsigned)haltLatMax.us,
+                (unsigned)haltLatMax.handledUs, (unsigned)haltLatMax.haltAddr, haltLatPhaseName(haltLatMax.phase),
+                (unsigned)haltLatMax.phaseAddr);
+        }
+        for (auto &b : haltLatBuckets) b = 0;
+        haltLatMax = HaltLatMax{};
 #if BMON_DELAY_LOG
         // -DBMON_DELAY_LOG=1: the bmon rings' delay profile, a line of its
         // own after the io: line. Since the last line: the high-water marks
@@ -1115,6 +1126,7 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
         pbiRequest->req = 0;
         bmonRdTail = bmonRdHead;   // the request's reads (the driver, the stack loop): none matter
         atariRam[stackLoop] = 0x60;   // RTS over the BCS
+        bmonRdLastDrain = XTHAL_GET_CCOUNT();   // the 6502 runs from here: a halt's latency counts from it
     } else { 
         bmonTail = bmonHead;
         bmonRdTail = bmonRdHead;

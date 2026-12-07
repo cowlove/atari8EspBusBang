@@ -1430,6 +1430,30 @@ static void sledCaptureReport() {
 }
 #endif
 
+// Halt latency (2026-12-07): a held 6502's A15 decays after ~1 ms (.1 and
+// .8), and a halt lasts until core 0 drains its write. At each halting
+// write: core 0's time away from the rings before it took that write (an
+// upper bound on how long the 6502 has been held), bucketed <20/<100/<300/<1000/>=1000
+// us, per io: interval and in all, and the longest with the phase core 0
+// was in (bmon.h's CORE0_PHASE()) and the halting write's address.
+DRAM_ATTR uint32_t haltLatAway = 0, haltLatBacklogEnd = 0;
+DRAM_ATTR uint16_t haltLatAwayAddr = 0;
+DRAM_ATTR uint8_t haltLatAwayPhase = 0;
+DRAM_ATTR uint32_t haltLatBuckets[5] = {}, haltLatTotal[5] = {};
+DRAM_ATTR HaltLatMax haltLatMax = {}, haltLatMaxAll = {};
+DRAM_ATTR uint32_t haltLatDrainAt = 0;
+IRAM_ATTR void haltLatNote(uint16_t haltAddr) {
+    const uint32_t handled = (XTHAL_GET_CCOUNT() - haltLatDrainAt) / 240U;   // the write's handling (mmuOnChange())
+    const uint32_t us = haltLatAway / 240U + handled;
+    const int b = us < 20 ? 0 : us < 100 ? 1 : us < 300 ? 2 : us < 1000 ? 3 : 4;
+    haltLatBuckets[b]++;
+    haltLatTotal[b]++;
+    if (us > haltLatMax.us)
+        haltLatMax = HaltLatMax{us, handled, haltLatAwayAddr, haltAddr, haltLatAwayPhase, (uint32_t)elapsedSec};
+    if (us > haltLatMaxAll.us)
+        haltLatMaxAll = haltLatMax;
+}
+
 IRAM_ATTR void resume6502() { 
     bmonTail = bmonHead;    
     // Release halt_ for two read cycles, not a blind 15 ticks: a halting
@@ -1936,6 +1960,19 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         }
         if (depth > bmonArraySz) bmonLaps++;
     }
+    // Core 0's time away from the rings, for the halt latency (haltLatNote()):
+    // since its last read drain (reads arrive nearly every cycle, the 6502
+    // held or not, and the loop drains them between writes), taken at the
+    // first entry that came in since then and shared by the whole backlog
+    // that came with it (entries before bHead); a backlog drop moves the
+    // tail past it.
+    if ((int)(bmonTail - haltLatBacklogEnd) >= 0) {
+        haltLatAway = now - bmonRdLastDrain;
+        haltLatAwayPhase = core0Phase;
+        haltLatAwayAddr = core0PhaseAddr;
+        haltLatBacklogEnd = bHead;
+    }
+    haltLatDrainAt = now;
     bmonWrLastDrain = now;
     if (depth > bmonArraySz) {
         // Lapped (writes lost): go on from the newest entries, short of the
@@ -2010,6 +2047,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
             if (config.haltAvailable) {
                 bmonTail = bmonHead;
                 haltCount++;
+                haltLatNote(addr);
 #if defined(TEST_WEDGE) && TEST_WEDGE > 0
                 // -DTEST_WEDGE=<n>: past n s, the first halting write is
                 // never resumed: the 6502 held on one read (halt_), a wedge
@@ -3328,6 +3366,11 @@ void IFLASH_ATTR threadFunc(void *) {
     fakeSioReport();
 #endif
     LOG("pbi_init_complete %d, halts %d, resume6502() timeouts %u\n", pbiROM[0x20], haltCount, resumeTimeouts);
+    LOG("halts: held <20/<100/<300/<1000/>=1000 us %u/%u/%u/%u/%u; longest %u us (%u handling) at $%04x after core 0's %s %04x, %u s\n",
+        (unsigned)haltLatTotal[0], (unsigned)haltLatTotal[1], (unsigned)haltLatTotal[2], (unsigned)haltLatTotal[3],
+        (unsigned)haltLatTotal[4], (unsigned)haltLatMaxAll.us, (unsigned)haltLatMaxAll.handledUs,
+        (unsigned)haltLatMaxAll.haltAddr, haltLatPhaseName(haltLatMaxAll.phase), (unsigned)haltLatMaxAll.phaseAddr,
+        (unsigned)haltLatMaxAll.sec);
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
     LOG("HALT_HOLD: %u holds of %u us (every %u halts past %u s), %u flips seen, %u ring laps\n",
         (unsigned)haltHolds, (unsigned)HALT_HOLD_US, (unsigned)HALT_HOLD_EVERY, (unsigned)HALT_HOLD_AFTER,
@@ -4264,6 +4307,23 @@ void setup() {
         pinMode(bus.data.pin + i, INPUT);
 #endif
     }
+#ifndef CSIM
+    // The address pads as the chip has them (2026-12-07: a held 6502's A15
+    // decays 1->0 after ~1 ms on .1 and .8; is a pull on it?): pull-up,
+    // pull-down, input, output enable, drive strength, IO_MUX function.
+    {
+        char line[400];
+        int k = 0;
+        for (int a = 0; a < 16; a++) {
+            const int g = addrBitPin(a);
+            gpio_io_config_t c = {};
+            gpio_get_io_config(static_cast<gpio_num_t>(g), &c);
+            k += snprintf(line + k, sizeof(line) - k, " A%d=G%d:%s%s%s%s/d%d/f%d", a, g, c.pu ? "U" : "", c.pd ? "D" : "",
+                          c.ie ? "i" : "-", c.oe ? "o" : "", (int)c.drv, (int)c.fun_sel);
+        }
+        LOG("address pads (U pull-up, D pull-down, i input, o output, d drive, f function):%s\n", line);
+    }
+#endif
     clearInterrupt();
     BUS_PROBE("before mmuInit()");
     mmuInit();

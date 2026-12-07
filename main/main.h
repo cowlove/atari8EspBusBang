@@ -209,6 +209,18 @@ IRAM_ATTR void enableBus();
 IRAM_ATTR void disableBus();
 void clearInterrupt();
 IRAM_ATTR void resume6502();
+// Halt latency (main.cpp, haltLatNote()): printed with the io: line (pbi.cpp).
+struct HaltLatMax { uint32_t us, handledUs; uint16_t phaseAddr, haltAddr; uint8_t phase; uint32_t sec; };
+IRAM_ATTR void haltLatNote(uint16_t haltAddr);
+extern uint32_t haltLatAway, haltLatBacklogEnd;
+extern uint16_t haltLatAwayAddr;
+extern uint8_t haltLatAwayPhase;
+extern uint32_t haltLatBuckets[5], haltLatTotal[5];
+extern HaltLatMax haltLatMax, haltLatMaxAll;
+static constexpr const char *haltLatPhaseName(uint8_t p) {
+    return p == 0 ? "loop" : p == 1 ? "write" : p == 2 ? "reads" : p == 3 ? "util" : p == 4 ? "key" : p == 5 ? "sec"
+         : p == 6 ? "irq" : p == 7 ? "pbi" : p == 8 ? "fakesio" : p == 9 ? "poll" : "?";
+}
 
 void putKey(char c);
 #ifndef BUS_ANALYZER
