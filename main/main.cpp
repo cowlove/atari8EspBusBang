@@ -1453,6 +1453,87 @@ IRAM_ATTR void resume6502() {
     wedgeRearm(bmonRdHead);   // the halted 6502's repeated reads don't count
 }
 
+#if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
+// -DHALT_HOLD_US=<us> (2026-12-07): every HALT_HOLD_EVERY-th halt (default
+// 1024), past HALT_HOLD_AFTER s (default 30), core 0 holds the 6502 halted
+// that long before resuming it, watching the read ring meanwhile. .8's
+// failures (three analyzer/ring catches, 2026-12-06/07) were a held address
+// changing late in a halt of ~1 ms: A15 1->0 on the halted 6502's own
+// cycles, right again after the release, the byte read at the wrong address
+// latched. Here: a histogram of the held reads' pages; a page p and p with
+// one of A12-A15 flipped, each seen 64+ times and only ever at one address
+// (the two one bit apart), together a quarter or more of the hold's reads
+// (the held 6502's are ~half: ANTIC's DMA the rest), all of p's before the
+// first of the other, is a flip, logged (LOGHOT; the exit report keeps the
+// last) with the reads held before it. csim's halt doesn't hold the 6502
+// that long (its code runs on, which looked like flips before the one-
+// address rule). A flip will usually crash the 6502 at the release (the
+// BRK trap).
+#ifndef HALT_HOLD_EVERY
+#define HALT_HOLD_EVERY 1024
+#endif
+#ifndef HALT_HOLD_AFTER
+#define HALT_HOLD_AFTER 30
+#endif
+DRAM_ATTR static uint16_t haltHoldCnt[256];
+DRAM_ATTR static uint32_t haltHoldFirst[256], haltHoldLast[256];
+DRAM_ATTR static uint16_t haltHoldAddr[256];   // the page's one address; 0xffff once it saw two
+DRAM_ATTR uint32_t haltHolds = 0, haltHoldFlips = 0, haltHoldLaps = 0;
+DRAM_ATTR static uint32_t haltHoldCountdown = HALT_HOLD_EVERY;
+DRAM_ATTR uint32_t haltHoldLastFlip[6] = {};   // hold, page, flipped page, reads before, counts
+
+static IRAM_ATTR __attribute__((noinline)) void haltHold() {
+    if (elapsedSec <= HALT_HOLD_AFTER || --haltHoldCountdown != 0)
+        return;
+    haltHoldCountdown = HALT_HOLD_EVERY;
+    haltHolds++;
+    for (int p = 0; p < 256; p++) haltHoldCnt[p] = 0;
+    const unsigned int start = bmonRdHead;
+    unsigned int scan = start;
+    const uint32_t t0 = XTHAL_GET_CCOUNT();
+    for (;;) {
+        const bool done = XTHAL_GET_CCOUNT() - t0 >= 240U * HALT_HOLD_US;
+        const unsigned int head = bmonRdHead;
+        if (head - scan > bmonRdArraySz - 64) {   // lapped: keep the newest
+            scan = head - (bmonRdArraySz - 64);
+            haltHoldLaps++;
+        }
+        for (; scan != head; scan++) {
+            const uint32_t r0 = bmonRdArray[scan & bmonRdArraySzMask].r0 >> bmonR0Shift;
+            const uint16_t a = r0ToAddr(r0);
+            const unsigned int p = a >> 8;
+            if (haltHoldCnt[p] == 0) { haltHoldFirst[p] = scan - start; haltHoldAddr[p] = a; }
+            else if (haltHoldAddr[p] != a) haltHoldAddr[p] = 0xffff;
+            if (haltHoldCnt[p] < 65535) haltHoldCnt[p]++;
+            haltHoldLast[p] = scan - start;
+        }
+        if (done) break;
+        loopNezDelay(240);   // ~1 us between passes (~2 reads)
+    }
+    const uint32_t total = scan - start;
+    for (int p = 0; p < 256; p++) {
+        if (haltHoldCnt[p] < 64) continue;
+        for (int k = 4; k < 8; k++) {
+            const int q = p ^ (1 << k);
+            if (haltHoldCnt[q] >= 64 && haltHoldLast[p] < haltHoldFirst[q]
+                && haltHoldAddr[p] != 0xffff && haltHoldAddr[q] == (haltHoldAddr[p] ^ (0x100U << k))
+                && 4U * (haltHoldCnt[p] + haltHoldCnt[q]) >= total) {
+                haltHoldFlips++;
+                haltHoldLastFlip[0] = haltHolds; haltHoldLastFlip[1] = haltHoldAddr[p];
+                haltHoldLastFlip[2] = haltHoldAddr[q];
+                haltHoldLastFlip[3] = haltHoldFirst[q]; haltHoldLastFlip[4] = haltHoldCnt[p];
+                haltHoldLastFlip[5] = haltHoldCnt[q];
+                LOGHOT("HALT_HOLD: hold %u (%u us): held $%04x -> $%04x (A%d %d->%d) after %u reads; %u + %u reads\n",
+                       (unsigned)haltHolds, (unsigned)HALT_HOLD_US, haltHoldAddr[p], haltHoldAddr[q], k + 8,
+                       (p >> k) & 1, (q >> k) & 1,
+                       (unsigned)haltHoldFirst[q], (unsigned)haltHoldCnt[p], (unsigned)haltHoldCnt[q]);
+                return;
+            }
+        }
+    }
+}
+#endif
+
 static DRAM_ATTR uint8_t savedCartBank = 0;
 static constexpr DRAM_ATTR int page01 = pageNr(0x100);
 static constexpr DRAM_ATTR int l1Block01 = page2L1Block(page01);
@@ -1923,6 +2004,9 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
                         atariRam[0x0223] = 0x05;
                     }
                 }
+#endif
+#if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
+                haltHold();
 #endif
                 resume6502();
             }
@@ -3212,6 +3296,15 @@ void IFLASH_ATTR threadFunc(void *) {
     fakeSioReport();
 #endif
     LOG("pbi_init_complete %d, halts %d, resume6502() timeouts %u\n", pbiROM[0x20], haltCount, resumeTimeouts);
+#if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
+    LOG("HALT_HOLD: %u holds of %u us (every %u halts past %u s), %u flips seen, %u ring laps\n",
+        (unsigned)haltHolds, (unsigned)HALT_HOLD_US, (unsigned)HALT_HOLD_EVERY, (unsigned)HALT_HOLD_AFTER,
+        (unsigned)haltHoldFlips, (unsigned)haltHoldLaps);
+    if (haltHoldFlips)
+        LOG("HALT_HOLD: the last flip: hold %u, held $%04x -> $%04x after %u reads (%u + %u reads)\n",
+            (unsigned)haltHoldLastFlip[0], (unsigned)haltHoldLastFlip[1], (unsigned)haltHoldLastFlip[2],
+            (unsigned)haltHoldLastFlip[3], (unsigned)haltHoldLastFlip[4], (unsigned)haltHoldLastFlip[5]);
+#endif
 #ifdef HAVE_REFRESH
     LOG("writes with refresh_ low: %u of %u%s\n", writesRefreshLow, bmonHead,
         writesRefreshLow ? " (refresh_ stuck low or miswired?)" : "");
