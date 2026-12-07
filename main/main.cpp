@@ -1431,27 +1431,110 @@ static void sledCaptureReport() {
 #endif
 
 // Halt latency (2026-12-07): a held 6502's A15 decays after ~1 ms (.1 and
-// .8), and a halt lasts until core 0 drains its write. At each halting
-// write: core 0's time away from the rings before it took that write (an
-// upper bound on how long the 6502 has been held), bucketed <20/<100/<300/<1000/>=1000
-// us, per io: interval and in all, and the longest with the phase core 0
-// was in (bmon.h's CORE0_PHASE()) and the halting write's address.
-DRAM_ATTR uint32_t haltLatAway = 0, haltLatBacklogEnd = 0;
-DRAM_ATTR uint16_t haltLatAwayAddr = 0;
-DRAM_ATTR uint8_t haltLatAwayPhase = 0;
+// .8), and a halt lasts until core 0 drains its write and resumes it. At
+// each halting write: an upper bound on how long the 6502 has been held
+// (below), bucketed <20/<100/<300/<1000/>=1000 us, per io: interval and in
+// all, and the longest with the phase core 0 was in while the write waited
+// (bmon.h's CORE0_PHASE()) and the halting write's address.
 DRAM_ATTR uint32_t haltLatBuckets[5] = {}, haltLatTotal[5] = {};
 DRAM_ATTR HaltLatMax haltLatMax = {}, haltLatMaxAll = {};
 DRAM_ATTR uint32_t haltLatDrainAt = 0;
-IRAM_ATTR void haltLatNote(uint16_t haltAddr) {
-    const uint32_t handled = (XTHAL_GET_CCOUNT() - haltLatDrainAt) / 240U;   // the write's handling (mmuOnChange())
-    const uint32_t us = haltLatAway / 240U + handled;
+// The bound (2026-12-07 evening; the backlog-wide "away" above missed a
+// >7 ms hold on .8 that the analyzer saw, RDY low through a whole 7.86 ms
+// capture): core 0 notes each time it looks at the write ring's head
+// (haltObserve(): every write drain, every read drain, the end of a PBI
+// request, every backlog drop) and, when the head has moved, keeps the old
+// head and the last time it saw it. An entry at index i arrived after the
+// newest such record with head <= i: the halt lasted at most from then to
+// the resume. The record also keeps core 0's phase when it first saw the
+// new head: what it had been doing while the entry waited unseen.
+struct HaltObs { uint32_t head, lastSeen; uint16_t phaseAddr; uint8_t phase; };
+static constexpr int kHaltObs = 32;
+DRAM_ATTR static HaltObs haltObs[kHaltObs];
+DRAM_ATTR static uint32_t haltObsN = 0, haltObsHead = 0, haltObsSeen = 0;
+IRAM_ATTR void haltObserve(uint32_t head, uint32_t now) {
+    if (head != haltObsHead) {
+        haltObs[haltObsN++ % kHaltObs] = HaltObs{haltObsHead, haltObsSeen, core0PhaseAddr, core0Phase};
+        haltObsHead = head;
+    }
+    haltObsSeen = now;
+}
+// Halts held over kHaltLongUs: the first kHaltLongLogs a run logged after
+// the resume (haltLongReport()), the last kept for the exit report.
+static constexpr uint32_t kHaltLongUs = 2000;
+static constexpr int kHaltLongLogs = 16;
+struct HaltLong { uint32_t us, unseenUs, handledUs, sec; uint16_t haltAddr, phaseAddr; uint8_t phase; bool approx; };
+DRAM_ATTR uint32_t haltLongCount = 0;
+DRAM_ATTR HaltLong haltLongLast = {};
+DRAM_ATTR static bool haltLongPending = false;
+IRAM_ATTR void haltLatNote(uint16_t haltAddr, uint32_t haltIdx) {
+    const uint32_t now = XTHAL_GET_CCOUNT();
+    const uint32_t handled = (now - haltLatDrainAt) / 240U;   // the write's handling (mmuOnChange())
+    // The newest record whose head didn't include the halting write yet.
+    const HaltObs *r = nullptr;
+    const uint32_t n = haltObsN < kHaltObs ? haltObsN : kHaltObs;
+    for (uint32_t k = 1; k <= n; k++) {
+        const HaltObs &o = haltObs[(haltObsN - k) % kHaltObs];
+        if ((int)(haltIdx - o.head) >= 0) { r = &o; break; }
+    }
+    const bool approx = r == nullptr;   // older than the history: at least this
+    if (approx) r = &haltObs[(haltObsN - n) % kHaltObs];
+    const uint32_t us = (now - r->lastSeen) / 240U;
+    const uint32_t unseen = us > handled ? us - handled : 0;
     const int b = us < 20 ? 0 : us < 100 ? 1 : us < 300 ? 2 : us < 1000 ? 3 : 4;
     haltLatBuckets[b]++;
     haltLatTotal[b]++;
     if (us > haltLatMax.us)
-        haltLatMax = HaltLatMax{us, handled, haltLatAwayAddr, haltAddr, haltLatAwayPhase, (uint32_t)elapsedSec};
+        haltLatMax = HaltLatMax{us, handled, r->phaseAddr, haltAddr, r->phase, (uint32_t)elapsedSec};
     if (us > haltLatMaxAll.us)
         haltLatMaxAll = haltLatMax;
+    if (us >= kHaltLongUs) {
+        haltLongCount++;
+        haltLongLast = HaltLong{us, unseen, handled, (uint32_t)elapsedSec, haltAddr, r->phaseAddr, r->phase, approx};
+        if (haltLongCount <= kHaltLongLogs) haltLongPending = true;
+    }
+}
+static IRAM_ATTR __attribute__((noinline)) void haltLongReport() {
+    haltLongPending = false;
+    const HaltLong &h = haltLongLast;
+    LOGHOT("HALT_LONG: %u: halt at $%04x held up to %s%u us: unseen %u us (core 0 then in %s %04x), handled %u us (%u s)\n",
+           (unsigned)haltLongCount, h.haltAddr, h.approx ? ">=" : "", (unsigned)h.us, (unsigned)h.unseenUs,
+           haltLatPhaseName(h.phase), h.phaseAddr, (unsigned)h.handledUs, (unsigned)h.sec);
+}
+
+// Backlog drops (2026-12-07): every place that discards the write backlog
+// (bmonTail = bmonHead) goes through here, which counts the halting writes
+// ($D3xx: PORTB's page) among what it discards. A halting write dropped
+// leaves the 6502 held with nobody to resume it, or resumed with its PORTB
+// change never applied. The first kHaltLongLogs a run are logged from
+// core0_utilityTasks(); the totals and the last in the exit report.
+static constexpr const char *kDropSiteNames[] = {"resume", "halt", "pbi caller", "pbi end", "stack wait",
+                                                 "pbi no-wait", "pbi sidecar"};
+DRAM_ATTR uint32_t haltDropCount = 0, haltDropBySite[7] = {};
+struct HaltDrop { uint16_t addr; uint8_t site; uint32_t n, sec; };
+DRAM_ATTR HaltDrop haltDropLast = {};
+DRAM_ATTR static bool haltDropPending = false;
+IRAM_ATTR void bmonDropWrites(uint8_t site) {
+    const unsigned int head = bmonHead;
+    const unsigned int n = head - bmonTail;
+    for (unsigned int i = bmonTail, k = 0; i != head && k < 64; i++, k++) {
+        const uint16_t a = r0ToAddr(bmonArray[i & bmonArraySzMask].r0 >> bmonR0Shift);
+        if (pageNr(a) == pageNr_d301) {
+            haltDropCount++;
+            haltDropBySite[site]++;
+            haltDropLast = HaltDrop{a, site, n, (uint32_t)elapsedSec};
+            if (haltDropCount <= kHaltLongLogs) haltDropPending = true;
+            break;
+        }
+    }
+    bmonTail = head;
+    haltObserve(head, XTHAL_GET_CCOUNT());
+}
+IRAM_ATTR void haltDropReport() {
+    haltDropPending = false;
+    const HaltDrop &d = haltDropLast;
+    LOGHOT("HALT_DROP: %u: halting write $%04x dropped with a backlog of %u at %s (%u s)\n", (unsigned)haltDropCount,
+           d.addr, (unsigned)d.n, kDropSiteNames[d.site], (unsigned)d.sec);
 }
 
 // Writes queued after a halting write (2026-12-07): the halting branch drops
@@ -1492,7 +1575,7 @@ static IRAM_ATTR __attribute__((noinline)) void haltRunOnReport() {
 }
 
 IRAM_ATTR void resume6502() { 
-    bmonTail = bmonHead;    
+    bmonDropWrites(kDropResume);
     // Release halt_ for two read cycles, not a blind 15 ticks: a halting
     // write inside the old window lost its halt (the resume-halt race).
     // Core 1 applies pinReleaseMask at each cycle's P1; the read ring's
@@ -2053,19 +2136,8 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         }
         if (depth > bmonArraySz) bmonLaps++;
     }
-    // Core 0's time away from the rings, for the halt latency (haltLatNote()):
-    // since its last read drain (reads arrive nearly every cycle, the 6502
-    // held or not, and the loop drains them between writes), taken at the
-    // first entry that came in since then and shared by the whole backlog
-    // that came with it (entries before bHead); a backlog drop moves the
-    // tail past it.
-    if ((int)(bmonTail - haltLatBacklogEnd) >= 0) {
-        haltLatAway = now - bmonRdLastDrain;
-        haltLatAwayPhase = core0Phase;
-        haltLatAwayAddr = core0PhaseAddr;
-        haltLatBacklogEnd = bHead;
-    }
-    haltLatDrainAt = now;
+    haltLatDrainAt = now;   // the halt latency's "handled" counts from here
+    haltObserve(bHead, now);
     bmonWrLastDrain = now;
     if (depth > bmonArraySz) {
         // Lapped (writes lost): go on from the newest entries, short of the
@@ -2098,10 +2170,10 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         if ((lastWrite & _0xff00) == _0xd500 && atariCart.accessD500(lastWrite)) {
         } else if (lastWrite == _0xd830 && pbiRequest[0].req != 0) {
             handlePbiRequestHot(&pbiRequest[0]);
-            bmonTail = bmonHead;
+            bmonDropWrites(kDropPbiCaller);
         } else if (lastWrite == _0xd840 && pbiRequest[1].req != 0) {
             handlePbiRequestHot(&pbiRequest[1]);
-            bmonTail = bmonHead;
+            bmonDropWrites(kDropPbiCaller);
         }
 #define RTIME8_CLOCK
 #ifdef RTIME8_CLOCK
@@ -2146,9 +2218,10 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
             // ~50 ms late), $D301/$D1FF writes (2026-11-29, .4).
             if (config.haltAvailable) {
                 haltRunOnCheck(addr);
-                bmonTail = bmonHead;
+                const uint32_t haltIdx = bmonTail - 1;   // this write's entry
+                bmonDropWrites(kDropHalt);
                 haltCount++;
-                haltLatNote(addr);
+                haltLatNote(addr, haltIdx);
 #if defined(TEST_WEDGE) && TEST_WEDGE > 0
                 // -DTEST_WEDGE=<n>: past n s, the first halting write is
                 // never resumed: the 6502 held on one read (halt_), a wedge
@@ -2181,6 +2254,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
 #endif
                 resume6502();
                 if (haltRunOnPending) haltRunOnReport();
+                if (haltLongPending) haltLongReport();
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
                 if (haltHoldRunOnPending) haltHoldRunOnReport();
 #endif
@@ -2322,6 +2396,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonReads() {
         }
         if (depth > bmonRdDrainSz) bmonRdLaps++;   // reads skipped: fine (see bmon.h)
         bmonRdLastDrain = now;
+        haltObserve(bmonHead, now);   // the halt latency's bound: a look at the write ring's head too
     }
     // No CORE0_PHASE() here: a read drain is short (bmonRdBatch reads), and
     // with the rings alternating it runs between a write's handling and
@@ -2509,6 +2584,7 @@ static inline __attribute__((always_inline)) IRAM_ATTR bool core0_utilityTasks()
     for (int n = 0; n <= bmonArraySzMask && bmonHead != bmonTail; ++n)
         core0_onBmonChange();
     CORE0_PHASE(PH_UTIL, 0);
+    if (haltDropPending) haltDropReport();
     if (bmonHead == bmonTail) {
         PbiIocb *pbiRequest = (PbiIocb *)&pbiROM[0x30];
         if (pbiRequest[0].req != 0) {
@@ -2984,6 +3060,7 @@ CORE0_HOTSPOTS_ATTR void core0Loop() {
 #endif
 
     bmonTail = bmonHead;
+    haltObserve(bmonHead, XTHAL_GET_CCOUNT());   // the halt latency's bound starts here
     wedgeRearm(bmonRdHead);
 #ifdef FAKE_SIO
     // Short bmon passes for the fake 6502 (core0_fakeSioTick()); the utility
@@ -3476,6 +3553,19 @@ void IFLASH_ATTR threadFunc(void *) {
         (unsigned)haltLatTotal[4], (unsigned)haltLatMaxAll.us, (unsigned)haltLatMaxAll.handledUs,
         (unsigned)haltLatMaxAll.haltAddr, haltLatPhaseName(haltLatMaxAll.phase), (unsigned)haltLatMaxAll.phaseAddr,
         (unsigned)haltLatMaxAll.sec);
+    LOG("HALT_LONG: %u halts held %u us or more\n", (unsigned)haltLongCount, (unsigned)kHaltLongUs);
+    if (haltLongCount)
+        LOG("HALT_LONG: the last: halt at $%04x held up to %s%u us: unseen %u us (core 0 then in %s %04x), handled %u us (%u s)\n",
+            haltLongLast.haltAddr, haltLongLast.approx ? ">=" : "", (unsigned)haltLongLast.us,
+            (unsigned)haltLongLast.unseenUs, haltLatPhaseName(haltLongLast.phase), haltLongLast.phaseAddr,
+            (unsigned)haltLongLast.handledUs, (unsigned)haltLongLast.sec);
+    LOG("HALT_DROP: %u halting writes dropped with a backlog (resume %u, halt %u, pbi caller %u, pbi end %u, "
+        "stack wait %u, pbi no-wait %u, pbi sidecar %u)\n", (unsigned)haltDropCount, (unsigned)haltDropBySite[0],
+        (unsigned)haltDropBySite[1], (unsigned)haltDropBySite[2], (unsigned)haltDropBySite[3],
+        (unsigned)haltDropBySite[4], (unsigned)haltDropBySite[5], (unsigned)haltDropBySite[6]);
+    if (haltDropCount)
+        LOG("HALT_DROP: the last: halting write $%04x dropped with a backlog of %u at %s (%u s)\n",
+            haltDropLast.addr, (unsigned)haltDropLast.n, kDropSiteNames[haltDropLast.site], (unsigned)haltDropLast.sec);
     LOG("HALT_RUNON: %u halts with writes after the halting write (%u writes; %u RMW second writes not counted)\n",
         (unsigned)haltRunOnHalts, (unsigned)haltRunOnWrites, (unsigned)haltRunOnSameAddr);
     if (haltRunOnHalts)

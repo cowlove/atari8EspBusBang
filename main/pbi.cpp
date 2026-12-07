@@ -1044,6 +1044,7 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
         // PROFILE_MODE=GPIO: sample the live bus right after the Sidecar
         // call, still before the 6502 is released (req is still set).
         PROFILE_BUS();
+        bmonDropWrites(kDropPbiSidecar);   // the driver's polling: no writes expected
         pbiRequest->req = 0;
         return;
     }
@@ -1079,13 +1080,12 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
         pbiRequest->result |= RES_FLAG_MONITOR;
     }
 #endif
-    bmonTail = bmonHead;
 #ifdef HALT_6502
     busyWait6502Ticks(100);
     resume6502();
     busyWait6502Ticks(5);
 #endif
-    bmonTail = bmonHead;
+    bmonDropWrites(kDropPbiEnd);
     if ((pbiRequest->req & REQ_FLAG_STACKWAIT) != 0) {
         // The 6502 is in the stack program (SAFE_WAIT, pbirom.asm): the
         // request was its store at $0100. It spins on a BCS (D5-proof bytes)
@@ -1104,7 +1104,7 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
         bmonRdTail = bmonRdHead;
         while (seen < kStackLoopReads) {
             CSIM_HOOK();
-            bmonTail = bmonHead;   // writes: none expected, none matter
+            bmonDropWrites(kDropStackWait);   // writes: none expected (counted if halting)
             // Warning: this is a core0 ifetch hotspot, with a hand-tuned loop delay.
 #pragma GCC unroll 8
             for (int poll = 0; poll < 8 && bmonRdHead == bmonRdTail; ++poll) {
@@ -1121,14 +1121,15 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
                 return; // main loop will exit
             }
         }
-        bmonTail = bmonHead;
+        bmonDropWrites(kDropStackWait);
 #endif
         pbiRequest->req = 0;
         bmonRdTail = bmonRdHead;   // the request's reads (the driver, the stack loop): none matter
         atariRam[stackLoop] = 0x60;   // RTS over the BCS
-        bmonRdLastDrain = XTHAL_GET_CCOUNT();   // the 6502 runs from here: a halt's latency counts from it
+        bmonRdLastDrain = XTHAL_GET_CCOUNT();
+        haltObserve(bmonHead, bmonRdLastDrain);   // the 6502 runs from here: a halt's latency counts from it
     } else { 
-        bmonTail = bmonHead;
+        bmonDropWrites(kDropPbiNoWait);
         bmonRdTail = bmonRdHead;
         pbiRequest->req = 0;
     }

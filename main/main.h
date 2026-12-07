@@ -211,10 +211,12 @@ void clearInterrupt();
 IRAM_ATTR void resume6502();
 // Halt latency (main.cpp, haltLatNote()): printed with the io: line (pbi.cpp).
 struct HaltLatMax { uint32_t us, handledUs; uint16_t phaseAddr, haltAddr; uint8_t phase; uint32_t sec; };
-IRAM_ATTR void haltLatNote(uint16_t haltAddr);
-extern uint32_t haltLatAway, haltLatBacklogEnd;
-extern uint16_t haltLatAwayAddr;
-extern uint8_t haltLatAwayPhase;
+IRAM_ATTR void haltLatNote(uint16_t haltAddr, uint32_t haltIdx);
+IRAM_ATTR void haltObserve(uint32_t head, uint32_t now);
+// Backlog drops: bmonTail = bmonHead, counting halting writes discarded
+// (main.cpp); the site for the report.
+enum : uint8_t { kDropResume, kDropHalt, kDropPbiCaller, kDropPbiEnd, kDropStackWait, kDropPbiNoWait, kDropPbiSidecar };
+IRAM_ATTR void bmonDropWrites(uint8_t site);
 extern uint32_t haltLatBuckets[5], haltLatTotal[5];
 extern HaltLatMax haltLatMax, haltLatMaxAll;
 static constexpr const char *haltLatPhaseName(uint8_t p) {
