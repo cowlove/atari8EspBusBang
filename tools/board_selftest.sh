@@ -23,8 +23,8 @@ cd "$(dirname "$0")/.."
 [[ -f tools/config ]] && . tools/config
 mode=1
 if [[ "${1:-}" == -m ]]; then mode="$2"; shift 2; fi
-: "${BUSA_J3:?BUSA_J3 (the adapter's J3 analyzer board, by-id) in tools/config}"
-: "${BUSA_J4:?BUSA_J4 (the J4 board) in tools/config}"
+: "${BUSA_J3:?BUSA_J3, the J3 analyzer board by-id, in tools/config}"
+: "${BUSA_J4:?BUSA_J4, the J4 analyzer board by-id, in tools/config}"
 out=traces/selftest/st
 mkdir -p traces/selftest
 la_log="$(mktemp)"
