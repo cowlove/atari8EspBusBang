@@ -110,15 +110,50 @@ class Console:
         os.execvp("cat", ["cat", self.port])
 
 
+# The Sidecar's start ends "Sidecar: ready; main released from reset" and
+# then, on its main task, releases main's EN and 100 ms later sets main's IO0
+# (GPIO9) back to an input: a flash command in that window loses its
+# download-mode strap (IO0 let go early) and main's ROM never answers. So:
+# that line, then a few seconds' quiet.
+SETTLE_S = 3
+READY_WAIT_S = 30
+
+
+def settle(con):
+    if con.wait(r"^Sidecar: ready; main released from reset", READY_WAIT_S):
+        con.say(f"BRINGUP: the Sidecar is up; {SETTLE_S} s for it to settle")
+    else:
+        con.say(f"BRINGUP: no \"Sidecar: ready\" in {READY_WAIT_S} s (it was up already?); going on")
+    deadline = time.monotonic() + SETTLE_S
+    while time.monotonic() < deadline:
+        con.pump(deadline - time.monotonic())
+
+
+def step(con, cmd, result_ere, seconds):
+    """A flash command; once more if main's ROM didn't answer (the
+    download-mode entry lost to something else on EN/IO0)."""
+    for attempt in range(2):
+        m, seen = con.command(cmd, result_ere, seconds)
+        if m and m.group(1) == "OK":
+            return m, seen
+        if attempt == 0 and any("no answer from the main board's ROM" in l for l in seen):
+            con.say(f"BRINGUP: {cmd}: main's ROM didn't answer; once more")
+            time.sleep(1)
+            continue
+        return m, seen
+    return m, seen
+
+
 def bringup(con, erase):
+    settle(con)
     if erase:
         con.say("BRINGUP: flash erase yes (all of main's flash, verified blank)")
-        m, _ = con.command("flash erase yes", r"^Sidecar: flash erase: (.*)", TIMEOUT_ERASE)
+        m, _ = step(con, "flash erase yes", r"^Sidecar: flash erase: (.*)", TIMEOUT_ERASE)
         if not m or m.group(1) != "OK":
             return "flash erase: " + (m.group(1) if m else "no result")
 
     con.say("BRINGUP: flash efuse (report)")
-    m, seen = con.command("flash efuse", r"^Sidecar: flash efuse: (.*)", TIMEOUT_EFUSE)
+    m, seen = step(con, "flash efuse", r"^Sidecar: flash efuse: (.*)", TIMEOUT_EFUSE)
     if not m or m.group(1) != "OK":
         return "flash efuse: " + (m.group(1) if m else "no result")
     text = "\n".join(seen)
@@ -126,7 +161,7 @@ def bringup(con, erase):
         con.say("BRINGUP: main's flash voltage is already forced to 3.3 V: nothing to burn")
     elif "flash voltage NOT forced" in text:
         con.say("BRINGUP: flash efuse yes (VDD_SPI forced to 3.3 V: permanent)")
-        m, seen = con.command("flash efuse yes", r"^Sidecar: flash efuse: (.*)", TIMEOUT_EFUSE)
+        m, seen = step(con, "flash efuse yes", r"^Sidecar: flash efuse: (.*)", TIMEOUT_EFUSE)
         if not m or m.group(1) != "OK":
             return "flash efuse yes: " + (m.group(1) if m else "no result")
         if not any("confirmed after a reset" in l for l in seen):
@@ -135,7 +170,7 @@ def bringup(con, erase):
         return "flash efuse: neither burned nor burnable (see its report above)"
 
     con.say("BRINGUP: flash main yes (main's bootloader, partition table, otadata and app as staged)")
-    m, _ = con.command("flash main yes", r"^Sidecar: flash: (.*)", TIMEOUT_FLASH)
+    m, _ = step(con, "flash main yes", r"^Sidecar: flash: (.*)", TIMEOUT_FLASH)
     if not m or m.group(1) != "OK":
         return "flash main: " + (m.group(1) if m else "no result")
     con.say("BRINGUP_DONE: main flashed; it boots now")
