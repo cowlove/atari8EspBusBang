@@ -1454,6 +1454,43 @@ IRAM_ATTR void haltLatNote(uint16_t haltAddr) {
         haltLatMaxAll = haltLatMax;
 }
 
+// Writes queued after a halting write (2026-12-07): the halting branch drops
+// the write backlog (bmonTail = bmonHead), safe only if the 6502 was held
+// at that write and nothing followed it. A write that did (the halt not
+// holding: the resume-halt race, a PORTB write lost) is counted; the first
+// kHaltRunOnLogs per run are logged after the resume (LOGHOT: halting write,
+// writes after it, the first three of them), the last kept for the exit
+// report. An RMW's second write (same address) or pushes right after a
+// halting stack write (HALT_STRESS) are expected: RDY doesn't stop writes.
+static constexpr int kHaltRunOnLogs = 16;
+struct HaltRunOn { uint16_t haltAddr, w[3]; uint32_t n, sec; };
+DRAM_ATTR uint32_t haltRunOnHalts = 0, haltRunOnWrites = 0, haltRunOnSameAddr = 0;
+DRAM_ATTR HaltRunOn haltRunOnLast = {};
+DRAM_ATTR static bool haltRunOnPending = false;
+static IRAM_ATTR inline uint16_t bmonWrAddrAt(unsigned int i) {
+    return r0ToAddr(bmonArray[i & bmonArraySzMask].r0 >> bmonR0Shift);
+}
+// At the halting write, before the drop (bmonTail is past the halting write).
+static IRAM_ATTR inline void haltRunOnCheck(uint16_t haltAddr) {
+    const unsigned int head = bmonHead;
+    const unsigned int n = head - bmonTail;
+    if (n == 0) return;
+    const uint16_t w0 = bmonWrAddrAt(bmonTail);
+    if (n == 1 && w0 == haltAddr) { haltRunOnSameAddr++; return; }   // an RMW's second write
+    haltRunOnHalts++;
+    haltRunOnWrites += n;
+    haltRunOnLast = HaltRunOn{haltAddr, {w0, n > 1 ? bmonWrAddrAt(bmonTail + 1) : (uint16_t)0,
+                              n > 2 ? bmonWrAddrAt(bmonTail + 2) : (uint16_t)0}, n, (uint32_t)elapsedSec};
+    if (haltRunOnHalts <= kHaltRunOnLogs) haltRunOnPending = true;
+}
+// After the resume (a LOGHOT mustn't lengthen the halt).
+static IRAM_ATTR __attribute__((noinline)) void haltRunOnReport() {
+    haltRunOnPending = false;
+    const HaltRunOn &r = haltRunOnLast;
+    LOGHOT("HALT_RUNON: %u: halting write $%04x then %u writes: $%04x $%04x $%04x (%u s)\n",
+           (unsigned)haltRunOnHalts, r.haltAddr, (unsigned)r.n, r.w[0], r.w[1], r.w[2], (unsigned)r.sec);
+}
+
 IRAM_ATTR void resume6502() { 
     bmonTail = bmonHead;    
     // Release halt_ for two read cycles, not a blind 15 ticks: a halting
@@ -1541,8 +1578,21 @@ DRAM_ATTR uint32_t haltHolds = 0, haltHoldFlips = 0, haltHoldLaps = 0, haltHoldS
 DRAM_ATTR uint32_t haltHoldByNibble[17] = {};   // held address's top hex digit; [16] none found
 DRAM_ATTR static uint32_t haltHoldCountdown = HALT_HOLD_EVERY;
 DRAM_ATTR uint32_t haltHoldLastFlip[6] = {};   // hold, held address, flipped address, reads before, counts
+// A hold that saw writes: the halting write, the held address, the first
+// write's address and when it was seen (us into the hold), the last read
+// before it was seen, the writes in all. The first kHaltRunOnLogs logged
+// after the resume; the last kept for the exit report.
+struct HaltHoldRunOnRec { uint16_t haltAddr, heldAddr, firstWrite, readBefore; uint32_t us, n, hold; };
+DRAM_ATTR HaltHoldRunOnRec haltHoldRunOnLast = {};
+DRAM_ATTR static bool haltHoldRunOnPending = false;
+static IRAM_ATTR __attribute__((noinline)) void haltHoldRunOnReport() {
+    haltHoldRunOnPending = false;
+    const HaltHoldRunOnRec &r = haltHoldRunOnLast;
+    LOGHOT("HALT_HOLD: hold %u saw %u writes: halting write $%04x, held $%04x, first write $%04x at %u us after read $%04x\n",
+           (unsigned)r.hold, (unsigned)r.n, r.haltAddr, r.heldAddr, r.firstWrite, (unsigned)r.us, r.readBefore);
+}
 
-static IRAM_ATTR __attribute__((noinline)) void haltHold() {
+static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
     if (elapsedSec <= HALT_HOLD_AFTER || --haltHoldCountdown != 0)
         return;
     haltHoldCountdown = HALT_HOLD_EVERY;
@@ -1552,9 +1602,18 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold() {
     unsigned int scan = start;
     const uint32_t t0 = XTHAL_GET_CCOUNT();
     bool decided = false;
+    uint16_t heldAddr = 0, firstWrite = 0, readBefore = 0;
+    uint32_t firstWriteUs = 0;
+    bool sawWrite = false;
     for (;;) {
         const bool done = XTHAL_GET_CCOUNT() - t0 >= 240U * HALT_HOLD_US;
         const unsigned int head = bmonRdHead;
+        if (!sawWrite && bmonHead != wrStart) {
+            sawWrite = true;
+            firstWriteUs = (XTHAL_GET_CCOUNT() - t0) / 240U;
+            firstWrite = bmonWrAddrAt(wrStart);
+            readBefore = r0ToAddr(bmonRdArray[(head - 1) & bmonRdArraySzMask].r0 >> bmonR0Shift);
+        }
         if (head - scan > bmonRdArraySz - 64) {   // lapped: keep the newest
             scan = head - (bmonRdArraySz - 64);
             haltHoldLaps++;
@@ -1583,12 +1642,17 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold() {
                 return;
             }
             haltHolds++;
+            heldAddr = found ? best->addr : 0;
         }
         if (done) break;
         loopNezDelay(240);   // ~1 us between passes (~2 reads)
     }
-    if (bmonHead != wrStart)
+    if (sawWrite) {
         haltHoldRunOn++;
+        haltHoldRunOnLast = HaltHoldRunOnRec{haltAddr, heldAddr, firstWrite, readBefore, firstWriteUs,
+                                             bmonHead - wrStart, haltHolds};
+        if (haltHoldRunOn <= kHaltRunOnLogs) haltHoldRunOnPending = true;
+    }
     // A flip: the commonest address and another one bit apart (any of
     // A0-A15), each 64+ reads, together a quarter or more of the hold's
     // reads (ANTIC's blank-character fetches repeat one address a scanline,
@@ -2074,6 +2138,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
             // PBI request triggers (caught only by core0Loop()'s poll,
             // ~50 ms late), $D301/$D1FF writes (2026-11-29, .4).
             if (config.haltAvailable) {
+                haltRunOnCheck(addr);
                 bmonTail = bmonHead;
                 haltCount++;
                 haltLatNote(addr);
@@ -2105,9 +2170,13 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
                 }
 #endif
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
-                haltHold();
+                haltHold(addr);
 #endif
                 resume6502();
+                if (haltRunOnPending) haltRunOnReport();
+#if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
+                if (haltHoldRunOnPending) haltHoldRunOnReport();
+#endif
             }
         }
 #if A8BB_SLED && defined(SLED_CAPTURE) && SLED_CAPTURE
@@ -3400,6 +3469,12 @@ void IFLASH_ATTR threadFunc(void *) {
         (unsigned)haltLatTotal[4], (unsigned)haltLatMaxAll.us, (unsigned)haltLatMaxAll.handledUs,
         (unsigned)haltLatMaxAll.haltAddr, haltLatPhaseName(haltLatMaxAll.phase), (unsigned)haltLatMaxAll.phaseAddr,
         (unsigned)haltLatMaxAll.sec);
+    LOG("HALT_RUNON: %u halts with writes after the halting write (%u writes; %u RMW second writes not counted)\n",
+        (unsigned)haltRunOnHalts, (unsigned)haltRunOnWrites, (unsigned)haltRunOnSameAddr);
+    if (haltRunOnHalts)
+        LOG("HALT_RUNON: the last: halting write $%04x then %u writes: $%04x $%04x $%04x (%u s)\n",
+            haltRunOnLast.haltAddr, (unsigned)haltRunOnLast.n, haltRunOnLast.w[0], haltRunOnLast.w[1],
+            haltRunOnLast.w[2], (unsigned)haltRunOnLast.sec);
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
     LOG("HALT_HOLD: %u holds of %u us (every %u halts past %u s), %u flips seen, %u ring laps\n",
         (unsigned)haltHolds, (unsigned)HALT_HOLD_US, (unsigned)HALT_HOLD_EVERY, (unsigned)HALT_HOLD_AFTER,
@@ -3413,6 +3488,11 @@ void IFLASH_ATTR threadFunc(void *) {
         (unsigned)haltHoldByNibble[9], (unsigned)haltHoldByNibble[10], (unsigned)haltHoldByNibble[11],
         (unsigned)haltHoldByNibble[12], (unsigned)haltHoldByNibble[13], (unsigned)haltHoldByNibble[14],
         (unsigned)haltHoldByNibble[15], (unsigned)haltHoldByNibble[16]);
+    if (haltHoldRunOn)
+        LOG("HALT_HOLD: the last hold with writes: hold %u, %u writes: halting write $%04x, held $%04x, first write $%04x at %u us after read $%04x\n",
+            (unsigned)haltHoldRunOnLast.hold, (unsigned)haltHoldRunOnLast.n, haltHoldRunOnLast.haltAddr,
+            haltHoldRunOnLast.heldAddr, haltHoldRunOnLast.firstWrite, (unsigned)haltHoldRunOnLast.us,
+            haltHoldRunOnLast.readBefore);
     if (haltHoldFlips)
         LOG("HALT_HOLD: the last flip: hold %u, held $%04x -> $%04x after %u reads (%u + %u reads)\n",
             (unsigned)haltHoldLastFlip[0], (unsigned)haltHoldLastFlip[1], (unsigned)haltHoldLastFlip[2],
