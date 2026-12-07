@@ -2872,6 +2872,8 @@ void flashUsage()
            "  flash download                   leave main in ROM download mode (\"reset\" to leave)\n"
            "  flash efuse [yes]                main's flash-voltage eFuse (VDD_SPI forced to 3.3 V: GPIO45\n"
            "                                   is D7); without yes, report only. Burning is permanent\n"
+           "  flash erase yes                  erase ALL of main's flash (as from the factory; not its\n"
+           "                                   eFuses), verified blank; main then has nothing to boot\n"
            "  -v: after all the writes, verify every image again (its file re-read, main's ROM\n"
            "      re-reading and hashing the flash): each is already checked as it's written\n"
            "  An image may be .gz (inflated as sent). Main's spiffs image: tools/flash_spiffs.sh\n"
@@ -2911,6 +2913,15 @@ void flashCommand(const char *rawArgs)
         const bool burn = n >= 2 && strcmp(yes, "yes") == 0;
         const esp_err_t err = mainFlasher::flashVoltageEfuse(burn);
         printf("Sidecar: flash efuse: %s\n", err == ESP_OK ? "OK" : esp_err_to_name(err));
+        return;
+    }
+    if (n >= 1 && strcmp(what, "erase") == 0) {
+        if (n < 2 || strcmp(yes, "yes") != 0) {
+            printf("Sidecar: flash erase: erases ALL of main's flash; \"flash erase yes\" to do it\n");
+            return;
+        }
+        const esp_err_t err = mainFlasher::eraseAll();
+        printf("Sidecar: flash erase: %s\n", err == ESP_OK ? "OK" : esp_err_to_name(err));
         return;
     }
     if (n >= 1 && strcmp(what, "selftest") == 0) {

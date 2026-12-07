@@ -79,5 +79,12 @@ esp_err_t flashImages(const Image *images, size_t count, bool reverify = false);
 // burned: ESP_OK, nothing written. Permanent. Resets main into its firmware.
 esp_err_t flashVoltageEfuse(bool burn);
 
+// Erase all of main's flash (8 MB) in download mode (checked as for a
+// flash), and verify it blank (the ROM's MD5 against all 0xff): main as it
+// came from the factory, for testing a new board's bring-up ("flash main",
+// "flash efuse"). Not its eFuses: those can't be undone. Main is reset
+// after, to nothing (its ROM finds no image).
+esp_err_t eraseAll();
+
 
 }  // namespace mainFlasher

@@ -876,6 +876,66 @@ esp_err_t flashVoltageEfuse(bool burn)
     return err;
 }
 
+esp_err_t eraseAll()
+{
+    esp_err_t err = enterDownloadMode();   // the bus check first
+    if (err != ESP_OK) return err;
+    err = uartBegin();
+    if (err != ESP_OK) {
+        printf("mainFlasher: UART setup failed: %s\n", esp_err_to_name(err));
+        resetMainUnchecked();
+        return err;
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+    uart_flush_input(kUart);
+    const int64_t start = esp_timer_get_time();
+    err = sync();
+    if (err == ESP_OK) err = attachFlash();
+    if (err != ESP_OK) {
+        printf("mainFlasher: no answer from the main board's ROM (%s): check EN/IO0/UART wiring, and that the "
+               "Atari is off (MPD must be low)\n", esp_err_to_name(err));
+    } else {
+        // The ROM loader has no chip erase (esptool's erase-flash is its
+        // stub's): FLASH_BEGIN over the whole chip erases it all before it
+        // answers, and no FLASH_DATA follows.
+        printf("mainFlasher: erase: all %" PRIu32 " MB of main's flash (FLASH_BEGIN over the chip; ~1 min)\n",
+               kMainFlashBytes >> 20);
+        uint8_t begin[20];
+        put32(begin + 0, kMainFlashBytes);
+        put32(begin + 4, 0);         // no blocks follow
+        put32(begin + 8, kBlock);
+        put32(begin + 12, 0);        // offset
+        put32(begin + 16, 0);        // not encrypted
+        err = command(FLASH_BEGIN, begin, sizeof(begin), 0, 3000 + static_cast<int>(kMainFlashBytes / 1024 * 30));
+        const int eraseMs = static_cast<int>((esp_timer_get_time() - start) / 1000);
+        if (err == ESP_OK) {
+            // Proof: the ROM's MD5 of the whole chip against all 0xff.
+            md5_context_t md5;
+            esp_rom_md5_init(&md5);
+            memset(inBuf, 0xff, sizeof(inBuf));
+            for (uint32_t done = 0; done < kMainFlashBytes; done += sizeof(inBuf))
+                esp_rom_md5_update(&md5, inBuf, sizeof(inBuf));
+            uint8_t digest[16];
+            esp_rom_md5_final(digest, &md5);
+            char want[33], flashed[33];
+            for (int i = 0; i < 16; ++i) sprintf(want + 2 * i, "%02x", digest[i]);
+            err = flashMd5(0, kMainFlashBytes, flashed);
+            if (err == ESP_OK && strcasecmp(flashed, want) != 0) {
+                printf("mainFlasher: erase: NOT blank: md5 %s, all-0xff %s\n", flashed, want);
+                err = ESP_ERR_INVALID_CRC;
+            } else if (err == ESP_OK) {
+                printf("mainFlasher: erase: erased in %d ms, verified blank (md5 %s) in %d ms\n", eraseMs, want,
+                       static_cast<int>((esp_timer_get_time() - start) / 1000) - eraseMs);
+            }
+        }
+        if (err != ESP_OK && err != ESP_ERR_INVALID_CRC)
+            printf("mainFlasher: erase: %s\n", esp_err_to_name(err));
+    }
+    uartEnd();
+    resetMainUnchecked();   // nothing to boot now: main's ROM finds no image
+    return err;
+}
+
 esp_err_t flashImages(const Image *images, size_t count, bool reverify)
 {
     size_t present = 0;
