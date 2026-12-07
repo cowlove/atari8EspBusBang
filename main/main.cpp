@@ -2109,22 +2109,29 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
             rtime8.write(&d000Read[_0x5b9], &d000Write[_0x5b9]);
         }
 #endif
-        // The halting pages ($D3xx, $D1FF's): act on the write, then resume
+        // $D1FF (the PBI device select) doesn't halt: core 1 halts only on
+        // PORTB writes (mmuInit(), mmuSetPortbHalt(); $D1FF's halt has been
+        // commented out there for long). Until 2026-12-07 core 0 still took
+        // $D1FF's page as halting: it dropped the write backlog and called
+        // resume6502() under a 6502 running on into the PBI driver, losing
+        // its next writes (HALT_RUNON: pushes, $0303, $D842), and could
+        // release a PORTB write's halt whose write it had just dropped.
+        if (lastWrite == _0xd1ff)
+            mmuOnChange();
+        // The halting page ($D3xx): act on the write, then resume
         // the 6502. Tried (2026-11-19) and not kept: first waiting for the
         // halted 6502's read (the read ring's head passing a mark taken at
         // the write), so the remap would see an RMW's second write too; it
         // failed the bench's FAKE_SIO bank test (canary errors, even with
         // only the wait), unexplained; the bench's fake 6502 never halts,
         // so an artifact is suspected but not proven.
-        if (pageNr(lastWrite) == pageNr_d301 || pageNr(lastWrite) == pageNr_d1ff
+        if (pageNr(lastWrite) == pageNr_d301
 #if defined(HALT_STRESS) && HALT_STRESS
             || pageNr(lastWrite) == 1   // the stack page halts too (mmuSetPortbHalt())
 #endif
         ) {
             if (lastWrite == _0xd301) {
                 mmuState.l1Blocks[l1Block40] = mmuState.extBanks[d000Write[_0x301]];
-                mmuOnChange();
-            } else if (lastWrite == _0xd1ff) {
                 mmuOnChange();
             }
             // Don't know why it hangs without this wait (it was
