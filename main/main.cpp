@@ -1484,16 +1484,17 @@ IRAM_ATTR void resume6502() {
 // failures (three analyzer/ring catches, 2026-12-06/07) were a held address
 // changing late in a halt of ~1 ms: A15 1->0 on the halted 6502's own
 // cycles, right again after the release, the byte read at the wrong address
-// latched. Here: a histogram of the held reads' pages; a page p and p with
-// one of A12-A15 flipped, each seen 64+ times and only ever at one address
-// (the two one bit apart), together a quarter or more of the hold's reads
-// (the held 6502's are ~half: ANTIC's DMA the rest), all of p's before the
-// first of the other, is a flip, logged (LOGHOT; the exit report keeps the
+// latched. Here: the hold's reads counted by address; the commonest and an
+// address one bit from it (any of A0-A15: since 2026-12-07 evening, SDX's
+// PORTB writes are held at $0C9x, with A11/A10/A7 set), each seen 64+
+// times, together a quarter or more of the hold's reads (the held 6502's
+// are ~half: ANTIC's DMA the rest), all of one's before the first of the
+// other, is a flip, logged (LOGHOT; the exit report keeps the
 // last) with the reads held before it. csim's halt doesn't hold the 6502
 // that long (its code runs on, which looked like flips before the one-
 // address rule). A flip will usually crash the 6502 at the release (the
 // BRK trap). HALT_HOLD_A15 (default 1): only hold a halt whose held
-// address (the commonest one-address page in its first 64 reads) has A15
+// address (the commonest address in its first 64 reads) has A15
 // set (all three failures did; SDX's PORTB writes run at ~$0C9x, where
 // there is no A15 to lose: 40,757 such holds on .8 saw nothing); others are
 // released at once (~36 us), and the Nth halt after is tried. The exit report counts the
@@ -1507,9 +1508,31 @@ IRAM_ATTR void resume6502() {
 #ifndef HALT_HOLD_AFTER
 #define HALT_HOLD_AFTER 30
 #endif
-DRAM_ATTR static uint16_t haltHoldCnt[256];
-DRAM_ATTR static uint32_t haltHoldFirst[256], haltHoldLast[256];
-DRAM_ATTR static uint16_t haltHoldAddr[256];   // the page's one address; 0xffff once it saw two
+// The hold's reads by address: an open-addressed table (hashed, linear
+// probes), each address's count and its first and last read (from the
+// hold's start, saturating at 65535); full: later addresses go uncounted.
+struct HaltHoldSlot { uint16_t addr, cnt, first, last; };
+static constexpr int kHaltHoldSlots = 512;
+DRAM_ATTR static HaltHoldSlot haltHoldTab[kHaltHoldSlots];
+static IRAM_ATTR inline HaltHoldSlot *haltHoldFind(uint16_t a, bool insert) {
+    unsigned int i = (a * 2654435761u) >> 23;   // 9 bits
+    for (int n = 0; n < kHaltHoldSlots; n++, i = (i + 1) & (kHaltHoldSlots - 1)) {
+        HaltHoldSlot &e = haltHoldTab[i];
+        if (e.cnt == 0) {
+            if (!insert) return nullptr;
+            e.addr = a;
+            return &e;
+        }
+        if (e.addr == a) return &e;
+    }
+    return nullptr;
+}
+static IRAM_ATTR inline HaltHoldSlot *haltHoldTop() {
+    HaltHoldSlot *best = nullptr;
+    for (HaltHoldSlot &e : haltHoldTab)
+        if (e.cnt && (best == nullptr || e.cnt > best->cnt)) best = &e;
+    return best;
+}
 // haltHoldRunOn: holds during which a write arrived (the 6502 not held:
 // csim, whose halted code runs on; its STA $D301 then went with
 // resume6502()'s backlog drop and nothing released it, -16 at the next
@@ -1517,13 +1540,13 @@ DRAM_ATTR static uint16_t haltHoldAddr[256];   // the page's one address; 0xffff
 DRAM_ATTR uint32_t haltHolds = 0, haltHoldFlips = 0, haltHoldLaps = 0, haltHoldSkips = 0, haltHoldRunOn = 0;
 DRAM_ATTR uint32_t haltHoldByNibble[17] = {};   // held address's top hex digit; [16] none found
 DRAM_ATTR static uint32_t haltHoldCountdown = HALT_HOLD_EVERY;
-DRAM_ATTR uint32_t haltHoldLastFlip[6] = {};   // hold, page, flipped page, reads before, counts
+DRAM_ATTR uint32_t haltHoldLastFlip[6] = {};   // hold, held address, flipped address, reads before, counts
 
 static IRAM_ATTR __attribute__((noinline)) void haltHold() {
     if (elapsedSec <= HALT_HOLD_AFTER || --haltHoldCountdown != 0)
         return;
     haltHoldCountdown = HALT_HOLD_EVERY;
-    for (int p = 0; p < 256; p++) haltHoldCnt[p] = 0;
+    for (HaltHoldSlot &e : haltHoldTab) e.cnt = 0;
     const unsigned int start = bmonRdHead;
     const unsigned int wrStart = bmonHead;
     unsigned int scan = start;
@@ -1538,21 +1561,21 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold() {
         }
         for (; scan != head; scan++) {
             const uint32_t r0 = bmonRdArray[scan & bmonRdArraySzMask].r0 >> bmonR0Shift;
-            const uint16_t a = r0ToAddr(r0);
-            const unsigned int p = a >> 8;
-            if (haltHoldCnt[p] == 0) { haltHoldFirst[p] = scan - start; haltHoldAddr[p] = a; }
-            else if (haltHoldAddr[p] != a) haltHoldAddr[p] = 0xffff;
-            if (haltHoldCnt[p] < 65535) haltHoldCnt[p]++;
-            haltHoldLast[p] = scan - start;
+            HaltHoldSlot *e = haltHoldFind(r0ToAddr(r0), true);
+            if (e == nullptr) continue;
+            const uint32_t at = scan - start < 65535U ? scan - start : 65535U;
+            if (e->cnt == 0) e->first = at;
+            if (e->cnt < 65535) e->cnt++;
+            e->last = at;
         }
         if (!decided && (scan - start >= 64 || done)) {
+            // The held address: the commonest of the first 64 reads (the
+            // held 6502's are about half, ANTIC's DMA the rest).
             decided = true;
-            int best = -1;
-            for (int p = 0; p < 256; p++)
-                if (haltHoldCnt[p] && haltHoldAddr[p] != 0xffff && (best < 0 || haltHoldCnt[p] > haltHoldCnt[best]))
-                    best = p;
-            haltHoldByNibble[best < 0 ? 16 : best >> 4]++;
-            if (HALT_HOLD_A15 && (best < 0 || !(best & 0x80))) {
+            const HaltHoldSlot *best = haltHoldTop();
+            const bool found = best != nullptr && best->cnt >= 16;
+            haltHoldByNibble[found ? best->addr >> 12 : 16]++;
+            if (HALT_HOLD_A15 && (!found || !(best->addr & 0x8000))) {
                 // Not the next halt (tried: in csim, a short scan on halt
                 // after halt under HALT_STRESS lost releases: 84-111
                 // resume6502() timeouts, -16 held at a $D301 write).
@@ -1566,26 +1589,32 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold() {
     }
     if (bmonHead != wrStart)
         haltHoldRunOn++;
+    // A flip: the commonest address and another one bit apart (any of
+    // A0-A15), each 64+ reads, together a quarter or more of the hold's
+    // reads (ANTIC's blank-character fetches repeat one address a scanline,
+    // the next row's one bit apart, but never that many), all of one's
+    // before the first of the other.
     const uint32_t total = scan - start;
-    for (int p = 0; p < 256; p++) {
-        if (haltHoldCnt[p] < 64) continue;
-        for (int k = 4; k < 8; k++) {
-            const int q = p ^ (1 << k);
-            if (haltHoldCnt[q] >= 64 && haltHoldLast[p] < haltHoldFirst[q]
-                && haltHoldAddr[p] != 0xffff && haltHoldAddr[q] == (haltHoldAddr[p] ^ (0x100U << k))
-                && 4U * (haltHoldCnt[p] + haltHoldCnt[q]) >= total) {
-                haltHoldFlips++;
-                haltHoldLastFlip[0] = haltHolds; haltHoldLastFlip[1] = haltHoldAddr[p];
-                haltHoldLastFlip[2] = haltHoldAddr[q];
-                haltHoldLastFlip[3] = haltHoldFirst[q]; haltHoldLastFlip[4] = haltHoldCnt[p];
-                haltHoldLastFlip[5] = haltHoldCnt[q];
-                LOGHOT("HALT_HOLD: hold %u (%u us): held $%04x -> $%04x (A%d %d->%d) after %u reads; %u + %u reads\n",
-                       (unsigned)haltHolds, (unsigned)HALT_HOLD_US, haltHoldAddr[p], haltHoldAddr[q], k + 8,
-                       (p >> k) & 1, (q >> k) & 1,
-                       (unsigned)haltHoldFirst[q], (unsigned)haltHoldCnt[p], (unsigned)haltHoldCnt[q]);
-                return;
-            }
-        }
+    const HaltHoldSlot *top = haltHoldTop();
+    if (top == nullptr || top->cnt < 64)
+        return;
+    for (int k = 0; k < 16; k++) {
+        const HaltHoldSlot *o = haltHoldFind(top->addr ^ (1U << k), false);
+        if (o == nullptr || o->cnt < 64 || 4U * (top->cnt + o->cnt) < total)
+            continue;
+        const HaltHoldSlot *was, *now;
+        if (top->last < o->first) { was = top; now = o; }
+        else if (o->last < top->first) { was = o; now = top; }
+        else continue;
+        haltHoldFlips++;
+        haltHoldLastFlip[0] = haltHolds; haltHoldLastFlip[1] = was->addr;
+        haltHoldLastFlip[2] = now->addr; haltHoldLastFlip[3] = now->first;
+        haltHoldLastFlip[4] = was->cnt; haltHoldLastFlip[5] = now->cnt;
+        LOGHOT("HALT_HOLD: hold %u (%u us): held $%04x -> $%04x (A%d %d->%d) after %u reads; %u + %u reads\n",
+               (unsigned)haltHolds, (unsigned)HALT_HOLD_US, was->addr, now->addr, k,
+               (was->addr >> k) & 1, (now->addr >> k) & 1,
+               (unsigned)now->first, (unsigned)was->cnt, (unsigned)now->cnt);
+        return;
     }
 }
 #endif

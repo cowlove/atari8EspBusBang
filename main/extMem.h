@@ -85,7 +85,7 @@ static inline ExtMemAutoPlan extMemPlanAuto(int sramBudget, bool halt, bool psra
 // $4000-$7FFF through 256-byte page pointers, so the chunks needn't be
 // contiguous; page p of the bank is page(p).
 struct ExtBank {
-    static constexpr int chunkSz = 0x1000;
+    static constexpr int chunkSz = 0x1000;   // a multiple of 4 (ExtBankPool::memcpy())
     static constexpr int chunks = 4;
     uint8_t *chunk[chunks] = {};
     uint8_t *page(int p) const { return chunk[p / (chunkSz / 256)] + (p % (chunkSz / 256)) * 256; }
@@ -270,8 +270,13 @@ public:
         for(int i = 0; i < ARRAYSZ(premap); i++) premap[i] = -1;
     }
 
-    IRAM_ATTR inline void memcpy(uint8_t *dst, uint8_t *src, int len) { 
-        for(int n = 0; n < len; n++) dst[n] = src[n];
+    // 32-bit words (2026-12-07): a swap (16 KB out to PSRAM, 16 KB in) is
+    // a halt of the 6502, ~1.5 ms copied a byte at a time, and a 6502 held
+    // ~1 ms loses address bits. Chunks are heap_caps_malloc()'d: word aligned.
+    IRAM_ATTR inline void memcpy(uint8_t *dst, uint8_t *src, int len) {
+        uint32_t *d = reinterpret_cast<uint32_t *>(dst);
+        const uint32_t *s = reinterpret_cast<const uint32_t *>(src);
+        for (int n = 0; n < len / 4; n++) d[n] = s[n];
     }
     IRAM_ATTR inline bool isSRAM(int b) {
         // csim: host heap pointers all pass, so every bank is "SRAM" and

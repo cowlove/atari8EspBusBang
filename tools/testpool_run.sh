@@ -28,7 +28,9 @@ HSTRESS="-DHALT_STRESS=1"
 # 40,757 holds on .8 in 1 h: no flip, but SDX's PORTB writes run at ~$0C9x
 # (no A15 to lose). So HALT_STRESS again (stack writes from ROM/cart code
 # halt at A15=1 addresses) and hold only those (HALT_HOLD_A15, the default).
-HOLD="-DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256"
+# Evening: the detector watches all of A0-A15 now; hold SDX's PORTB halts
+# at $0C9x (A11/A10/A7 set: the old post-PORTB-write failures?), every 64th.
+HOLD="-DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=64 -DHALT_HOLD_A15=0"
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
