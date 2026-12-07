@@ -1468,7 +1468,15 @@ IRAM_ATTR void resume6502() {
 // last) with the reads held before it. csim's halt doesn't hold the 6502
 // that long (its code runs on, which looked like flips before the one-
 // address rule). A flip will usually crash the 6502 at the release (the
-// BRK trap).
+// BRK trap). HALT_HOLD_A15 (default 1): only hold a halt whose held
+// address (the commonest one-address page in its first 64 reads) has A15
+// set (all three failures did; SDX's PORTB writes run at ~$0C9x, where
+// there is no A15 to lose: 40,757 such holds on .8 saw nothing); others are
+// released at once (~36 us), and the Nth halt after is tried. The exit report counts the
+// held addresses by their top hex digit, skipped ones included.
+#ifndef HALT_HOLD_A15
+#define HALT_HOLD_A15 1
+#endif
 #ifndef HALT_HOLD_EVERY
 #define HALT_HOLD_EVERY 1024
 #endif
@@ -1478,7 +1486,12 @@ IRAM_ATTR void resume6502() {
 DRAM_ATTR static uint16_t haltHoldCnt[256];
 DRAM_ATTR static uint32_t haltHoldFirst[256], haltHoldLast[256];
 DRAM_ATTR static uint16_t haltHoldAddr[256];   // the page's one address; 0xffff once it saw two
-DRAM_ATTR uint32_t haltHolds = 0, haltHoldFlips = 0, haltHoldLaps = 0;
+// haltHoldRunOn: holds during which a write arrived (the 6502 not held:
+// csim, whose halted code runs on; its STA $D301 then went with
+// resume6502()'s backlog drop and nothing released it, -16 at the next
+// fetch). Expected 0 on the hardware.
+DRAM_ATTR uint32_t haltHolds = 0, haltHoldFlips = 0, haltHoldLaps = 0, haltHoldSkips = 0, haltHoldRunOn = 0;
+DRAM_ATTR uint32_t haltHoldByNibble[17] = {};   // held address's top hex digit; [16] none found
 DRAM_ATTR static uint32_t haltHoldCountdown = HALT_HOLD_EVERY;
 DRAM_ATTR uint32_t haltHoldLastFlip[6] = {};   // hold, page, flipped page, reads before, counts
 
@@ -1486,11 +1499,12 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold() {
     if (elapsedSec <= HALT_HOLD_AFTER || --haltHoldCountdown != 0)
         return;
     haltHoldCountdown = HALT_HOLD_EVERY;
-    haltHolds++;
     for (int p = 0; p < 256; p++) haltHoldCnt[p] = 0;
     const unsigned int start = bmonRdHead;
+    const unsigned int wrStart = bmonHead;
     unsigned int scan = start;
     const uint32_t t0 = XTHAL_GET_CCOUNT();
+    bool decided = false;
     for (;;) {
         const bool done = XTHAL_GET_CCOUNT() - t0 >= 240U * HALT_HOLD_US;
         const unsigned int head = bmonRdHead;
@@ -1507,9 +1521,27 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold() {
             if (haltHoldCnt[p] < 65535) haltHoldCnt[p]++;
             haltHoldLast[p] = scan - start;
         }
+        if (!decided && (scan - start >= 64 || done)) {
+            decided = true;
+            int best = -1;
+            for (int p = 0; p < 256; p++)
+                if (haltHoldCnt[p] && haltHoldAddr[p] != 0xffff && (best < 0 || haltHoldCnt[p] > haltHoldCnt[best]))
+                    best = p;
+            haltHoldByNibble[best < 0 ? 16 : best >> 4]++;
+            if (HALT_HOLD_A15 && (best < 0 || !(best & 0x80))) {
+                // Not the next halt (tried: in csim, a short scan on halt
+                // after halt under HALT_STRESS lost releases: 84-111
+                // resume6502() timeouts, -16 held at a $D301 write).
+                haltHoldSkips++;
+                return;
+            }
+            haltHolds++;
+        }
         if (done) break;
         loopNezDelay(240);   // ~1 us between passes (~2 reads)
     }
+    if (bmonHead != wrStart)
+        haltHoldRunOn++;
     const uint32_t total = scan - start;
     for (int p = 0; p < 256; p++) {
         if (haltHoldCnt[p] < 64) continue;
@@ -3300,6 +3332,15 @@ void IFLASH_ATTR threadFunc(void *) {
     LOG("HALT_HOLD: %u holds of %u us (every %u halts past %u s), %u flips seen, %u ring laps\n",
         (unsigned)haltHolds, (unsigned)HALT_HOLD_US, (unsigned)HALT_HOLD_EVERY, (unsigned)HALT_HOLD_AFTER,
         (unsigned)haltHoldFlips, (unsigned)haltHoldLaps);
+    LOG("HALT_HOLD: %u holds saw writes (6502 not held: expected 0 but in csim)\n", (unsigned)haltHoldRunOn);
+    LOG("HALT_HOLD: A15-only %d, %u skipped; held addresses by top digit 0-F, none:"
+        " %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n", HALT_HOLD_A15, (unsigned)haltHoldSkips,
+        (unsigned)haltHoldByNibble[0], (unsigned)haltHoldByNibble[1], (unsigned)haltHoldByNibble[2],
+        (unsigned)haltHoldByNibble[3], (unsigned)haltHoldByNibble[4], (unsigned)haltHoldByNibble[5],
+        (unsigned)haltHoldByNibble[6], (unsigned)haltHoldByNibble[7], (unsigned)haltHoldByNibble[8],
+        (unsigned)haltHoldByNibble[9], (unsigned)haltHoldByNibble[10], (unsigned)haltHoldByNibble[11],
+        (unsigned)haltHoldByNibble[12], (unsigned)haltHoldByNibble[13], (unsigned)haltHoldByNibble[14],
+        (unsigned)haltHoldByNibble[15], (unsigned)haltHoldByNibble[16]);
     if (haltHoldFlips)
         LOG("HALT_HOLD: the last flip: hold %u, held $%04x -> $%04x after %u reads (%u + %u reads)\n",
             (unsigned)haltHoldLastFlip[0], (unsigned)haltHoldLastFlip[1], (unsigned)haltHoldLastFlip[2],
