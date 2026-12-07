@@ -17,9 +17,13 @@
 //     GPIO_IN (SystemControl's ReadPins): exactly that net must follow.
 //  3. The analyzer walk (the PBI logic-analyzer adapter as the fixture: the
 //     board on its J2 edge; tools/board_selftest.sh). For
-//     BOARD_SELFTEST_WALK_SEC seconds, cycles of: a marker (D0 and PHI2
-//     high, everything else low: two highs among lows, which no step below
-//     makes, so an analyzer trigger of complex:0:4:9 fires only on it),
+//     BOARD_SELFTEST_WALK_SEC seconds, cycles of: a marker (D0, PHI2, A14,
+//     A10, A6, A2, A1, A5 high, everything else low: on the adapter's
+//     master channels 0-15, D0 REFRESH EXTSEL PHI2 A14 A12 A10 A8 A6 A4 A2
+//     A0 A1 A3 A5 A7, the pattern 1001 1010 1010 1010 (complex:0:16:0x5559).
+//     No walk step makes it (one high among lows, or one low among highs),
+//     nor part 2, which leaves A1-A14 undriven (a 4-bit marker on D0, PHI2,
+//     REFRESH and EXTSEL alone was matched by part 2's switching)),
 //     then each pin high among lows, then each pin low among highs, at
 //     fixed times (interrupts off, CCOUNT), so the checker
 //     (tools/board_selftest_check.py) reads each step's state at its slot.
@@ -85,7 +89,8 @@ const TestPin kPinList[kPins] = {
     {bus.halt_.pin, "RDY", false},       {bus.irq_.pin, "IRQ", false},
     {bus.refresh_.pin, "REFRESH", true},
 };
-constexpr int kD0 = 16, kPhi2 = 25;   // indexes in kPinList (the marker)
+// The marker's pins (kPinList indexes): D0 PHI2 A14 A10 A6 A2 A1 A5.
+constexpr int kMarker[] = {16, 25, 14, 10, 6, 2, 1, 5};
 
 // The walk's timing (tools/board_selftest_check.py: the same numbers).
 constexpr uint32_t kMarkerUs = 500, kGapUs = 200, kStepUs = 200, kDrivenUs = 100;
@@ -293,12 +298,9 @@ void walkCycle()
     portDISABLE_INTERRUPTS();
     uint32_t t = 0;
     const uint32_t t0 = XTHAL_GET_CCOUNT();
-    // The marker: D0 and PHI2 high.
-    setOut(kPinList[kD0].gpio, true);
-    setOut(kPinList[kPhi2].gpio, true);
+    for (const int m : kMarker) setOut(kPinList[m].gpio, true);
     waitUntil(t0, t += kMarkerUs);
-    setOut(kPinList[kD0].gpio, false);
-    setOut(kPinList[kPhi2].gpio, false);
+    for (const int m : kMarker) setOut(kPinList[m].gpio, false);
     waitUntil(t0, t += kGapUs);
     for (int i = 0; i < kPins; ++i) {   // each high among lows
         setOut(kPinList[i].gpio, true);
@@ -349,7 +351,7 @@ void boardSelftestRun()
             problems += testSidecarNets();
 #endif
             LOG("BOARD_SELFTEST: internal checks: %d problem%s\n", problems, problems == 1 ? "" : "s");
-            LOG("BOARD_SELFTEST: WALK for %d s: marker %u us (D0+PHI2 high; trigger complex:0:4:9), gap %u us, "
+            LOG("BOARD_SELFTEST: WALK for %d s: marker %u us (D0 PHI2 A14 A10 A6 A2 A1 A5 high; trigger complex:0:16:0x5559), gap %u us, "
                 "%d steps of %u us (%u driven) each high among lows, gap, each low among highs, gap; order:",
                 BOARD_SELFTEST_WALK_SEC, (unsigned)kMarkerUs, (unsigned)kGapUs, kPins, (unsigned)kStepUs,
                 (unsigned)kDrivenUs);

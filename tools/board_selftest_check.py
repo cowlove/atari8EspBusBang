@@ -3,7 +3,7 @@
 from a logic-analyzer capture of the PBI adapter (tools/la_capture.py CSV:
 a header of channel names, then one row of 0/1 per sample).
 
-The walk, from its marker (D0 and PHI2 high, everything else low): 500 us of
+The walk, from its marker (D0 PHI2 A14 A10 A6 A2 A1 A5 high, the rest low): 500 us of
 marker, 200 us all low, then for each of the 31 pins 200 us with that pin
 high for the first 100 us among lows, 200 us all high, then each pin low for
 100 us among highs, 200 us all low. Each step is read 50 us into its driven
@@ -21,6 +21,7 @@ import sys
 PINS = ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "A13", "A14",
         "A15", "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "RW", "PHI2", "EXTSEL", "MPD", "RDY", "IRQ",
         "REFRESH"]
+MARKER = {"D0", "PHI2", "A14", "A10", "A6", "A2", "A1", "A5"}
 MARKER_US, GAP_US, STEP_US, DRIVEN_US, READ_AT_US = 500, 200, 200, 100, 50
 
 
@@ -44,12 +45,11 @@ def main():
 
     marker = None
     for i, row in enumerate(rows):
-        if (row[col["D0"]] and row[col["PHI2"]] and not row[col["REFRESH"]] and not row[col["EXTSEL"]]
-                and sum(row[col[p]] for p in PINS) == 2):
+        if all(row[col[p]] == (p in MARKER) for p in PINS):
             marker = i
             break
     if marker is None:
-        sys.exit("no marker (D0+PHI2 high, the rest low) in the capture: did the walk run, and is the "
+        sys.exit(f"no marker ({' '.join(sorted(MARKER))} high, the rest low) in the capture: did the walk run, and is the "
                  "board on the adapter?")
     n = len(PINS)
     end_us = MARKER_US + GAP_US + n * STEP_US + GAP_US + n * STEP_US + GAP_US

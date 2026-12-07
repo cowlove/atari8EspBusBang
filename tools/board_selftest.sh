@@ -29,7 +29,7 @@ out=traces/selftest/st
 mkdir -p traces/selftest
 la_log="$(mktemp)"
 python3 tools/la_capture.py --dev "${BUSA_J3}" --dev "${BUSA_J4}" --freq 1e6 --pre 200 --post 20000 \
-	--trigger complex:0:4:9 --names tools/la_names/pbi_adapter_j3_master.txt --out "${out}" > "${la_log}" 2>&1 &
+	--trigger complex:0:16:0x5559 --names tools/la_names/pbi_adapter_j3_master.txt --out "${out}" > "${la_log}" 2>&1 &
 la_pid=$!
 trap 'kill ${la_pid} 2>/dev/null; rm -f "${la_log}"' EXIT
 for _ in $(seq 1 100); do grep -q '^ARMED' "${la_log}" && break; sleep 0.2; done
