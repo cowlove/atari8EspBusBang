@@ -4,6 +4,11 @@ board's Pico 2 as a slow analog scope, ADC0-2 on GPIO26-28, triggered by the
 analyzers' chain trigger on GPIO1). Arms it, waits for the trigger, and writes
 the pre-roll and post-trigger samples as CSV next to the analyzers' captures.
 
+Also the ESP32 version (tools/ascope_esp32/, a classic ESP32 at up to 2 MS/s:
+ADC1 channels by number, each result tagged with its channel): --esp32
+[--adc-chans 0,3] (ADC1 channel numbers: 0 = GPIO36, 3 = GPIO39, 4-7 =
+GPIO32-35; --names in the same order), 921600 baud.
+
 Usage: tools/ascope_capture.py --dev PORT [--chans 3] [--names A15,A13,RDY]
          [--divider 2.0] [--post N] [--out traces/ascope/as] [--loop]
        tools/ascope_capture.py --dev PORT --pins     (levels, for wiring checks)
@@ -43,7 +48,7 @@ def cmd(s, line):
 
 
 def capture(s, a, names, out_prefix):
-    cmd(s, f"chans {a.chans}")
+    cmd(s, f"chans {a.adc_chans}" if a.esp32 else f"chans {a.chans}")
     while not read_line(s).startswith("CHANS"):
         pass
     cmd(s, f"arm {a.post}" if a.post else "arm")
@@ -66,6 +71,12 @@ def capture(s, a, names, out_prefix):
     meta = dict(kv.split("=", 1) for kv in l.split()[1:])
     n, trig, first, nch = int(meta["n"]), int(meta["trig"]), int(meta["first_ch"]), int(meta["nch"])
     rate = int(meta.get("rate", RATE_DEFAULT))
+    type1 = meta.get("fmt") == "type1"   # ESP32: bits 12-15 the ADC1 channel
+    if type1:
+        order = [int(c) for c in a.adc_chans.split(",")]
+        fullscale = 3.1   # 12 dB attenuation, uncalibrated
+    else:
+        fullscale = 3.3
     data = bytearray()
     while len(data) < 2 * n:
         data += s.read(2 * n - len(data))
@@ -82,10 +93,14 @@ def capture(s, a, names, out_prefix):
         f.write("t_us,ch,name,raw,volts,err\n")
         for i in range(n):
             w = data[2 * i] | data[2 * i + 1] << 8
-            raw, err = w & 0xFFF, w >> 15
+            if type1:
+                raw, err = w & 0xFFF, 0
+                ch = order.index(w >> 12) if (w >> 12) in order else len(names) - 1
+            else:
+                raw, err = w & 0xFFF, w >> 15
+                ch = (first + i) % nch
             errs += err
-            ch = (first + i) % nch
-            v = raw * 3.3 / 4096 * a.divider
+            v = raw * fullscale / 4096 * a.divider
             t = (i - trig) * 1e6 / rate
             f.write(f"{t:.1f},{ch},{names[ch]},{raw},{v:.3f},{err}\n")
             if t < 0:
@@ -99,7 +114,10 @@ def capture(s, a, names, out_prefix):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dev", required=True)
-    ap.add_argument("--chans", type=int, default=3)
+    ap.add_argument("--chans", type=int, default=3, help="Pico: channels ADC0..")
+    ap.add_argument("--esp32", action="store_true", help="the ESP32 firmware (tools/ascope_esp32/)")
+    ap.add_argument("--adc-chans", default="0", help="ESP32: ADC1 channel numbers, comma separated")
+    ap.add_argument("--baud", type=int, help="default 921600 with --esp32 (the Pico's USB ignores it)")
     ap.add_argument("--names", default="ADC0,ADC1,ADC2")
     ap.add_argument("--divider", type=float, default=2.0, help="bus volts per pin volt")
     ap.add_argument("--post", type=int, help="samples after the trigger (default the firmware's: a fifth of the ring)")
@@ -109,8 +127,14 @@ def main():
     ap.add_argument("--test", action="store_true", help="software trigger 0.5 s after arming")
     a = ap.parse_args()
     names = a.names.split(",")
-    names += [f"ADC{i}" for i in range(len(names), 3)]
-    s = serial.Serial(a.dev, 115200, timeout=1)
+    names += [f"ADC{i}" for i in range(len(names), 8)] + ["?"]
+    # DTR/RTS released before the open: on an ESP32 board they're its EN and
+    # GPIO0 (the auto-reset circuit), and asserting them resets it.
+    s = serial.Serial(None, a.baud or (921600 if a.esp32 else 115200), timeout=1)
+    s.port = a.dev
+    s.dtr = False
+    s.rts = False
+    s.open()
     s.reset_input_buffer()
     if a.pins:
         cmd(s, "pins")
