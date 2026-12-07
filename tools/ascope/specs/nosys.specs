@@ -1,0 +1,9 @@
+# The SDK links with --specs=nosys.specs (newlib's), which this picolibc gcc
+# lacks; and this gcc adds -Tpicolibc.ld (and picolibc's crt0) unless the
+# driver itself sees a -T, which the SDK passes as -Wl,--script. So: no
+# default script, no startfiles (the SDK has its own crt0).
+*link:
+%{mbig-endian:-EB} %{mlittle-endian:-EL} -X
+
+*startfile:
+
