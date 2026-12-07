@@ -176,6 +176,62 @@ def disassemble(objdump, elf, start, size):
 
 
 INSTRUCTION = re.compile(r"^\s*[0-9a-f]+:\s+(\S+)\s*(.*)$")
+ADDRESSED = re.compile(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$")
+# Control flow that doesn't fall through: what follows may be padding or
+# data (an alignment fill before a branch target), which objdump's linear
+# decode can misread, losing its place (a bogus call8 found 2026-12-07 after
+# a `j` in core0_onBmonChange(): three fill bytes, then a "call" past IRAM).
+NO_FALLTHROUGH = {"j", "jx", "ret", "ret.n", "retw", "retw.n", "rfe", "rfi", "rfwo", "rfwu", "ill", "ill.n",
+                  ".byte", "..."}
+BRANCH = re.compile(r"^(b\S*|j|loop|loopnez|loopgtz)$")
+HEX_ADDR = re.compile(r"\b([0-9a-f]{8})\b")
+
+
+def reachable_code(objdump, elf, start, size):
+    """A function's instructions, decoded from its entry and from every branch
+    target in it (objdump decodes linearly and can lose its place in the
+    padding after an unconditional jump; decoding again from a branch target
+    puts it back), only those reachable from the entry, in address order:
+    the same text lines disassemble() gives."""
+    end = start + size
+    insns = {}   # address -> (mnemonic, operands, line, next address)
+
+    def decode(at):
+        lines = []
+        for line in disassemble(objdump, elf, at, end - at).splitlines():
+            m = ADDRESSED.match(line)
+            if m:
+                lines.append((int(m.group(1), 16), m.group(2), m.group(3), line))
+            elif line.strip() == "...":
+                lines.append((None, "...", "", line))
+        for i, (a, mn, ops, line) in enumerate(lines):
+            if a is None:
+                continue
+            # The next instruction's address; None before a "..." (a zero fill).
+            nxt = lines[i + 1][0] if i + 1 < len(lines) else end
+            insns.setdefault(a, (mn, ops, line, nxt))
+
+    decode(start)
+    seen = set()
+    work = [start]
+    while work:
+        a = work.pop()
+        while start <= a < end and a not in seen:
+            if a not in insns:
+                decode(a)
+                if a not in insns:
+                    break
+            seen.add(a)
+            mn, ops, line, nxt = insns[a]
+            if BRANCH.match(mn):
+                for t in HEX_ADDR.findall(ops):
+                    t = int(t, 16)
+                    if start <= t < end and t not in seen:
+                        work.append(t)
+            if mn in NO_FALLTHROUGH or nxt is None:
+                break
+            a = nxt
+    return [insns[a][2] for a in sorted(seen)]
 
 
 def main():
@@ -269,7 +325,7 @@ def main():
             failures.append(f"{name} at 0x{function:08x} has no size; can't disassemble it{via}")
             continue
         registers = {}   # register -> value of the l32r that last loaded it
-        for line in disassemble(args.objdump, args.elf, function, size).splitlines():
+        for line in reachable_code(args.objdump, args.elf, function, size):
             match = INSTRUCTION.match(line)
             if not match:
                 continue

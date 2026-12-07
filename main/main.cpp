@@ -1459,6 +1459,20 @@ IRAM_ATTR void haltObserve(uint32_t head, uint32_t now) {
     }
     haltObsSeen = now;
 }
+// Names for hot logs (LOGHOT reads its arguments: DRAM only, so no flash
+// string tables or switch jump tables): backlog-drop sites (main.h's
+// kDrop*) and core0Phase (bmon.h's PH_*; main.h's haltLatPhaseName() is
+// for cold logs).
+DRAM_ATTR static const char kDs0[] = "resume", kDs1[] = "halt", kDs2[] = "pbi caller", kDs3[] = "pbi end",
+                            kDs4[] = "stack wait", kDs5[] = "pbi no-wait", kDs6[] = "pbi sidecar";
+DRAM_ATTR static const char *const kDropSiteNames[] = {kDs0, kDs1, kDs2, kDs3, kDs4, kDs5, kDs6};
+static inline const char *dropSiteName(uint8_t site) { return kDropSiteNames[site < 7 ? site : 6]; }
+DRAM_ATTR static const char kPh0[] = "loop", kPh1[] = "write", kPh2[] = "reads", kPh3[] = "util", kPh4[] = "key",
+                            kPh5[] = "sec", kPh6[] = "irq", kPh7[] = "pbi", kPh8[] = "fakesio", kPh9[] = "poll",
+                            kPhX[] = "?";
+DRAM_ATTR static const char *const kHotPhaseNames[] = {kPh0, kPh1, kPh2, kPh3, kPh4, kPh5, kPh6, kPh7, kPh8, kPh9, kPhX};
+static inline const char *hotPhaseName(uint8_t p) { return kHotPhaseNames[p < 10 ? p : 10]; }
+
 // Halts held over kHaltLongUs: the first kHaltLongLogs a run logged after
 // the resume (haltLongReport()), the last kept for the exit report.
 static constexpr uint32_t kHaltLongUs = 2000;
@@ -1498,8 +1512,8 @@ static IRAM_ATTR __attribute__((noinline)) void haltLongReport() {
     haltLongPending = false;
     const HaltLong &h = haltLongLast;
     LOGHOT("HALT_LONG: %u: halt at $%04x held up to %s%u us: unseen %u us (core 0 then in %s %04x), handled %u us (%u s)\n",
-           (unsigned)haltLongCount, h.haltAddr, h.approx ? ">=" : "", (unsigned)h.us, (unsigned)h.unseenUs,
-           haltLatPhaseName(h.phase), h.phaseAddr, (unsigned)h.handledUs, (unsigned)h.sec);
+           (unsigned)haltLongCount, h.haltAddr, h.approx ? DRAM_STR(">=") : DRAM_STR(""), (unsigned)h.us, (unsigned)h.unseenUs,
+           hotPhaseName(h.phase), h.phaseAddr, (unsigned)h.handledUs, (unsigned)h.sec);
 }
 
 // Backlog drops (2026-12-07): every place that discards the write backlog
@@ -1508,8 +1522,6 @@ static IRAM_ATTR __attribute__((noinline)) void haltLongReport() {
 // leaves the 6502 held with nobody to resume it, or resumed with its PORTB
 // change never applied. The first kHaltLongLogs a run are logged from
 // core0_utilityTasks(); the totals and the last in the exit report.
-static constexpr const char *kDropSiteNames[] = {"resume", "halt", "pbi caller", "pbi end", "stack wait",
-                                                 "pbi no-wait", "pbi sidecar"};
 DRAM_ATTR uint32_t haltDropCount = 0, haltDropBySite[7] = {};
 struct HaltDrop { uint16_t addr; uint8_t site; uint32_t n, sec; };
 DRAM_ATTR HaltDrop haltDropLast = {};
@@ -1534,7 +1546,7 @@ IRAM_ATTR void haltDropReport() {
     haltDropPending = false;
     const HaltDrop &d = haltDropLast;
     LOGHOT("HALT_DROP: %u: halting write $%04x dropped with a backlog of %u at %s (%u s)\n", (unsigned)haltDropCount,
-           d.addr, (unsigned)d.n, kDropSiteNames[d.site], (unsigned)d.sec);
+           d.addr, (unsigned)d.n, dropSiteName(d.site), (unsigned)d.sec);
 }
 
 // Writes queued after a halting write (2026-12-07): the halting branch drops
@@ -3565,7 +3577,7 @@ void IFLASH_ATTR threadFunc(void *) {
         (unsigned)haltDropBySite[4], (unsigned)haltDropBySite[5], (unsigned)haltDropBySite[6]);
     if (haltDropCount)
         LOG("HALT_DROP: the last: halting write $%04x dropped with a backlog of %u at %s (%u s)\n",
-            haltDropLast.addr, (unsigned)haltDropLast.n, kDropSiteNames[haltDropLast.site], (unsigned)haltDropLast.sec);
+            haltDropLast.addr, (unsigned)haltDropLast.n, dropSiteName(haltDropLast.site), (unsigned)haltDropLast.sec);
     LOG("HALT_RUNON: %u halts with writes after the halting write (%u writes; %u RMW second writes not counted)\n",
         (unsigned)haltRunOnHalts, (unsigned)haltRunOnWrites, (unsigned)haltRunOnSameAddr);
     if (haltRunOnHalts)
