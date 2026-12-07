@@ -27,6 +27,7 @@
 #include "atariReset.h"   // csim: csim/a800/csim_atari_reset.cpp
 #ifndef CSIM
 #include "sidecarSampler.h"
+#include "soc/gpio_reg.h"   // GPIO_IN_REG: SystemControl's ReadPins
 #include "hal/usb_serial_jtag_ll.h"
 #endif
 
@@ -509,6 +510,11 @@ protected:
         case SidecarSampleAction::Report: action = SidecarSamplerAction::Report; break;
         case SidecarSampleAction::Totals: action = SidecarSamplerAction::Totals; break;
         case SidecarSampleAction::ClearTotals: action = SidecarSamplerAction::ClearTotals; break;
+        case SidecarSampleAction::ReadPins:
+            // main's board self-test (main/boardSelftest.cpp): the nets it
+            // drives as the Sidecar sees them.
+            response.body.periods = REG_READ(GPIO_IN_REG);
+            return;
         default:
             response.header.status = 2;   // BadRequest
             return;

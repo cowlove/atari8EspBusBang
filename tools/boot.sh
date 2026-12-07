@@ -180,7 +180,7 @@ bench_only_define() {
 	local name="$1" value
 	value="${name#*=}"
 	name="${name%%=*}"
-	[[ "$name" == FAKE_CLOCK || "$name" == FAKE_SIO ]] || return 1
+	[[ "$name" == FAKE_CLOCK || "$name" == FAKE_SIO || "$name" == BOARD_SELFTEST ]] || return 1
 	case "${value^^}" in
 		""|0|OFF|FALSE|NO|N) return 1 ;;
 	esac
@@ -206,7 +206,7 @@ if [[ -n "${MQTT_HOST:-}" && -n "${TAS:-}" ]] || [[ -n "${HA_ENTITY:-}" ]]; then
 			if bench_only_define "${line%%:*}=${line#*=}"; then
 				bench_only+=("${line} (cached build)")
 			fi
-		done < <(grep -E '^(FAKE_CLOCK|FAKE_SIO):' build/CMakeCache.txt || true)
+		done < <(grep -E '^(FAKE_CLOCK|FAKE_SIO|BOARD_SELFTEST):' build/CMakeCache.txt || true)
 	fi
 	if ((${#bench_only[@]})); then
 		printf 'Refusing to boot: %s is a bench-only build (no Atari attached), but this machine powers on an Atari (MQTT_HOST=%s TAS=%s HA_ENTITY=%s in tools/config).\n' \

@@ -784,7 +784,8 @@ IRAM_ATTR SidecarResult Sidecar::serialOut(const void *data, uint16_t len, uint8
 }
 
 IRAM_ATTR SidecarResult Sidecar::systemControl(uint32_t setFlags, uint32_t clearFlags, SidecarSampleAction action,
-                                               uint8_t category, uint32_t timeoutUs, uint32_t *flags)
+                                               uint8_t category, uint32_t timeoutUs, uint32_t *flags,
+                                               uint32_t *periods)
 {
     SystemControlCommand &command = scratchCommand<SystemControlCommand>();
     command.body.setFlags = setFlags;
@@ -798,6 +799,9 @@ IRAM_ATTR SidecarResult Sidecar::systemControl(uint32_t setFlags, uint32_t clear
     }
     if (r == SidecarResult::Ok && flags) {
         *flags = response.body.flags;
+    }
+    if (r == SidecarResult::Ok && periods) {
+        *periods = response.body.periods;
     }
     return r;
 }
