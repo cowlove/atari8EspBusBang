@@ -44,7 +44,7 @@ case "${HW_TYPE}" in
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
 "1") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ;; #800XL
-"2") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;; #800XL
+"2") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL
 "3") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
 "4") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE

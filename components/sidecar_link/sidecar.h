@@ -370,6 +370,9 @@ enum class SidecarSampleAction : uint8_t {
     Report = 3,
     Totals = 4,
     ClearTotals = 5,
+    // Not the sampler's: the Sidecar's GPIO_IN (GPIO0-31) in the response's
+    // periods, now (main's -DBOARD_SELFTEST: the nets both boards tap).
+    ReadPins = 6,
 };
 struct __attribute__((packed)) SidecarSystemControlBody {
     uint32_t setFlags;     // SidecarSystemFlag bits to set
@@ -711,8 +714,10 @@ public:
     // unchanged), and a sampler action (None: none). *flags (if given): the
     // Sidecar's flags after it. Hot-safe (IRAM, memory only); the scratch
     // buffers (scratchCommand()), so not while a cold helper is mid-call.
+    // *periods (if given): the response's periods (ReadPins: the Sidecar's GPIO_IN).
     SidecarResult systemControl(uint32_t setFlags, uint32_t clearFlags, SidecarSampleAction action,
-                                uint8_t category, uint32_t timeoutUs, uint32_t *flags = nullptr);
+                                uint8_t category, uint32_t timeoutUs, uint32_t *flags = nullptr,
+                                uint32_t *periods = nullptr);
     // DiskRotate: the Sidecar rotates its drives (Sio::rotate()). Hot-safe
     // (IRAM, memory only); the scratch buffers, as systemControl().
     SidecarResult diskRotate(uint32_t timeoutUs);

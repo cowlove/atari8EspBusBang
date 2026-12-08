@@ -81,6 +81,7 @@ using std::string;
 #include "ascii2keypress.h"
 #include "pinDefs.h"
 #include "main.h"
+#include "boardSelftest.h"
 #include "fakeBus.h"
 #ifndef ARDUINO
 #include "arduinoLite.h"
@@ -4322,6 +4323,9 @@ void setup() {
     if (sidecarHost.diagnostic())
         sidecarDiagnosticMode();   // never returns: the bus is never attached
 #endif
+#endif
+#if defined(BOARD_SELFTEST) && BOARD_SELFTEST && !defined(CSIM)
+    boardSelftestRun();   // never returns: the bus is never attached
 #endif
 
     // This boot's configuration (its Atari half), now the link is up and

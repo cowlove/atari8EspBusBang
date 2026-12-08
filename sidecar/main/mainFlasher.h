@@ -69,5 +69,22 @@ bool checkBusSelfTest();
 // read-back without esptool's stub; MD5 is how esptool verifies too).
 esp_err_t flashImages(const Image *images, size_t count, bool reverify = false);
 
+// Main's flash-voltage eFuse (what tools/efuse_check.sh does through main's
+// USB or J5): GPIO45 is Atari D7 and the VDD_SPI strap, so every main module
+// needs VDD_SPI forced to 3.3 V before it meets an Atari. In download mode
+// (checked as for a flash) over the ROM loader's register access, as
+// espefuse's set-flash-voltage 3.3V: VDD_SPI_FORCE, VDD_SPI_TIEH and
+// VDD_SPI_XPD. burn false: report only. Refuses a chip that isn't an
+// ESP32-S3, a 1.8 V-PSRAM module, a VDD_SPI already forced to 1.8 V. Already
+// burned: ESP_OK, nothing written. Permanent. Resets main into its firmware.
+esp_err_t flashVoltageEfuse(bool burn);
+
+// Erase all of main's flash (8 MB) in download mode (checked as for a
+// flash), and verify it blank (the ROM's MD5 against all 0xff): main as it
+// came from the factory, for testing a new board's bring-up ("flash main",
+// "flash efuse"). Not its eFuses: those can't be undone. Main is reset
+// after, to nothing (its ROM finds no image).
+esp_err_t eraseAll();
+
 
 }  // namespace mainFlasher
