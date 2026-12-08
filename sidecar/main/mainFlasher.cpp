@@ -685,6 +685,12 @@ const char *psramVendorName(uint32_t v)
 
 }  // namespace
 
+void holdMain()
+{
+    openDrain(kBootGpio, 1);
+    openDrain(kEnGpio, 0);
+}
+
 esp_err_t resetMain()
 {
     if (!busIdleFor("reset the main board")) return ESP_ERR_INVALID_STATE;

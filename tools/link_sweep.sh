@@ -8,6 +8,9 @@
 # Sidecar's 20 s link stats (its relocks: locks=).
 #   tools/link_sweep.sh ["<rate>:<inv> ..."]   (<inv>: both ends' RX edge, 1 falling)
 #   tools/link_sweep.sh ["<rate>:<main inv>:<sidecar inv> ..."]   (each end's)
+# MAIN_VIA_SIDECAR=1 (a board without main's USB: the bare-module XL board):
+# main is flashed by the Sidecar's serial flasher instead, in the -sc run
+# itself (boot.sh -sc --bringup).
 # Summary: stash/link_sweep.summary (tools/link_sweep_table.py makes the
 # table); stop after the current point: touch stash/link_sweep.STOP.
 cd "$(dirname "$0")/.." || exit 1
@@ -27,11 +30,16 @@ for p in $POINTS; do
 	ARGS=(-DSIDECAR=ON -DBOARD_VERSION=${BOARD_VERSION:-2} -DFAKE_CLOCK=1 -DFAKE_SIO=1 -DFAKE_SIO_SEQ=1
 	      -DFAKE_SIO_GAP_MS=0 -DLINK_TEST=3 -DI2SLINK_STATS_LOG=1
 	      -DI2SLINK_FRAMES_PER_SECOND=$r "${EDGES[@]}" -bc BENCH_LINK)
-	echo "=== $(date +%T) point $r inv $i: USB flash of main"
-	tools/boot.sh -q "${ARGS[@]}" -t 10 > stash/link_sweep.usb.log 2>&1
-	echo "    usb exit $?"
-	echo "=== $(date +%T) point $r inv $i: -sc run"
-	tools/boot.sh -sc "${ARGS[@]}" -t "$RUN" > stash/link_sweep.sc.log 2>&1
+	if [[ -n "${MAIN_VIA_SIDECAR:-}" ]]; then
+		echo "=== $(date +%T) point $r inv $i: -sc --bringup run (main flashed by the Sidecar)"
+		tools/boot.sh -sc --bringup "${ARGS[@]}" -t "$RUN" > stash/link_sweep.sc.log 2>&1
+	else
+		echo "=== $(date +%T) point $r inv $i: USB flash of main"
+		tools/boot.sh -q "${ARGS[@]}" -t 10 > stash/link_sweep.usb.log 2>&1
+		echo "    usb exit $?"
+		echo "=== $(date +%T) point $r inv $i: -sc run"
+		tools/boot.sh -sc "${ARGS[@]}" -t "$RUN" > stash/link_sweep.sc.log 2>&1
+	fi
 	rc=$?
 	out=$(ls -t stash/*.mainapp.output | head -1)
 	{

@@ -143,6 +143,14 @@ def step(con, cmd, result_ere, seconds):
             con.say(f"BRINGUP: {cmd}: main's ROM didn't answer; once more")
             time.sleep(1)
             continue
+        if attempt == 0 and any("refusing to" in l and "are active" in l for l in seen):
+            # Main's own FAKE_CLOCK (a bench build flashed earlier: the link
+            # sweep) moves phi2: held in reset, it stops; an Atari's doesn't,
+            # and the check refuses again.
+            con.say(f"BRINGUP: {cmd}: bus activity; holding main in reset and trying once more")
+            con.command("flash hold", r"^Sidecar: flash hold: ", 10)
+            time.sleep(0.5)
+            continue
         return m, seen
     return m, seen
 

@@ -2923,6 +2923,7 @@ void flashUsage()
            "  flash download                   leave main in ROM download mode (\"reset\" to leave)\n"
            "  flash efuse [yes]                main's flash-voltage eFuse (VDD_SPI forced to 3.3 V: GPIO45\n"
            "                                   is D7); without yes, report only. Burning is permanent\n"
+           "  flash hold                       hold main in reset (its own FAKE_CLOCK stops; \"reset\" releases)\n"
            "  flash erase yes                  erase ALL of main's flash (as from the factory; not its\n"
            "                                   eFuses), verified blank; main then has nothing to boot\n"
            "  -v: after all the writes, verify every image again (its file re-read, main's ROM\n"
@@ -2964,6 +2965,11 @@ void flashCommand(const char *rawArgs)
         const bool burn = n >= 2 && strcmp(yes, "yes") == 0;
         const esp_err_t err = mainFlasher::flashVoltageEfuse(burn);
         printf("Sidecar: flash efuse: %s\n", err == ESP_OK ? "OK" : esp_err_to_name(err));
+        return;
+    }
+    if (n >= 1 && strcmp(what, "hold") == 0) {
+        mainFlasher::holdMain();
+        printf("Sidecar: flash hold: main held in reset (\"reset\" releases it; a flash or download mode too)\n");
         return;
     }
     if (n >= 1 && strcmp(what, "erase") == 0) {

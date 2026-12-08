@@ -35,6 +35,12 @@ struct Image {
 // Reset the main board into its firmware (a normal boot from flash).
 esp_err_t resetMain();
 
+// Hold the main board in reset (EN low, IO0 high) until a reset, a flash or
+// download mode: its own bus activity (a FAKE_CLOCK build's bench clock)
+// stops, so the activity check can pass; an Atari's clock doesn't, so it
+// still refuses with one running. Unchecked: it only resets main.
+void holdMain();
+
 // Reset the main board into ROM download mode (IO0 held low across the EN
 // release).
 esp_err_t enterDownloadMode();
