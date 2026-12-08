@@ -120,7 +120,10 @@ READY_WAIT_S = 30
 
 
 def settle(con):
-    if con.wait(r"^Sidecar: ready; main released from reset", READY_WAIT_S):
+    # Its ready line, or (printed before this reader started: the reset
+    # right after -sc's flash) anything its app prints once running.
+    if con.wait(r"^(Sidecar: ready; main released from reset|sampler: pin survey|i2slink: |Sidecar net: )",
+                READY_WAIT_S):
         con.say(f"BRINGUP: the Sidecar is up; {SETTLE_S} s for it to settle")
     else:
         con.say(f"BRINGUP: no \"Sidecar: ready\" in {READY_WAIT_S} s (it was up already?); going on")
