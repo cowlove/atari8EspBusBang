@@ -24,8 +24,24 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # carrier's wiring wasn't. An explicit -DI2SLINK_FRAMES_PER_SECOND wins.
 # boot_sidecar.sh / boot_net.sh pass BOARD_VERSION to the Sidecar's build,
 # so both ends agree.
+# -DLINK_FAST=1 (board version 3 only, a compile-time option, not the
+# default): 1,250,000 frames/s (40 MHz BCLK), rising edge at both ends, the
+# slaves' sampling clock at 3 x BCLK (i2slink's I2SLINK_SLAVE_CLOCK_FPS
+# default above 468,750): clean on .9 for ~6 h, dies at -16 to +97 C
+# (2026-12-08), but one board pair; a real workload's gain is unmeasured.
+# Both ends must agree (boot_sidecar.sh / boot_net.sh pass it on), and a
+# change of rate strands main behind the Sidecar: one boot.sh -sc --bringup.
 if(DEFINED BOARD_VERSION AND BOARD_VERSION STREQUAL "3" AND NOT DEFINED I2SLINK_FRAMES_PER_SECOND)
-    idf_build_set_property(COMPILE_DEFINITIONS "I2SLINK_FRAMES_PER_SECOND=468750" APPEND)
+    if(LINK_FAST)
+        idf_build_set_property(COMPILE_DEFINITIONS "I2SLINK_FRAMES_PER_SECOND=1250000" APPEND)
+        if(NOT DEFINED I2SLINK_RX_BCLK_INVERT)
+            idf_build_set_property(COMPILE_DEFINITIONS "I2SLINK_RX_BCLK_INVERT=0" APPEND)
+        endif()
+    else()
+        idf_build_set_property(COMPILE_DEFINITIONS "I2SLINK_FRAMES_PER_SECOND=468750" APPEND)
+    endif()
+elseif(LINK_FAST)
+    message(FATAL_ERROR "LINK_FAST is for board version 3 (-DBOARD_VERSION=3) without an explicit I2SLINK_FRAMES_PER_SECOND")
 endif()
 foreach(link_define_name I2SLINK_FRAMES_PER_SECOND I2SLINK_SLAVE_CLOCK_FPS I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT)
     if(DEFINED ${link_define_name})
