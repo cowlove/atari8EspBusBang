@@ -8,6 +8,9 @@
 # Sidecar's 20 s link stats (its relocks: locks=).
 #   tools/link_sweep.sh ["<rate>:<inv> ..."]   (<inv>: both ends' RX edge, 1 falling)
 #   tools/link_sweep.sh ["<rate>:<main inv>:<sidecar inv> ..."]   (each end's)
+# <rate> may be <rate>/<slave rate>: the slave channels' sampling clock set
+# from that rate (-DI2SLINK_SLAVE_CLOCK_FPS: 256 x it; 8 x BCLK at the link's
+# own rate), e.g. 468750/234375 (4 x) or 937500/468750 (4 x).
 # MAIN_VIA_SIDECAR=1 (a board without main's USB: the bare-module XL board):
 # main is flashed by the Sidecar's serial flasher instead, in the -sc run
 # itself (boot.sh -sc --bringup).
@@ -21,6 +24,8 @@ SUM=stash/link_sweep.summary
 rm -f stash/link_sweep.STOP
 for p in $POINTS; do
 	IFS=: read -r r i s <<< "$p"
+	SLAVE=()
+	[[ "$r" == */* ]] && SLAVE=(-DI2SLINK_SLAVE_CLOCK_FPS=${r#*/})
 	if [[ -n "$s" ]]; then
 		EDGES=(-DMAIN_RX_BCLK_INVERT=$i -DSIDECAR_RX_BCLK_INVERT=$s); i="$i/$s"
 	else
@@ -29,7 +34,7 @@ for p in $POINTS; do
 	[[ -e stash/link_sweep.STOP ]] && break
 	ARGS=(-DSIDECAR=ON -DBOARD_VERSION=${BOARD_VERSION:-2} -DFAKE_CLOCK=1 -DFAKE_SIO=1 -DFAKE_SIO_SEQ=1
 	      -DFAKE_SIO_GAP_MS=0 -DLINK_TEST=3 -DI2SLINK_STATS_LOG=1
-	      -DI2SLINK_FRAMES_PER_SECOND=$r "${EDGES[@]}" -bc BENCH_LINK)
+	      -DI2SLINK_FRAMES_PER_SECOND=${r%/*} "${SLAVE[@]}" "${EDGES[@]}" -bc BENCH_LINK)
 	if [[ -n "${MAIN_VIA_SIDECAR:-}" ]]; then
 		echo "=== $(date +%T) point $r inv $i: -sc --bringup run (main flashed by the Sidecar)"
 		tools/boot.sh -sc --bringup "${ARGS[@]}" -t "$RUN" > stash/link_sweep.sc.log 2>&1

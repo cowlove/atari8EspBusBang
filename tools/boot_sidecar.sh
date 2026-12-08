@@ -116,12 +116,12 @@ read -r -a SIDECAR_ARGS <<< "${SIDECAR_DEFINES:-}"
 # and the RX edges -D{I2SLINK,MAIN,SIDECAR}_RX_BCLK_INVERT=<0/1> among boot.sh's own -D args:
 # passed on to the Sidecar's build as well.
 for arg in "${IDF_ARGS[@]}"; do
-	[[ "${arg}" == -DI2SLINK_STATS_LOG=* || "${arg}" == -DI2SLINK_FRAMES_PER_SECOND=* ||
+	[[ "${arg}" == -DI2SLINK_STATS_LOG=* || "${arg}" == -DI2SLINK_FRAMES_PER_SECOND=* || "${arg}" == -DI2SLINK_SLAVE_CLOCK_FPS=* ||
 	   "${arg}" == -DI2SLINK_RX_BCLK_INVERT=* || "${arg}" == -D*_RX_BCLK_INVERT=* ||
 	   "${arg}" == -DHW_TYPE=* || "${arg}" == -DBOARD_VERSION=* ]] && SIDECAR_ARGS+=("${arg}")   # HW_TYPE: the slot (-p), for the mDNS name; BOARD_VERSION: the link's defaults
 done
 if [[ -f sidecar/build/CMakeCache.txt ]]; then
-	for knob in SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG I2SLINK_FRAMES_PER_SECOND I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT BOOT_TOKEN TEST_UNHEALTHY HW_TYPE BOARD_VERSION; do
+	for knob in SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG I2SLINK_FRAMES_PER_SECOND I2SLINK_SLAVE_CLOCK_FPS I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT BOOT_TOKEN TEST_UNHEALTHY HW_TYPE BOARD_VERSION; do
 		# Only a knob in the cache: an unconditional -U reconfigured every run.
 		# BOOT_TOKEN among boot.sh's own -D args is main's: the Sidecar's comes from SIDECAR_DEFINES only.
 		given=" ${SIDECAR_DEFINES:-} ${IDF_ARGS[*]} "
@@ -199,8 +199,8 @@ if [[ -n "${BRINGUP:-}" ]]; then
 	bringup_cmd+=("${SIDECAR_PORT}")
 fi
 cat_status=0
-( if ((${#bringup_cmd[@]})); then stty -F "${SIDECAR_PORT}" -echo raw && "${bringup_cmd[@]}" || exit; fi
-while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
+( if ((${#bringup_cmd[@]})); then timeout 10 stty -F "${SIDECAR_PORT}" -echo raw && "${bringup_cmd[@]}" || exit; fi
+while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then timeout 10 stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
 	| tee -a "${sc_log}" \
 	| "${overall[@]}" ./tools/cat_until.sh -t "${CAT_TIMEOUT}" \
 		-a '^SAMPLER_PERIOD_END .* stop' -w 10 \
@@ -227,7 +227,7 @@ fi
 # Sidecar: main crashed", so the crash check below bundles it. (The
 # Sidecar's own DONE lines say "Sidecar:"; main's never do.)
 if grep -aE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${sc_log}" | grep -aqv ' Sidecar: '; then
-	(while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
+	(while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then timeout 10 stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
 		| tee -a "${sc_log}" \
 		| timeout 900 ./tools/cat_until.sh -t 600 "^DONE [0-9.]+ +-?[0-9]+ Sidecar:|COREFILE_FETCH_FAILED|COREFILE_CORRUPT|Backtrace:|ERASE_CORE: erased" \
 			"${SIDECAR_PORT}" || true
