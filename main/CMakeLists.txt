@@ -1,5 +1,6 @@
 set(MAIN_PRIV_REQUIRES
     spi_flash esp_driver_gpio esp_partition esp_timer
+    esp_driver_tsens             # the die temperature (dieTemp.h)
     hal esp_driver_ledc esp_driver_uart esp_driver_usb_serial_jtag
     esp_driver_rmt driver
     esp_mm esp_driver_dma

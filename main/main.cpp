@@ -8,6 +8,7 @@
 #pragma GCC optimize("Ofast")
 #include "a8log.h"
 #include "a8log_host.h"
+#include "dieTemp.h"   // the die temperature, at boot and in the exit report (cold)
 #include <esp_intr_alloc.h>
 #include <rtc_wdt.h>
 #include <esp_task_wdt.h>
@@ -3666,6 +3667,7 @@ void IFLASH_ATTR threadFunc(void *) {
     if (failExit)
         LOG("EXIT_COREDUMP: a failure exit; panicking after DONE, for a core dump\n");
 #endif
+    LOG("die temperature: %s C (main's, at the exit)\n", dieTempText().c);
     LOG("DONE %-10.2f %s\n", millis() / 1000.0, exitReason.c_str());
     a8logFlush();
     delay(100);
@@ -4546,6 +4548,7 @@ void setup() {
         LOG("address pads (U pull-up, D pull-down, i input, o output, d drive, f function):%s\n", line);
     }
 #endif
+    LOG("die temperature: %s C (main's, at boot)\n", dieTempText().c);
     clearInterrupt();
     BUS_PROBE("before mmuInit()");
     mmuInit();
@@ -4805,6 +4808,7 @@ void csim_app_core0_pass() {
 #endif
         a8logReport();
         core0_exitHotFinish();   // a CORE0_EXIT_HOT() reason (the run time's) is formatted here
+        LOG("die temperature: %s C (main's, at the exit)\n", dieTempText().c);
         LOG("DONE %-10.2f %s\nExit reason %d %s\n", millis() / 1000.0, exitReason.c_str(), exitFlag, exitReason.c_str());
         a8logFlush();
         exit(0);

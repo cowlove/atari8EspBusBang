@@ -5,6 +5,7 @@
 #include "activityLed.h"
 #include "sidecarNet.h"   // csim: csim/a800/csim_sidecar_net.cpp
 #include "../../main/sysConfig.h"   // the boot profile, shared with main (config.load(): main.cpp)
+#include "../../main/dieTemp.h"   // the module's die temperature (the link stats line)
 
 #include "sidecar.h"
 #include "diskStitchProc.h"   // ProcFsFile (components/disk_image)
@@ -4235,12 +4236,12 @@ void sidecarAppPoll()
 #define C(f) (unsigned)(counts.f - lastCounts.f)
         ESP_LOGI(TAG, "%us: nop=%u sio=%u cio=%u | frames rx=%u tx=%u | reads{timeout=%u "
                  "torn=%u crc=%u nolock=%u stalled=%u} framing=%u jumps=%u | total nop=%u "
-                 "sio=%u cio=%u rx=%u tx=%u locks=%u fb=%u",
+                 "sio=%u cio=%u rx=%u tx=%u locks=%u fb=%u | die %s C",
                  secs, C(nop), C(sio), C(cio), D(reads_new), D(writes), D(reads_timeout),
                  D(reads_torn), D(reads_crc), D(reads_no_lock), D(reads_stalled), D(framing),
                  D(jumps), (unsigned)counts.nop, (unsigned)counts.sio, (unsigned)counts.cio,
                  (unsigned)s.reads_new, (unsigned)s.writes, (unsigned)s.locks,
-                 (unsigned)s.locks_fallback);
+                 (unsigned)s.locks_fallback, dieTempText().c);
         {
             uint32_t delay = 0, gen = 0;
             const bool ok = i2slink_report_decode(s.peer_report, &delay, &gen);
