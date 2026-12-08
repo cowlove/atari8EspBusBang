@@ -135,6 +135,16 @@ def main():
     s.dtr = False
     s.rts = False
     s.open()
+    if a.esp32:
+        # Opening the port can reset the board anyway (a CP2102's DTR/RTS
+        # pulse EN as the port opens, whatever pyserial is told first): wait
+        # for its banner, or 2 s, so the first command isn't lost to its boot.
+        t = time.time()
+        seen = b""
+        while time.time() - t < 2.0 and b"ASCOPE" not in seen:
+            seen += s.read(256)
+        if b"ASCOPE" in seen:
+            time.sleep(0.1)
     s.reset_input_buffer()
     if a.pins:
         cmd(s, "pins")
