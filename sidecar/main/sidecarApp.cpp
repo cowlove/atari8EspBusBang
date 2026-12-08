@@ -1354,11 +1354,42 @@ void xferCommand(const char *line)
     }
 }
 
+// The host's echo of this app's own output, come back as input. Every
+// reset re-enumerates the USB port; Linux opens the new tty with its default
+// termios (echo on), and a host's `stty -echo raw` has to open it first:
+// whatever this app prints meanwhile (the boot log) goes straight back into
+// its console, and the next command arrives glued to it ("'! (743)
+// esp_psraIE (1132) sdmmc_c1.flash efuse'", .9's bring-up, 2026-12-08). No
+// command has an ESP-IDF log stamp ("E (1132)") or one of this app's own
+// prefixes in it: such a line is dropped, with a note.
+bool looksLikeEcho(const char *line)
+{
+    for (const char *p = line; *p; ++p) {
+        if ((p[0] == 'I' || p[0] == 'W' || p[0] == 'E' || p[0] == 'D' || p[0] == 'V') && p[1] == ' ' &&
+            p[2] == '(' && p[3] >= '0' && p[3] <= '9')
+            return true;
+    }
+    static const char *const kOwn[] = {"Sidecar: ", "sampler: ", "i2slink", "mainFlasher: ", "BRINGUP"};
+    for (const char *own : kOwn)
+        if (strstr(line, own)) return true;
+    return false;
+}
+
 // The console's input, read straight from the USB-Serial-JTAG receive FIFO:
 // without its driver, ESP-IDF's console is output-only, and the driver
 // would make printf block whenever no host is listening.
 void pollConsole()
 {
+    static bool flushed = false;
+    if (!flushed) {
+        // The first poll: whatever came in before the app was up (a host's
+        // echo of the boot log) is dropped, whole.
+        flushed = true;
+        uint8_t junk[64];
+        while (usb_serial_jtag_ll_rxfifo_data_available() && usb_serial_jtag_ll_read_rxfifo(junk, sizeof(junk)) > 0) {}
+        consoleLen = 0;
+        return;
+    }
     if (xfer.mode == Xfer::Mode::Recv) {   // the input is the file's bytes
         xferRecvPoll();
         return;
@@ -1378,7 +1409,21 @@ void pollConsole()
                 if (xfer.mode == Xfer::Mode::Recv) return;   // the rest of the input is file data
                 continue;
             }
-            if (consoleLen) sidecarAppCommand(consoleLine);
+            if (consoleLen && looksLikeEcho(consoleLine)) {
+                // At most one note in 5 s: with the host's echo left on, the
+                // note itself comes back, and would be noted again forever.
+                static int64_t lastNote = -10000000;
+                static uint32_t dropped = 0;
+                ++dropped;
+                const int64_t now = esp_timer_get_time();
+                if (now - lastNote > 5000000) {
+                    lastNote = now;
+                    printf("Sidecar: console: dropped %u line(s) of this app's own output echoed back by the host "
+                           "(a tty with echo on: stty -echo raw); send the command again\n", (unsigned)dropped);
+                    dropped = 0;
+                }
+            } else if (consoleLen)
+                sidecarAppCommand(consoleLine);
             consoleLen = 0;
         } else if (consoleLen + 1 < sizeof(consoleLine)) {
             consoleLine[consoleLen++] = c;
