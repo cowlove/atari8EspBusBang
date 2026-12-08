@@ -78,6 +78,7 @@ constexpr HwTypeRow hwTypeTable[] = {
     {"TESTPOOL6",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  130XE: as TESTPOOL5
     {"TESTPOOL7",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  130XE: as TESTPOOL5
     {"TESTPOOL8",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  800XL: as TESTPOOL1
+    {"TESTPOOL9",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  the bench slot (XL board on the analyzer fixture, no Atari): as TESTPOOL1
 };
 
 constexpr HwTypeTiming hwTypeTiming() {
@@ -88,7 +89,7 @@ constexpr HwTypeTiming hwTypeTiming() {
 
 static constexpr HwTypeTiming HW_TYPE_TIMING = hwTypeTiming();
 static_assert(HW_TYPE_TIMING.headNops >= 0,
-              "Unsupported HW_TYPE; use TESTPOOL1-7, 130XE, 600XL, or 800XL");
+              "Unsupported HW_TYPE; use TESTPOOL1-9, 130XE, 600XL, or 800XL");
 
 #ifndef HEAD_NOPS
 #define HEAD_NOPS HW_TYPE_TIMING.headNops
