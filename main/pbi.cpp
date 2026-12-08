@@ -35,6 +35,7 @@
 #include "esp_err.h"
 #include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
+#include "dieTemp.h"   // the io: line's die temperature
 #include <deque>
 #include <functional>
 #include <algorithm>
@@ -452,11 +453,19 @@ void handleSerialIO(PbiIocb *pbiRequest) {
         handleSerialInput();
         lastPrint = elapsedSec;
         DRAM_ATTR static int lastIoCount = 0;
+        // Main's die temperature (dieTemp.h: a peripheral, read only here,
+        // cold), refreshed every 10 s, on every io: line.
+        DRAM_ATTR static int lastDieTempSec = -999;
+        DRAM_ATTR static DieTempText dieTemp = {};
+        if (elapsedSec - lastDieTempSec >= 10) {
+            dieTemp = dieTempText();
+            lastDieTempSec = elapsedSec;
+        }
         LOG(DRAM_STR("%02d:%02d:%02d io: %8d (%3d) irq %d "
-            "halt %d evict %d/%d"),
+            "halt %d evict %d/%d die %s C"),
             elapsedSec/3600, (elapsedSec/60)%60, elapsedSec%60, ioCount,  
             ioCount - lastIoCount, 
-            pbiInterruptCount, haltCount, extMem.evictCount, extMem.swapCount);
+            pbiInterruptCount, haltCount, extMem.evictCount, extMem.swapCount, dieTemp.c);
 #if A8BB_SIDECAR
         // Sidecar link reads: NEW payloads and faulted reads, total (since
         // the last line), with the faults broken down when there are new ones.

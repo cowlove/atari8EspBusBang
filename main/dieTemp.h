@@ -15,11 +15,13 @@
 #include <stdio.h>
 
 #ifdef CSIM
-static inline float dieTempC() { return NAN; }
+inline float dieTempC() { return NAN; }
 #else
 #include "driver/temperature_sensor.h"
 
-static inline float dieTempC()
+// inline, not static: one sensor handle for the whole app (the driver
+// allows one), shared by every file that includes this.
+inline float dieTempC()
 {
     // The S3's ranges (esp_hal_ana_conv/esp32s3/temperature_sensor_periph.c),
     // from cold to hot.
@@ -64,7 +66,7 @@ static inline float dieTempC()
 struct DieTempText {
     char c[28];
 };
-static inline DieTempText dieTempText()
+inline DieTempText dieTempText()
 {
     DieTempText t;
     const float c = dieTempC();
