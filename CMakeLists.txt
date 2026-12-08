@@ -17,6 +17,15 @@ idf_build_set_property(COMPILE_DEFINITIONS "DISK_IMAGE_SMB_KCONFIG=1" APPEND)
 # sidecar/main/sidecarApp.cpp). boot.sh passes these on to the Sidecar's
 # build too (boot_sidecar.sh, boot_net.sh), and tools/clear_build_defines.sh
 # clears them (this list) when not given.
+# Board version 3 (PCBWay's bare-module XL boards, main/pinDefs.h) has its own
+# link defaults: 468,750 frames/s (15 MHz BCLK), rising edge at both ends:
+# clean on its direct traces (link sweep, 2026-12-08), where the DevKitC
+# carrier's wiring wasn't. An explicit -DI2SLINK_FRAMES_PER_SECOND wins.
+# boot_sidecar.sh / boot_net.sh pass BOARD_VERSION to the Sidecar's build,
+# so both ends agree.
+if(DEFINED BOARD_VERSION AND BOARD_VERSION STREQUAL "3" AND NOT DEFINED I2SLINK_FRAMES_PER_SECOND)
+    idf_build_set_property(COMPILE_DEFINITIONS "I2SLINK_FRAMES_PER_SECOND=468750" APPEND)
+endif()
 foreach(link_define_name I2SLINK_FRAMES_PER_SECOND I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT)
     if(DEFINED ${link_define_name})
         idf_build_set_property(COMPILE_DEFINITIONS "${link_define_name}=${${link_define_name}}" APPEND)

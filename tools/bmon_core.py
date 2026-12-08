@@ -8,7 +8,7 @@ pbiROM...). The exit path copies that section whole into a PSRAM block
 from it, and the freeze and wedge-detector/BRK-trap heads (core1Frozen*, wedge*).
 Cores from before that copy have no core1HotCopy: nothing to print.
 
-Usage: tools/bmon_core.py [--board 1|2] [--gdb GDB] <core.bin|core.elf> <main.elf>
+Usage: tools/bmon_core.py [--board 1|2|3] [--gdb GDB] <core.bin|core.elf> <main.elf>
   core.bin: the stash's .core.bin (a 12-byte header before the ELF core) or a
   bare ELF core. main.elf: the build that wrote it (stash/elf/<sha>.elf.gz,
   gunzipped; tools/core_app_sha.py names it).
@@ -55,7 +55,7 @@ def gdb_values(gdb, elf, core, exprs, dumps):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--board", type=int, default=1, choices=(1, 2), help="BOARD_VERSION (default 1)")
+    ap.add_argument("--board", type=int, default=1, choices=(1, 2, 3), help="BOARD_VERSION (default 1; 3 has 2's pins)")
     ap.add_argument("--gdb", default=find_gdb())
     ap.add_argument("core")
     ap.add_argument("elf")
@@ -73,7 +73,7 @@ def main():
             src.seek(12)
             dst.write(src.read())
 
-    if a.board == 2:   # A0-A13 GPIO1-14, R/W GPIO15, A14-A15 GPIO16-17
+    if a.board >= 2:   # A0-A13 GPIO1-14, R/W GPIO15, A14-A15 GPIO16-17
         rw_bit = 1 << 15
         addr = lambda r: ((r >> 1) & 0x3fff) | (((r >> 16) & 3) << 14)
     else:              # A0-A15 GPIO1-16, R/W GPIO17

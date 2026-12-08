@@ -53,7 +53,7 @@ static_assert(bus.addrHi.bits == l1BlockBits && bus.addrLo.bits == 16 - l1BlockB
 // board version 1 (static counts, tools/core1_cycle_count.py: P1 11, P3 38, P5
 // 69 D500_ADDR / 70 D500_DATA): without these version 2's P1 lands at 10
 // (head scheduling) and P3/P5 4 earlier, untested timing.
-#if A8BB_BOARD_VERSION == 2
+#if A8BB_PINMAP_V2   // versions 2 and 3
 static constexpr int boardHeadNops = 1, boardRdDataNops = 3, boardWrSampleNops = 3;
 #else
 static constexpr int boardHeadNops = 0, boardRdDataNops = 0, boardWrSampleNops = 0;
