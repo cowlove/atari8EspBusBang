@@ -10,9 +10,20 @@ high for the first 100 us among lows, 200 us all high, then each pin low for
 half: the pin under test must be there at the connector (else: an open joint,
 or the net held), and no other pin may follow it (else: a short).
 
+--fast (a 100 MHz capture of the fast walk, its marker REFRESH EXTSEL A12 A8
+A4 A0 A3 A7 high): 20 us of marker, 4 us steps (2 us driven), each pin high
+among lows, all high, each low among highs, all low, then D0-D7, A0-A15 and
+all 31 toggled together 4 times. Each pin's edges are timed from the marker's
+own leading edge and compared with the other pins' (the median): a pin more
+than --skew-ns late, or missing an edge, has a resistive joint or weak
+driver; any other pin that moves while one switches (or while a group
+toggles) shows crosstalk, a marginal short, or ground bounce.
+
 Usage: tools/board_selftest_check.py CAPTURE.csv [--freq 1e6]
+       tools/board_selftest_check.py --fast CAPTURE.csv [--freq 100e6] [--skew-ns 40]
 Exit 0: every step as expected.
 """
+import statistics
 import argparse
 import csv
 import sys
@@ -28,8 +39,12 @@ MARKER_US, GAP_US, STEP_US, DRIVEN_US, READ_AT_US = 500, 200, 200, 100, 50
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("csv")
-    ap.add_argument("--freq", type=float, default=1e6)
+    ap.add_argument("--freq", type=float)
+    ap.add_argument("--fast", action="store_true")
+    ap.add_argument("--skew-ns", type=float, default=40)
     a = ap.parse_args()
+    if a.freq is None:
+        a.freq = 100e6 if a.fast else 1e6
     with open(a.csv) as f:
         r = csv.reader(f)
         header = next(r)
@@ -42,6 +57,9 @@ def main():
 
     def at(row, name):
         return rows[row][col[name]]
+
+    if a.fast:
+        sys.exit(check_fast(a, rows, col, per_us))
 
     marker = None
     for i, row in enumerate(rows):
@@ -99,6 +117,120 @@ def main():
         print("  " + p)
     print("  PASS: every pin reaches the connector alone" if not problems else f"  FAIL: {len(problems)} problem(s)")
     sys.exit(1 if problems else 0)
+
+
+FAST_MARKER = {"REFRESH", "EXTSEL", "A12", "A8", "A4", "A0", "A3", "A7"}
+F_MARKER, F_STEP, F_DRIVEN, F_TOGGLES = 20000, 4000, 2000, 4   # ns
+
+
+def check_fast(a, rows, col, per_us):
+    ns = 1e9 / a.freq   # per sample
+    n = len(PINS)
+    idx = [col[p] for p in PINS]
+    marker = None
+    for i, row in enumerate(rows):
+        if all(row[col[p]] == (p in FAST_MARKER) for p in PINS):
+            marker = i
+            break
+    if marker is None:
+        print(f"fast walk: no marker ({' '.join(sorted(FAST_MARKER))} high, the rest low) in {a.csv}")
+        return 1
+    total = F_MARKER + F_STEP + n * F_STEP + F_STEP + n * F_STEP + F_STEP + 3 * F_TOGGLES * F_STEP + F_STEP
+    if marker + int(total / ns) >= len(rows):
+        print(f"fast walk: the capture ends {len(rows) - marker} samples after the marker; it needs {int(total / ns)}")
+        return 1
+
+    def row_at(t_ns):
+        return marker + int(round(t_ns / ns))
+
+    def edge(pin, t_ns, to, window=600):
+        """The first sample at or after t_ns - 100 where pin reaches `to`, in ns from t_ns; None if not
+        within window ns."""
+        c = col[pin]
+        lo, hi = row_at(t_ns - 100), row_at(t_ns + window)
+        for r in range(lo, hi):
+            if rows[r][c] == to:
+                return (r - marker) * ns - t_ns
+        return None
+
+    def glitches(t0_ns, t1_ns, idle, skip):
+        """Pins (not in skip) that leave their idle level between t0 and t1."""
+        out = {}
+        for p in PINS:
+            if p in skip:
+                continue
+            c = col[p]
+            bad = sum(1 for r in range(row_at(t0_ns), row_at(t1_ns)) if rows[r][c] != idle)
+            if bad:
+                out[p] = bad
+        return out
+
+    problems = []
+    timing = {}   # pin -> [rise1, fall1, fall2, rise2] (ns from the step's write)
+    base1 = F_MARKER + F_STEP
+    base2 = base1 + n * F_STEP + F_STEP
+    # The marker's own leading edge is t = 0 for every pin; a pin's offsets
+    # are its write-to-connector delay, the same for all on a good board.
+    for k, pin in enumerate(PINS):
+        t1 = base1 + k * F_STEP
+        t2 = base2 + k * F_STEP
+        e = [edge(pin, t1, 1), edge(pin, t1 + F_DRIVEN, 0), edge(pin, t2, 0), edge(pin, t2 + F_DRIVEN, 1)]
+        timing[pin] = e
+        missing = [w for w, v in zip(("rise among lows", "fall among lows", "fall among highs",
+                                      "rise among highs"), e) if v is None]
+        if missing:
+            problems.append(f"{pin}: no edge at the connector for {', '.join(missing)}")
+        g = glitches(t1 - 200, t1 + F_STEP - 200, 0, {pin})
+        g.update(glitches(t2 - 200, t2 + F_STEP - 200, 1, {pin}))
+        for other, cnt in g.items():
+            problems.append(f"{other} moved ({cnt * ns:.0f} ns) while {pin} switched: crosstalk or a marginal short")
+    cols = list(zip(*[v for v in timing.values()]))
+    meds = [statistics.median([x for x in c if x is not None]) if any(x is not None for x in c) else 0 for c in cols]
+    print(f"fast walk, {a.csv}: marker at row {marker}, {ns:.0f} ns a sample; edge offsets in ns "
+          f"(rise/fall among lows, fall/rise among highs), median {' '.join(f'{m:.0f}' for m in meds)}:")
+    line = []
+    for pin, e in timing.items():
+        late = [v is not None and abs(v - m) > a.skew_ns for v, m in zip(e, meds)]
+        mark = " <-- " if any(late) else ""
+        line.append(f"{pin:>7} {' '.join('  -- ' if v is None else f'{v:5.0f}' for v in e)}{mark}")
+        if any(late):
+            problems.append(f"{pin}: edges {', '.join(f'{v:.0f}' for v in e if v is not None)} ns against a median of "
+                            f"{', '.join(f'{m:.0f}' for m in meds)}: more than {a.skew_ns:.0f} ns off: a resistive "
+                            f"joint or a weak driver")
+    for l in line:
+        print("  " + l)
+    # The groups toggled together: the others must stay low; report each
+    # group member's worst offset from the group's median edge.
+    tg = base2 + n * F_STEP + F_STEP
+    groups = (("D0-D7", PINS[16:24]), ("A0-A15", PINS[0:16]), ("all 31", PINS))
+    for gi, (gname, members) in enumerate(groups):
+        worst = {}
+        for k in range(F_TOGGLES):
+            t = tg + (gi * F_TOGGLES + k) * F_STEP
+            g = glitches(t - 200, t + F_STEP - 200, 0, set(members))
+            for other, cnt in g.items():
+                problems.append(f"{other} moved ({cnt * ns:.0f} ns) while {gname} toggled: ground bounce or crosstalk")
+            for to, tt in ((1, t), (0, t + F_DRIVEN)):
+                es = {p: edge(p, tt, to) for p in members}
+                vals = [v for v in es.values() if v is not None]
+                if not vals:
+                    continue
+                med = statistics.median(vals)
+                for p, v in es.items():
+                    d = None if v is None else v - med
+                    if d is None or abs(d) > abs(worst.get(p, 0) or 0):
+                        worst[p] = d
+        off = {p: d for p, d in worst.items() if d is None or abs(d) > a.skew_ns}
+        print(f"  {gname} together: worst skew from the group's median "
+              f"{max((abs(d) for d in worst.values() if d is not None), default=0):.0f} ns")
+        for p, d in off.items():
+            problems.append(f"{p}: {'missed an edge' if d is None else f'{d:+.0f} ns from the others'} "
+                            f"while {gname} toggled together")
+    for p in problems:
+        print("  " + p)
+    print("  PASS: every pin's edges with the others', no crosstalk" if not problems
+          else f"  FAIL: {len(problems)} problem(s)")
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

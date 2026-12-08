@@ -322,6 +322,81 @@ void walkCycle()
     allInputs(GPIO_FLOATING);
 }
 
+// Part 3b: the fast walk, at main's operating drive (the reset default,
+// GPIO_DRIVE_CAP_2), for a 100 MHz capture (tools/board_selftest_check.py
+// --fast): edges per pin at the connector, against the others, show a joint
+// that only resists (a slow or late edge), and a pin that moves while
+// another switches shows crosstalk or ground bounce. Its own marker (on the
+// master's channels 0-15: 0110 0101 0101 0101 = complex:0:16:0xAAA6: REFRESH
+// EXTSEL A12 A8 A4 A0 A3 A7 high), 20 us; then 4 us steps: each pin high
+// for 2 us among lows, all high, each low for 2 us among highs, all low;
+// then the groups toggled together, 4 times each (2 us high, 2 us low), the
+// rest low: D0-D7, A0-A15, all 31. ~330 us, interrupts off, CCOUNT timing.
+constexpr int kFastMarker[] = {30, 26, 12, 8, 4, 0, 3, 7};
+constexpr uint32_t kFastMarkerNs = 20000, kFastStepNs = 4000, kFastDrivenNs = 2000, kFastToggles = 4;
+
+inline void waitNs(uint32_t t0, uint32_t ns) { while (XTHAL_GET_CCOUNT() - t0 < ns * 6u / 25u) {} }   // 240 MHz
+
+struct BankMask {
+    uint32_t lo = 0, hi = 0;   // GPIO0-31, GPIO32-48
+    void add(int gpio) { (gpio < 32 ? lo : hi) |= 1u << (gpio & 31); }
+    void set(bool high) const
+    {
+        if (lo) REG_WRITE(high ? GPIO_OUT_W1TS_REG : GPIO_OUT_W1TC_REG, lo);
+        if (hi) REG_WRITE(high ? GPIO_OUT1_W1TS_REG : GPIO_OUT1_W1TC_REG, hi);
+    }
+};
+
+void fastCycle()
+{
+    BankMask all, data, addr, marker;
+    for (int i = 0; i < kPins; ++i) {
+        all.add(kPinList[i].gpio);
+        if (i < 16) addr.add(kPinList[i].gpio);
+        else if (i < 24) data.add(kPinList[i].gpio);
+    }
+    for (const int m : kFastMarker) marker.add(kPinList[m].gpio);
+    for (const TestPin &p : kPinList)
+        gpio_set_drive_capability(static_cast<gpio_num_t>(p.gpio), GPIO_DRIVE_CAP_2);
+    allOutputs(false);
+    portDISABLE_INTERRUPTS();
+    uint32_t t = 0;
+    const uint32_t t0 = XTHAL_GET_CCOUNT();
+    marker.set(true);
+    waitNs(t0, t += kFastMarkerNs);
+    marker.set(false);
+    waitNs(t0, t += kFastStepNs);
+    for (int i = 0; i < kPins; ++i) {
+        setOut(kPinList[i].gpio, true);
+        waitNs(t0, t + kFastDrivenNs);
+        setOut(kPinList[i].gpio, false);
+        waitNs(t0, t += kFastStepNs);
+    }
+    all.set(true);
+    waitNs(t0, t += kFastStepNs);
+    for (int i = 0; i < kPins; ++i) {
+        setOut(kPinList[i].gpio, false);
+        waitNs(t0, t + kFastDrivenNs);
+        setOut(kPinList[i].gpio, true);
+        waitNs(t0, t += kFastStepNs);
+    }
+    all.set(false);
+    waitNs(t0, t += kFastStepNs);
+    for (const BankMask *g : {&data, &addr, &all}) {
+        for (uint32_t k = 0; k < kFastToggles; ++k) {
+            g->set(true);
+            waitNs(t0, t + kFastDrivenNs);
+            g->set(false);
+            waitNs(t0, t += kFastStepNs);
+        }
+    }
+    waitNs(t0, t += kFastStepNs);
+    portENABLE_INTERRUPTS();
+    allInputs(GPIO_FLOATING);
+    for (const TestPin &p : kPinList)
+        gpio_set_drive_capability(static_cast<gpio_num_t>(p.gpio), GPIO_DRIVE_CAP_0);
+}
+
 }  // namespace
 
 void boardSelftestRun()
@@ -357,11 +432,15 @@ void boardSelftestRun()
                 (unsigned)kDrivenUs);
             for (const TestPin &p : kPinList) LOG(" %s", p.name);
             LOG("\n");
+            LOG("BOARD_SELFTEST: and after each, the FAST walk (operating drive; trigger complex:0:16:0xAAA6): "
+                "marker %u ns, %u ns steps (%u driven), then D0-D7, A0-A15 and all toggled together %u times\n",
+                (unsigned)kFastMarkerNs, (unsigned)kFastStepNs, (unsigned)kFastDrivenNs, (unsigned)kFastToggles);
             const uint32_t start = millis();
             uint32_t cycles = 0, lastNote = start;
             bool stopped = false;
             while (millis() - start < BOARD_SELFTEST_WALK_SEC * 1000u) {
                 walkCycle();
+                fastCycle();
                 ++cycles;
                 const uint32_t e = phi2Edges(20);
                 if (e > 4) {
