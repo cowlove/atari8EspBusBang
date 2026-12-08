@@ -7,6 +7,7 @@
 #include "sidecar.h"
 
 #include "a8log.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -149,6 +150,19 @@ void sidecarNetConfigure(const SidecarNetSettings &s, SidecarStream &telnet)
     char macString[13];
     snprintf(macString, sizeof(macString), "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4],
              mac[5]);
+#ifdef HW_TYPE
+    // A test-pool slot (boot.sh -p: HW_TYPE "TESTPOOL<n>") names the board in
+    // place of a $MAC hostname (the default, busbang-$MAC): testpool<n>.local,
+    // for NET_HOST. A hostname without $MAC (a configuration's own) stays.
+    // (HW_TYPE as a slot ID: AGENTS.md's cleanup item.)
+    if (settings.hostname.find("$MAC") != std::string::npos) {
+        std::string slot;
+        for (const char *p = HW_TYPE; *p; ++p)
+            if (isalnum(static_cast<unsigned char>(*p)) || *p == '-')
+                slot += static_cast<char>(tolower(static_cast<unsigned char>(*p)));
+        if (!slot.empty()) settings.hostname = slot;
+    }
+#endif
     for (size_t at = 0; (at = settings.hostname.find("$MAC", at)) != std::string::npos; at += 12)
         settings.hostname.replace(at, 4, macString);
     if (!settings.wifi) {

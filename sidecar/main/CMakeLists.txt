@@ -11,7 +11,9 @@ idf_component_register(
 # Experiment knobs from tools/boot_sidecar.sh's SIDECAR_DEFINES (e.g.
 # SIDECAR_DEFINES=-DSLOT_TUNE=0): cache variables, cleared by boot_sidecar.sh
 # when not given.
-foreach(define_name SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG BOOT_TOKEN TEST_UNHEALTHY)
+# HW_TYPE: boot.sh -p's test-pool slot ("TESTPOOL<n>"), passed on from main's -D args: the
+# Sidecar's mDNS name (sidecarNet.cpp).
+foreach(define_name SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG BOOT_TOKEN TEST_UNHEALTHY HW_TYPE)
     if(DEFINED ${define_name})
         target_compile_definitions(${COMPONENT_LIB} PRIVATE "${define_name}=${${define_name}}")
     endif()
