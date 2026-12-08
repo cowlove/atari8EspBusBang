@@ -119,6 +119,10 @@ def main():
     sys.exit(1 if problems else 0)
 
 
+# Main's pins on GPIO32-48 (GPIO_OUT1): a write there lands a few tens of ns
+# after the GPIO_OUT write of a group toggle (two register writes), and its
+# path runs ~20 ns later even alone: edges are compared within each bank.
+BANK1 = {"D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "PHI2", "EXTSEL", "MPD", "RDY", "IRQ"}
 FAST_MARKER = {"REFRESH", "EXTSEL", "A12", "A8", "A4", "A0", "A3", "A7"}
 F_MARKER, F_STEP, F_DRIVEN, F_TOGGLES = 20000, 4000, 2000, 4   # ns
 
@@ -184,12 +188,17 @@ def check_fast(a, rows, col, per_us):
         g.update(glitches(t2 - 200, t2 + F_STEP - 200, 1, {pin}))
         for other, cnt in g.items():
             problems.append(f"{other} moved ({cnt * ns:.0f} ns) while {pin} switched: crosstalk or a marginal short")
-    cols = list(zip(*[v for v in timing.values()]))
-    meds = [statistics.median([x for x in c if x is not None]) if any(x is not None for x in c) else 0 for c in cols]
+    def medians(pins):
+        cols = list(zip(*[timing[p] for p in pins]))
+        return [statistics.median([x for x in c if x is not None]) if any(x is not None for x in c) else 0
+                for c in cols]
+    bank_meds = {0: medians([p for p in PINS if p not in BANK1]), 1: medians([p for p in PINS if p in BANK1])}
     print(f"fast walk, {a.csv}: marker at row {marker}, {ns:.0f} ns a sample; edge offsets in ns "
-          f"(rise/fall among lows, fall/rise among highs), median {' '.join(f'{m:.0f}' for m in meds)}:")
+          f"(rise/fall among lows, fall/rise among highs); medians GPIO0-31 "
+          f"{' '.join(f'{m:.0f}' for m in bank_meds[0])}, GPIO32-48 {' '.join(f'{m:.0f}' for m in bank_meds[1])}:")
     line = []
     for pin, e in timing.items():
+        meds = bank_meds[1 if pin in BANK1 else 0]
         late = [v is not None and abs(v - m) > a.skew_ns for v, m in zip(e, meds)]
         mark = " <-- " if any(late) else ""
         line.append(f"{pin:>7} {' '.join('  -- ' if v is None else f'{v:5.0f}' for v in e)}{mark}")
@@ -211,17 +220,18 @@ def check_fast(a, rows, col, per_us):
             for other, cnt in g.items():
                 problems.append(f"{other} moved ({cnt * ns:.0f} ns) while {gname} toggled: ground bounce or crosstalk")
             for to, tt in ((1, t), (0, t + F_DRIVEN)):
-                es = {p: edge(p, tt, to) for p in members}
-                vals = [v for v in es.values() if v is not None]
-                if not vals:
-                    continue
-                med = statistics.median(vals)
-                for p, v in es.items():
-                    d = None if v is None else v - med
-                    if d is None or abs(d) > abs(worst.get(p, 0) or 0):
-                        worst[p] = d
+                for bank in (0, 1):
+                    es = {p: edge(p, tt, to) for p in members if (p in BANK1) == bool(bank)}
+                    vals = [v for v in es.values() if v is not None]
+                    if not vals:
+                        continue
+                    med = statistics.median(vals)
+                    for p, v in es.items():
+                        d = None if v is None else v - med
+                        if d is None or abs(d) > abs(worst.get(p, 0) or 0):
+                            worst[p] = d
         off = {p: d for p, d in worst.items() if d is None or abs(d) > a.skew_ns}
-        print(f"  {gname} together: worst skew from the group's median "
+        print(f"  {gname} together: worst skew from its bank's median "
               f"{max((abs(d) for d in worst.values() if d is not None), default=0):.0f} ns")
         for p, d in off.items():
             problems.append(f"{p}: {'missed an edge' if d is None else f'{d:+.0f} ns from the others'} "
