@@ -1,0 +1,104 @@
+# The logic analyzer: lessons and the next PBI adapter
+
+Dr. Gusman's LogicAnalyzer: two Pico 2 boards (the V2 firmware, 24 channels each) on the PBI adapter card `hardware/pbiLogicAnalyzerAdapter`.
+- **Day-to-day use** (capture commands, triggers, decoding): `docs/DIAGNOSTICS.md`, "The logic analyzer".
+- **This file:** what we learned from the first adapter (2026-12-06 on), and the plan for a second one.
+
+## The current adapter (as wired: from its netlist, 2026-12-09)
+
+**Connectors:**
+- **J2:** the PBI edge, to the Atari.
+- **J1:** a 50-pin pass-through socket, where main's board plugs in.
+- **J3, J4:** one analyzer board each, through the V2 board's 2x16 input header.
+- **J5:** TRIG and the spare inputs H1-H3.
+
+| Board | Channels 0-15 (the only ones a trigger can use) | Channels 16-23 |
+|---|---|---|
+| J3 | D0, REFRESH, EXTSEL, PHI2, A14, A12, A10, A8, A6, A4, A2, A0, A1, A3, A5, A7 | A9, A11, A13, A15, RW (READ), RDY (READY), EXTDEC, D1 |
+| J4 | NC, NC, NC, H7, H5, H3, H1, CAS, IRQ, D6, D4, D2, D3, D5, D7, MPD | RAS, H2, H4, H6, NC, NC, NC, NC |
+
+What isn't captured:
+- **Not wired:** RESET (pin 34), AUDIO (49), and PBI pins 33/37/39.
+- **CAS/RAS** are taken from J1, main's side, only: J2's pins 41/44 aren't connected.
+- **Unused:** seven of J4's inputs.
+- **TRIG** (J5) is an output: a diode from the boards' chain line, high when the master triggers.
+
+Channel name files are in `tools/la_names/`, derived from both netlists. The V2 header interleaves its inputs (pin 9 = DIN12 ... pin 31 = DIN1, pin 32 = DIN24), which is why the address lines aren't in order.
+
+## Lessons from the first adapter
+
+1. **The full address isn't on any board's channels 0-15, so no address trigger works.**
+   - A board's trigger patterns only see its channels 0-15: up to 16 bits for a complex trigger, 5 for a fast one.
+   - J3's channels 0-15 lack A9, A11, A13 and A15, so a `$0206` pattern also fired on `$A006`, which is SDX's `STA $D501` operand, constantly.
+   - The workaround was firmware-made: `-DLA_TRIGGER=1` holds extSel_ low for ~2 scanlines at a failure exit, making a combination never seen otherwise: REFRESH, EXTSEL low and PHI2 high together (`fast:1:3:4`).
+   - The next board should allow a full-address trigger and a firmware trigger line.
+2. **The two boards share no signal, so aligning them needs a trick.**
+   - PHI2, RW and the address are all on J3, and nothing is on both boards.
+   - `la_decode.py --check-skew` matches D0-D1 (J3) edges against D2-D7 (J4) edges: aligned is 0/-1 samples. This works only when the data bus is busy.
+   - J4 alone can't be decoded: data without PHI2, RW or an address.
+   - The next board replicates the timing and control lines on both boards.
+3. **Chaining has rules.**
+   - The master must use a pattern trigger. The others are armed first with an edge trigger on channel 24, the chain input.
+   - Global channel n = board n // 24, channel n % 24, in `--dev` order.
+   - The adapter joins both boards' trigger pins (net TRIG), so either board can be the master in software. There are name files for both orders (`_j3_master`, `_j4_master`).
+4. **Use a long pre-trigger.** The vendor's driver caps the pre-trigger at a tenth of the buffer, but the firmware only checks that pre plus post fit. `tools/la_capture.py`, a Python port of the protocol (v6.0.0.1, with multi-board support, which `TerminalCapture` lacks), uses most of the buffer: 786 us at 100 MHz with 48 channels. We need it: the BRK trap's trigger comes 150-300 us after the event.
+5. **The adapter changes the bus it observes.**
+   - **.1:** clean for hours under HALT_STRESS, then `-17` BRKs within 10 s on its first two boots with the card fitted (2026-12-06; an OS VBI loop doubled a read and skipped a byte, with no halt involved).
+   - **.8:** failing every 15-60 min before; ran 37+ minutes clean after its card went in.
+   - **.7:** died at early boot with cards fitted (2026-11-30). This is confounded: its 5 V supply was failing too.
+   - So the card's stubs and loading matter. Before blaming code for an unexplained early-boot death, ask whether a card is fitted. The next board needs proper signal-integrity design (below).
+6. **Label the boards physically.** .1's `BUSA_J3`/`BUSA_J4` entries in `tools/config` were swapped once (fixed 2026-12-06). Identify boards by serial number, not by which port appeared first.
+7. **It found real things:**
+   - The halted 6502's address output losing A15 (1→0) late in halts of ~0.5-1+ ms, and correct again after the release. Two captures on .8, 2026-12-07; this led to `HALT_HOLD_US` and the halt-latency work.
+   - RDY held low through an entire 7.86 ms capture, a hold the firmware's first latency bound missed.
+8. **The adapter is also a test fixture.** `-DBOARD_SELFTEST` (via `tools/board_selftest.sh`) uses it to judge a new main board's pins at the connector: a slow walk at 1 MHz for opens and shorts, and a fast walk at 100 MHz for edge timing and crosstalk.
+9. **An analog companion is ready but untried.** `tools/ascope/` (2026-12-07) is a Pico 2 as a slow analog scope: 3 ADC channels at 500 kS/s, triggered by the analyzers' chain. It's built but not yet run. Analog levels (A15's during a halt, RDY's edges, AUDIO) are what the digital capture can't show.
+
+## The next adapter: goals
+
+1. **Capture every PBI signal that can be useful.** Add RESET, both RAS/CAS (the Atari's at J2 and main's at J1, if they differ), and PBI pins 33/37/39 (check the 800XL PBI pinout; capture them if they carry anything). Keep spare H inputs for signals from main's or the Sidecar's board.
+2. **Each board can be decoded on its own.** Both boards get PHI2, RW, RDY, EXTSEL, REFRESH and IRQ. Each capture is then self-describing (address or data per cycle, with its phase), and alignment is checked directly on PHI2's edges.
+3. **Useful triggers on both boards.** A full 16-bit address trigger on one board; a data-byte plus control trigger on the other; a fast trigger on a firmware-driven line.
+4. **Less effect on the bus.** See "Signal integrity" below.
+
+## Proposed channel map (a starting point, not final)
+
+**Board A (the address board):**
+
+| Channels | Signals |
+|---|---|
+| 0-15 | A0-A15, in order (complex trigger on any full address) |
+| 16-23 | PHI2, RW, RDY, EXTSEL, REFRESH, IRQ, RESET, H1 |
+
+**Board B (the data board):**
+
+| Channels | Signals |
+|---|---|
+| 0-4 | PHI2, RW, EXTSEL, RDY, FWTRIG (fast-trigger group) |
+| 5-12 | D0-D7 |
+| 13-15 | REFRESH, EXTDEC, MPD |
+| 16-23 | IRQ, RAS, CAS, RAS/CAS from main's side (or pins 33/37/39), H2-H4 |
+
+- **Board B's trigger options:**
+  - a complex trigger on channels 0-12 (a data byte plus RW/PHI2/EXTSEL/RDY, e.g. "write of `$xx` while PHI2 is high");
+  - a fast trigger on FWTRIG alone or with the phase (low trigger latency).
+- **FWTRIG** is a line main or the Sidecar drives at the moment of interest. It would replace LA_TRIGGER's extSel_ trick, which disturbs the bus it marks. Main has no spare GPIO, so it would probably come from the Sidecar, which already taps the bus and can watch for failures. Route it to the boards and to J5 for the ascope.
+- **The trade-off:** a combined address-plus-data trigger is impossible with 16 trigger bits on each board. An address trigger matches reads and writes alike. An exact "write to `$D301`" event comes from the firmware's FWTRIG instead.
+- **Board count:** this map uses 48 channels. A third chained board (up to 5 are supported) would add room for more main- or Sidecar-side signals.
+
+## Signal integrity and mechanics
+
+- **Tap through buffers or series resistors placed right at J2**, not long unterminated stubs. Candidates: 74LVC/74AHC buffers (one load per line), or ~100-330 Ω series resistors at the tap.
+  - Check the V2 board's input stage first (its VREF pin and its input thresholds and protection), to choose between buffering and level-shifting.
+  - Buffers add a fixed delay. Keep it equal across all lines, so the phase measurements stay meaningful.
+- **Keep the J2→J1 pass-through short and direct**, over a solid ground plane, with ground pins interleaved as on the PBI.
+- **Power the buffers from the Atari's 5 V** (with a jumper option), so an unpowered Atari doesn't back-power through the inputs.
+- **Make adding or removing the card a deliberate, recorded event** (an entry in `docs/testpool.md`), since it changes the experiment.
+- **Add an ascope header:** three analog taps (e.g. A15, RDY, PHI2, or AUDIO) behind a jumper, through high-value resistors.
+- **Fit the analyzers' boards by keyed connectors with the board label silk-screened** (lesson 6).
+
+## Open questions
+
+- What do PBI pins 33/37/39 carry on the 800XL and 600XL? Is the ECI on the 130XE worth a version of this card?
+- Why does the current card take CAS/RAS from J1 only? Do main's and the Atari's RAS/CAS differ?
+- Has `la_capture.py` been run on the hardware in chained mode? (It was tested against an emulator of the firmware; captures since then may have used the vendor's GUI.)
