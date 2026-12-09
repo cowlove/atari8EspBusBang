@@ -153,6 +153,23 @@ The header approach is new; prove these before spinning.
   - an analog header for the classic-ESP32 sampler (`tools/ascope_esp32/`).
   - Note: an interposer adds another connector pair. Measure it with `BOARD_SELFTEST` and soak runs against the plain stack.
 
+## The bring-up test fixture (the user, 2026-12-09)
+
+The PCBWay XL boards worked almost out of the box, which was lucky: we weren't ready for serious hardware diagnostics. For the 2x30 boards, a test fixture that plays the Atari.
+
+- **The board:** a bare, component-free carrier for a DevKitC-1 ESP32-S3 N8R2, mating the 60-pin bus header. It's cheap and quick: order it locally (bare boards from OSH Park) while the PCBWay boards are in the works.
+- **The flow:**
+  1. The new board runs `boot.sh -sc --bringup` and its own self-tests (`BOARD_SELFTEST`) first.
+  2. Then the fixture drives the header like an Atari: a clock (PHI2), addresses, R/W and memory requests, and checks what the board under test serves: data, EXTSEL, READY (halts), IRQ, the triggers.
+- **Firmware:** a separate, simple app for the fixture. Reuse what exists:
+  - `FAKE_CLOCK` and `FAKE_SIO` already have core 0 playing the 6502's PBI side (a fake clock, R/W and A0; PBI requests, bank ops);
+  - `tools/board_selftest_check.py` already judges pins by net.
+- **Notes for when it's designed** (not now):
+  - **Pin budget.** A DevKitC-1 N8R2 has ~36 usable GPIOs (its quad PSRAM leaves GPIO35-37 free). The fixture needs A0-A15, D0-D7, PHI2, RW and REFRESH as outputs (27), and EXTSEL, READY, IRQ and MPD as inputs (4), which makes 31; `MAIN_TRIG` and `SC_TRIG` make 33. That fits, but tightly, and USB D−/D+ (GPIO19/20) are best kept for the fixture's own console.
+  - **Power.** If the fixture powers the board under test through header pins 47/48 from its USB 5 V, two S3 modules' Wi-Fi peaks may exceed a USB port's budget. Plan a separate 5 V input.
+  - **Strap pins.** The fixture's own straps (GPIO0, 3, 45, 46) carry bus signals once wired. Keep its flashing and boot independent of the board under test, e.g. by not plugging the board in until the fixture runs.
+  - **Speed.** A fixture on an S3 can't run a real 1.79 MHz bus cycle with full checks the way core 1 serves one. It doesn't need to: slow cycles prove connectivity and logic. A timing margin test comes after, on a real Atari with the analyzer.
+
 ## 4. Open questions
 
 - What do PBI pins 33, 37 and 39 carry on the 600XL/800XL? (GND on the header today.)
