@@ -154,7 +154,7 @@ void sidecarNetConfigure(const SidecarNetSettings &s, SidecarStream &telnet)
     // A test-pool slot (boot.sh -p: HW_TYPE "TESTPOOL<n>") names the board in
     // place of a $MAC hostname (the default, busbang-$MAC): testpool<n>.local,
     // for NET_HOST. A hostname without $MAC (a configuration's own) stays.
-    // (HW_TYPE as a slot ID: AGENTS.md's cleanup item.)
+    // (HW_TYPE as a slot ID: TODO.md's cleanup item.)
     if (settings.hostname.find("$MAC") != std::string::npos) {
         std::string slot;
         for (const char *p = HW_TYPE; *p; ++p)

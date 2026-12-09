@@ -105,4 +105,4 @@ Each of these was a real failure on the pool:
 - The no-clock case hasn't been seen on the pool yet (boot.sh usually powers the Atari on during main's setup).
 - The hardware fix for D5.
 - An OTA's `esp_restart()` under a running Atari needs `core1StopForRestart()`.
-- The Atari's RESET while main runs (its key, or a power-on with main up) still leaves main stale; detection needs a RESET pin (AGENTS.md, open work).
+- The Atari's RESET while main runs (its key, or a power-on with main up) still leaves main stale; detection needs a RESET pin (`TODO.md`).

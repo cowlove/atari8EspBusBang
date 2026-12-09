@@ -1990,7 +1990,7 @@ void handleBootReport()
            f.ms ? f.r.received / 1.024 / f.ms : 0.0);
     // Stored and verified: have main erase it, so its next boot report shows
     // no core dump (one in main's flash is one not yet fetched). Risk,
-    // accepted for now (AGENTS.md TODO): the copy here is then the only one
+    // accepted for now (TODO.md): the copy here is then the only one
     // until boot.sh has pulled it out of this spiffs and bundled it.
     if ((ok && f.stored) || corrupt) {
         const int64_t t0 = esp_timer_get_time();

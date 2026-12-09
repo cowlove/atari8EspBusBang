@@ -11,7 +11,7 @@
 // Staying hot also keeps the monitor's own display on screen: a cold monitor
 // would detach the bus under it, and on a 600XL (16 KB native RAM) ANTIC
 // would then fetch the screen and display list from open bus. The removed
-// native block (AGENTS.md, "The native block"; git log -S SETUP_NATIVE_BLOCK)
+// native block (docs/DESIGN_NOTES.md, "The native block"; git log -S SETUP_NATIVE_BLOCK)
 // is the starting point if it ever has to go cold.
 #ifdef CSIM
 #include "csim.h"

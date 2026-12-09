@@ -3738,7 +3738,7 @@ static void IFLASH_ATTR app_cpu_init()
 // startCpu1() runs once per boot, and a panic stops core 1 rather than
 // restarting it, so the ROM never boots core 1 again over the heap.
 //
-// This rests on measurements of the current ROM and IDF (AGENTS.md, "ROM
+// This rests on measurements of the current ROM and IDF (docs/DESIGN_NOTES.md, "ROM
 // core 1 boot DRAM", has them and how to repeat them), so the reclaim checks
 // them on every boot: the parts are filled with a pattern before startCpu1()
 // and are reclaimed only if the pattern survives core 1's boot.
@@ -3834,7 +3834,7 @@ static size_t reclaimRomAppCpuBootDram() {
 }
 
 #ifdef ROM_BOOT_PROBE
-// Re-verification (AGENTS.md, "ROM core 1 boot DRAM"): idf.py -DROM_BOOT_PROBE=N
+// Re-verification (docs/DESIGN_NOTES.md, "ROM core 1 boot DRAM"): idf.py -DROM_BOOT_PROBE=N
 //   1: report what the ROM's core 1 boot writes in .data_xtos and whether
 //      anything writes the reclaimed parts in the 3 s after; then allocate
 //      from the reclaimed heap and check every heap;
@@ -3903,7 +3903,7 @@ extern "C" IRAM_ATTR void __wrap_esp_panic_handler(void *info) {
 #ifndef CSIM
 // Core 1's exceptions: every cause's C handler in the ROM's xtos table
 // (xtos_c_handler_table, in the .data_xtos span setup() keeps reserved: see
-// AGENTS.md, "ROM core 1 boot DRAM"), set by core 1 itself before its bus
+// docs/DESIGN_NOTES.md, "ROM core 1 boot DRAM"), set by core 1 itself before its bus
 // loop. Core 0 runs on IDF's own vectors, so this table is core 1's alone.
 // Records the fault for core 0's watchdog and parks core 1 here, in IRAM.
 static IRAM_ATTR void core1ExceptionHandler(void *)

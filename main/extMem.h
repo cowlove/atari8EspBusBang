@@ -80,7 +80,7 @@ static inline ExtMemAutoPlan extMemPlanAuto(int sramBudget, bool halt, bool psra
 
 // One 16 KB extended bank, as four separately allocated 4 KB chunks, so a
 // bank can use heap holes smaller than 16 KB (AUTO's SRAM banks are the
-// last big allocation at boot; see AGENTS.md). All four chunks of a bank
+// last big allocation at boot; see TODO.md, chunked banks). All four chunks of a bank
 // are in the same memory (SRAM or PSRAM). The 6502 sees the bank at
 // $4000-$7FFF through 256-byte page pointers, so the chunks needn't be
 // contiguous; page p of the bank is page(p).
