@@ -46,6 +46,10 @@ The scripts run on both. What differs, and where it's handled:
   version at a time; moving the repo's boards to 10 means miner6 needs 10
   too.
 
+## The next spin
+
+What the next revision should change, and what to vet on the boards now on order: [NEXT_SPIN.md](NEXT_SPIN.md). Add to it as findings come in.
+
 ## Boards and who generates what
 
 | Directory | Schematic | Board |

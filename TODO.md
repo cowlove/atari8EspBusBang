@@ -23,6 +23,7 @@ Open and back-burner work, moved out of AGENTS.md (2026-12-09) verbatim. Bookmar
 - **Small ones:** a Sidecar whose WiFi never associated for a whole boot (seen once on .6: restart the WiFi stack after N failures, quiet IDF's per-retry lines); main's SPIFFS ENOSPC once under repeated rewrites (watch); the sampler's pre-SampleControl samples counted in category 0; the Sidecar's ~26 KB of statics could go to PSRAM if it ever matters; audit `Pin<n, len>` constants in core 1 for literal pools.
 
 ## Elsewhere
+- **Hardware** (`hardware/NEXT_SPIN.md`): the next board spin, and what to vet on the header boards first.
 
 To-dos that stay beside the context they need:
 

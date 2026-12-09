@@ -186,4 +186,6 @@ Test knobs for startup and reboots (`SLED_LOOP`, `RESET_AFTER`/`RESET_REPEAT`, `
 
 Board designs: the DevKitC carrier `hardware/espBusBangSidecar/` (.3, .4, a24 pair A), the bare-module `hardware/sidecar_pcb_xl/` (5 ordered) and `sidecar_pcb_xe/` (not ordered, not yet re-spun like the XL: still J3 and refresh_/RESET on the USB pins). KiCad 10 format; a24 is the hardware machine. Done: the R/W regroup (`-DBOARD_VERSION=2`: `bus.addrLo`/`addrHi`, `r0ToAddr()`/`addrToR0()`/`addrBitPin()`, P2 25 cycles against 28, per-board offsets in `core1.cpp`), link RX on GPIO18 and refresh_ on GPIO21 in every build. To do: GPIO19's RESET option (only with J9 fitted: a build option, the firmware can't see the jumper; the XL has no USB: console on J5 or the link); check the Sidecar module's pins on the new boards against `sidecar/main/` (link TX 46, RX 9, BCLK 10, main EN 11, serial-flash TX/RX 12/13, RESET drive 3, SD 1/2/39-42, LED 48, audio 47).
 
+The next board revision (what to vet on the header boards now on order, and what to change): `hardware/NEXT_SPIN.md`.
+
 ## Open work: `TODO.md`
