@@ -30,10 +30,11 @@ The header approach is new; prove these before spinning.
   - Soak SDX in the pool next to an XL board on the same Atari (.2 is the demanding one: D5-sensitive).
   - Compare core 1's timing margins (`tools/core1_cycle_count.py` is static; what changes is the bus edges). Watch for `-16`/`-17`/`-3` rates against the XL board.
 - **The link on the new layout.** The rate's clean maximum moved with every wiring change so far. Run `tools/link_sweep.sh` on the hdr board: rising and falling edges per end, up to 468,750 and LINK_FAST's 1,250,000.
-- **RESET both ways.** R22 (Sidecar IO3) and R1/J3 (main GPIO19) drive RESET. Confirm:
-  - that the Sidecar can sense the Atari's RESET key on the XL's PBI pin 34 and through the ECI adapter (TODO.md: "a reset during a PBI request");
-  - that driving it works on both machine families.
-- **The XE's READY.** ECI C1 is ANTIC's HALT output, not the 6502's RDY. Bank swaps on an XE need the RDY bodge (ANTIC pin 15). Check whether the ECI adapter is the right place to give that bodge a home (below).
+- **RESET and the XE's HALT are Atari mods, not board features** (the user, 2026-12-09):
+  - On both the PBI and the ECI, RESET is a buffered output. A board can't drive the Atari's reset or sense the key through it on any machine. The ECI's HALT (C1) is likewise ANTIC's buffered output, not the 6502's RDY. (The XL's PBI READY is the real RDY: halts work there.)
+  - **The plan is an optional mod to the Atari:** cut the trace and bodge the PBI/ECI RESET pin straight to the real reset line (believed open collector); on an XE, cut the ECI HALT trace and bodge it to RDY.
+  - So the boards just pass these pins through. R22 (Sidecar IO3) and R1/J3 (main GPIO19) matter only on a modded machine.
+  - **To vet:** that a modded XL's PBI pin 34 can be both sensed and driven, from the Sidecar and from main.
 
 ## 2. Changes wanted on the main/Sidecar board
 
@@ -50,7 +51,13 @@ The header approach is new; prove these before spinning.
 - **Monitor the Atari's 5 V.** Two pool problems (.5, .7) were sagging supplies, found late. Add a divider from VCC50 to a Sidecar ADC pin and report the voltage in the 20 s stats line and the boot report. Header pin 48 (`VCC50_2`) is unused on the hdr board and is a natural source.
 
 ### Debug and analyzer access
-- **A firmware trigger line (FWTRIG).** The Sidecar's IO8, IO18, IO21 and IO38 are already on J7 (behind R18-R21). Wire one to the analyzer as FWTRIG before any spin. It replaces LA_TRIGGER's extSel_ trick, which disturbs the bus it marks. On the next spin, give it a labelled pad or a pin on the analyzer header.
+- **Main's firmware trigger line (FWTRIG) on GPIO20 (USB D+).** Main's last free pin, if GPIO19 (USB D−) stays the RESET option for a standalone main.
+  - **Why main:** the Sidecar can raise a trigger too (its IO8, IO18, IO21 and IO38 are on J7, behind R18-R21), but the message from main to the Sidecar adds high latency, as seen in the analyzer captures. A direct line from main marks the moment itself. A Sidecar trigger is still useful for the Sidecar's own events.
+  - **Make it active low.** At every reset the ROM's USB PHY pulls D+ up (1.5 kΩ) until the app takes the pin, so the line idles high through a boot. A low pulse never fires falsely.
+  - **Who drives it while hot:** a GPIO write from core 0 is a peripheral access that core 1's bus loop competes with (the hot-bus rules). Drive it cold (at the exit freeze, as LA_TRIGGER does now) or from core 1 through a dedicated-GPIO channel, which is CPU-local rather than on the peripheral bus. Rare writes from core 0 might be tolerable: measure.
+  - It replaces LA_TRIGGER's extSel_ trick, which disturbs the bus it marks.
+  - **Route it** to the bus header (an unused pin or a GND swap) or to a labelled pad, so the analyzer interposer can pick it up.
+  - **On today's boards:** GPIO20 is unconnected on the XL and header boards (the XL README). A bodge wire to U1's IO20 pad would give FWTRIG now.
 - **Test points** for PHI2, R/W, RDY, EXTSEL, REFRESH and the link's three lines, for the scope and the ascope. These are cheaper than another interposer.
 - **Main's console.** The bare main module has no USB: it talks over the link or J5. Keep a reachable UART pad for bench bring-up.
 
@@ -69,9 +76,7 @@ The header approach is new; prove these before spinning.
 ## 3. Changes wanted on the adapters
 
 - **PBI adapter:** a straight pass-through, CAS/RAS/EXTDEC included. Nothing wanted yet beyond keying and seating (section 1).
-- **ECI adapter:** give the XE's RDY bodge a home.
-  - A pad for a flying lead from ANTIC pin 15 (RDY), and a jumper choosing what reaches header pin 36: ECI C1 (HALT) or the bodge.
-  - Without the bodge, main must know it can't halt on an XE (the PORTB-write halts would do nothing useful).
+- **ECI adapter:** nothing for HALT or RESET: they pass straight through, and the mods are on the Atari (section 1). Without the HALT→RDY mod, main must know it can't halt on an XE (the PORTB-write halts would do nothing useful): a configuration setting, not hardware.
 - **A third adapter, the analyzer interposer.** The 2x25 header makes the logic analyzer a stackable interposer: header in, socket out, the analyzer's taps in between. One analyzer card then serves the XL and the XE, and the main board is unchanged. This is where the next analyzer adapter belongs. Its plan is in [`docs/LOGIC_ANALYZER.md`](../docs/LOGIC_ANALYZER.md):
   - PHI2, RW, RDY, EXTSEL, REFRESH and IRQ on both analyzer boards;
   - A0-A15 on one board's trigger channels, and data plus control on the other's;
@@ -83,9 +88,9 @@ The header approach is new; prove these before spinning.
 ## 4. Open questions
 
 - What do PBI pins 33, 37 and 39 carry on the 600XL/800XL? (GND on the header today.)
-- Does the XE's ECI carry RESET usably, and does the XL's PBI RESET follow the key?
+- Is the Atari's real RESET line open collector on every model (600XL, 800XL, 130XE, 65XE), so the mod can share it safely?
 - Is 2.54 mm pitch right for the bus header, or 2.0 mm (about 12 mm less strip)?
-- Is there a pin to free for D5? This depends on whether GPIO19 (the RESET option) or another pin can be given up.
+- Is there a pin to free for D5? GPIO20 is earmarked for FWTRIG and GPIO19 for the RESET option. D5 would need one of them, or a series resistor (section 2).
 
 ## How to add to this
 

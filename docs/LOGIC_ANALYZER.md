@@ -82,7 +82,9 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
 - **Board B's trigger options:**
   - a complex trigger on channels 0-12 (a data byte plus RW/PHI2/EXTSEL/RDY, e.g. "write of `$xx` while PHI2 is high");
   - a fast trigger on FWTRIG alone or with the phase (low trigger latency).
-- **FWTRIG** is a line main or the Sidecar drives at the moment of interest. It would replace LA_TRIGGER's extSel_ trick, which disturbs the bus it marks. Main has no spare GPIO, so it would probably come from the Sidecar, which already taps the bus and can watch for failures. Route it to the boards and to J5 for the ascope.
+- **FWTRIG** is main's own trigger line, active low, on GPIO20 (USB D+), its last free pin (`hardware/NEXT_SPIN.md`). It replaces LA_TRIGGER's extSel_ trick, which disturbs the bus it marks.
+  - A Sidecar-driven trigger (its spare pins on J7) is possible too, but the message from main to the Sidecar adds high latency. Use it only for the Sidecar's own events: a second FWTRIG channel if one is free.
+  - Route FWTRIG to the boards and to the ascope.
 - **The trade-off:** a combined address-plus-data trigger is impossible with 16 trigger bits on each board. An address trigger matches reads and writes alike. An exact "write to `$D301`" event comes from the firmware's FWTRIG instead.
 - **Board count:** this map uses 48 channels. A third chained board (up to 5 are supported) would add room for more main- or Sidecar-side signals.
 
