@@ -38,7 +38,7 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
   - **Each new signal sits beside a ground** (its even-numbered partner), and the ground count goes from 12 to 17.
   - **The spares** are routed to pads on the main/Sidecar board, for whatever comes next (a second trigger, a sense line), so a future need doesn't force another header change.
 - **Mechanics to recheck:**
-  - A 2x30 at 2.54 mm is 76.2 mm long. The hdr board is 80.6 mm wide, which leaves ~2 mm a side; widen the board if routing or the socket's body needs it.
+  - **Pitch: 2.54 mm** (the user, 2026-12-09): easy to solder, and simple right-angle connectors are easy to find. A 2x30 at 2.54 mm is 76.2 mm long. The hdr board is 80.6 mm wide, which leaves ~2 mm a side; widen the board if routing or the socket's body needs it.
   - The adapters grow to match.
   - Keying (section 1) still applies.
 - **`tools/bus_header.py` stays the one source of the pinout.** The boards now on order stay 2x25; the 2x30 belongs to the next spin.
@@ -100,18 +100,29 @@ The header approach is new; prove these before spinning.
 - **The link on the new layout.** The rate's clean maximum moved with every wiring change so far. Run `tools/link_sweep.sh` on the hdr board: rising and falling edges per end, up to 468,750 and LINK_FAST's 1,250,000.
 - **RESET and the XE's HALT are Atari mods, not board features** (the user, 2026-12-09):
   - On both the PBI and the ECI, RESET is a buffered output. A board can't drive the Atari's reset or sense the key through it on any machine. The ECI's HALT (C1) is likewise ANTIC's buffered output, not the 6502's RDY. (The XL's PBI READY is the real RDY: halts work there.)
-  - **The plan is an optional mod to the Atari:** cut the trace and bodge the PBI/ECI RESET pin straight to the real reset line (believed open collector); on an XE, cut the ECI HALT trace and bodge it to RDY.
+  - **The plan is an optional mod to the Atari:** cut the trace and bodge the PBI/ECI RESET pin to the **input** of the 74LS14 that drives the 6502's RESET, the node the reset button grounds, which is also the power-on RC delay (the user, 2026-12-09). The 74LS14's output is a totem pole on every machine: never drive that. Pulling the input node low resets the Atari like the button. The node also shows the button and the power-on ramp, so the same pin senses resets. Our drives must stay open drain (pull low only), as R1/R22 are. On an XE, also cut the ECI HALT trace and bodge it to RDY.
   - So the boards just pass these pins through. R22 (Sidecar IO3) and R1/J3 (main GPIO19) matter only on a modded machine.
   - **To vet:** that a modded XL's PBI pin 34 can be both sensed and driven, from the Sidecar and from main.
 
 ## 2. Changes wanted on the main/Sidecar board
 
 ### Boot-pin hazards
-- **D5 on GPIO43 (U0TXD).** The ROM drives it high through every reset of main. On the 800XLs this beats the DRAM and derails a parked 6502. Today only parks with bit 5 set survive (`BCS *`). Options:
-  - move D5 to a non-strap, non-UART pin (the board is out of pins: it would need one freed);
-  - a series resistor on D5, so the DRAM wins during reset. It costs edge speed on a line core 1 drives with tens of ns of margin: measure;
-  - a buffer. It adds delay on every data line, and core 1's timing is tight.
-  - Decide with the analyzer: capture D5 during a main reset on an 800XL.
+- **D5 on GPIO43 (U0TXD).**
+  - **The problem:** the ROM sets up UART0 at every reset of main, so TX idles high and D5 is driven high from the reset until the bootloader hook makes the pin an input (the ROM's boot: a window, not a blip). On the 800XLs this beats the RAM: a parked 6502 fetching a byte with bit 5 clear reads it with bit 5 set, and leaves its loop (a `JMP $3000` park, within ~10 ms of every restart). The 130XEs and the 600XL never minded. Today only parks with bit 5 set survive (`BCS *`).
+  - **Moving D5 isn't an option:** core 1 drives D0-D7 as one contiguous field (GPIO38-45), and the board is out of pins.
+  - **Option 1, a series resistor** (the user's idea, 2026-12-09): big enough that the RAM cleanly wins a conflict during reset, small enough that core 1 still drives D5 in time. Rough numbers, to be measured:
+    - **To lose cleanly:** the RAM must pull D5 below the 6502's 0.8 V input low against our 3.3 V. With TTL-ish drive (~4 mA low), that's ≳1 kΩ.
+    - **To drive in time:** 1 kΩ into ~50-100 pF of bus is an RC of 50-100 ns, so D5 reaches 2.0 V ~50-90 ns later. Core 1's margins are a few tens of ns.
+    - **A smaller resistor** (~220 Ω) keeps the timing, but the RAM would need to sink >10 mA to win.
+    - The window may not exist. It depends on what drives the 800XL's data bus (the DRAMs directly, or a buffer) and how hard.
+  - **Option 2, a FET bus switch on D5 only** (74CBT/CB3T-type single bit: ~5 Ω, <1 ns, bidirectional). Open through main's boot, closed once main is up: D5 is cleanly disconnected during the reset, at essentially no cost in timing.
+    - **Control:** main has no free pin. The Sidecar sequences main's boot anyway (it holds EN, then releases it), so a spare Sidecar pin can hold the switch open until main reports BOOT COMPLETE.
+    - **A standalone main** gets a jumper or pull that leaves the switch closed: no protection, as today.
+    - Its other cost is one small part.
+  - **Decide by measuring:**
+    - the analog sampler on D5 during a main reset on an 800XL (the conflict's level shows how hard the RAM drives);
+    - the analyzer's view of D5's timing margin with a trial resistor;
+    - what drives the 800XL's data bus.
 - **GPIO45 = D7 is the VDD_SPI strap.** Main modules seem to ship with the eFuse burned (2 of 2), and `flash efuse` covers the rest. Keep the 3.3 V burn in the bring-up steps; no board change unless a pin frees up.
 - **GPIO46 = MPD is a strap.** ROM download mode needs the Atari off. Fine as long as main is only serial-flashed off the Atari (the user's rule). Note it on the silkscreen.
 
@@ -175,9 +186,7 @@ The PCBWay XL boards worked almost out of the box, which was lucky: we weren't r
 
 ## 4. Open questions
 
-- Is the Atari's real RESET line open collector on every model (600XL, 800XL, 130XE, 65XE), so the mod can share it safely?
-- Is 2.54 mm pitch right for the 2x30, or 2.0 mm (about 15 mm less strip)? 2.54 mm is what the right-angle header plan assumes.
-- Is there a pin to free for D5? GPIO20 is earmarked for `MAIN_TRIG` and GPIO19 for the RESET option. D5 would need one of them, or a series resistor (section 2).
+- D5: a series resistor or a bus switch (section 2), to be decided by measurement.
 
 ## How to add to this
 
