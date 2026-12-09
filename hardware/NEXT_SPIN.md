@@ -135,7 +135,11 @@ The header approach is new; prove these before spinning.
 
       - The address lines follow version 2 (a version 1 prototype moves A14, A15 and R/W too). The 3.3 V eFuse is required (GPIO45 = RDY idles high). Flash with the Atari off.
       - On an 800XL, the old failing park: `boot.sh -t 600 -DBOARD_VERSION=4 -DSLED_LOOP=5 -DSLED_LOOP_RESTART=20 -DSLED_PARK_JMP=1`. Versions 1-3 lost the `JMP $3000` park within ~10 ms of each restart; version 4 should pass all 20. Run it once on the old wiring for the before/after, then an SDX soak.
-    - **It may not be needed** (the user, 2026-12-09). The hazard exists only when main boots or reboots under a 6502 that is running (a sled catch, a safe reboot's stack wait, an OTA's restart). Every park main itself sets up already tolerates D5 high (`BCS *`, bit 5 set), so the cost today is a design rule, not a failure. Keep version 4 as a ready option; decide before layout whether that rule is acceptable for deployed use.
+    - **It may not be needed** (the user, 2026-12-09). The hazard exists only when main boots or reboots under a 6502 that is already running.
+      - **Deployed power-on:** both boards come up together on the PBI's 5 V. Main's D5-high window should then be over before the 6502 runs at all, hidden by the 6502's power-on and the Atari's reset delay (the 74LS14's RC). To test: power-on timing on each machine class, e.g. the analog sampler on D5 and RESET from a cold power-on.
+      - **Reboots under a running Atari:** main resetting the Atari, or main handling a detected reset by rebooting itself (also a safe reboot, an OTA's restart). Every park main sets up already tolerates D5 high (`BCS *`, bit 5 set), so today it costs a design rule, not failures.
+      - **A soft restart could remove the second case:** main re-initializes in place instead of resetting the chip, with no ROM boot and so no D5 window. It's also quicker and more visually seamless for the user.
+      - Keep version 4 as a ready option; decide before layout whether these hold for deployed use.
   - **Fallbacks** if the move hits a snag:
   - **A series resistor**: big enough that the RAM cleanly wins a conflict during reset, small enough that core 1 still drives D5 in time. Rough numbers, to be measured:
     - **To lose cleanly:** the RAM must pull D5 below the 6502's 0.8 V input low against our 3.3 V. With TTL-ish drive (~4 mA low), that's ≳1 kΩ.
