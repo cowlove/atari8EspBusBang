@@ -18,6 +18,60 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 
 **Plan:** vet the header idea on the arriving boards, then spin again quickly with the items below.
 
+## The agreed direction (the user, 2026-12-09)
+
+### The bus header carries everything the analyzer could want
+- **Every PBI line crosses the adapters to the header**, even those main never uses (RAS, CAS, EXTDEC, RESET, AUDIO), so the analyzer interposer can see them. Today's PBI adapter already passes all of them; the ECI adapter has no source for EXTDEC/CAS/RAS.
+- **Two trigger lines on the header, not wired to the Atari's bus:**
+  - `MAIN_TRIG`: main's GPIO20 (USB D+), active low (section 2).
+  - `SC_TRIG`: a Sidecar output (IO38 or IO21, both on J7 today).
+  - The adapters leave both pins off the PBI/ECI edge. Only the main/Sidecar board and the analyzer interposer connect to them.
+- **More grounds.**
+
+**Decision needed: header size.** The 2x25 header has no free pins: header pin n is PBI pin n for all 50, and the only slack is the PBI's three NC pins (33, 37, 39, grounded on the header today). Two ways:
+
+| | Keep 2x25 | Grow to 2x30 (or more) |
+|---|---|---|
+| Triggers | 37 = `MAIN_TRIG`, 39 = `SC_TRIG` | 2 of the 10 new pins |
+| Grounds | 33 stays GND; no new grounds (12 in total, as now) | up to 8 more, e.g. between the trigger pins and the fast lines |
+| Other spares | none | room for main's 3V3 (a sense point for the analog header), a second 5 V sense, or future signals |
+| Cost | none: today's mechanics and adapters stay | 12.7 mm more strip on every board (the hdr board is 80.6 mm wide; a 2x30 is 76 mm long), new adapters |
+| Risk | NC pins 33/37/39 might carry something on some model: harmless, since the adapters don't connect them to the edge | none new |
+
+Whichever is chosen, `tools/bus_header.py` stays the one source of the pinout.
+
+### Trigger lines everywhere they help
+- **Main → the Sidecar's sampler.** Wire `MAIN_TRIG` to a Sidecar input too (IO18 or IO21), on the main/Sidecar board itself. The Sidecar's bus sampler (`sidecarSampler`) has always wanted a trigger or sample-mark line from main, and this one arrives with no link latency.
+- **`SC_TRIG`** marks the Sidecar's own events (a link stall, `MAIN_LINK_SILENT`, an OTA step). It goes to the analyzer through the header.
+- **To the analyzer:** both, on the interposer's digital channels (`MAIN_TRIG` in a trigger group), and `MAIN_TRIG` also on the analog header.
+
+### The Sidecar measures the Atari's 5 V
+- A divider from the Atari's 5 V (header pin 48, `VCC50_2`, unused on the hdr board) to the Sidecar's **IO8**, its only spare ADC1 pin (ADC2 shares with WiFi). Then report it in the 20 s stats line, the boot report and the exit report, next to the die temperatures.
+- Suggested divider: 47 kΩ over 68 kΩ (5.0 V → 2.96 V; 5.25 V → 3.10 V), with 100 nF at the pin (a supply: slow is fine). Calibrate with the ESP-IDF ADC calibration scheme.
+- Why: sagging Atari supplies caused trouble on .5 and .7 and were found late.
+
+### The analyzer interposer
+- **The digital channel map:** `docs/LOGIC_ANALYZER.md`, "Proposed channel map". Board A carries A0-A15 on its trigger channels. Board B carries the control lines and `MAIN_TRIG` in its fast-trigger group, plus D0-D7. Both boards carry PHI2, RW, RDY, EXTSEL, REFRESH and IRQ.
+- **An analog header for the ascope** (a Pico 2: 3 usable ADC inputs, GPIO26-28, at 500 kS/s shared round-robin, ~167 kS/s each). It needs:
+  - dividers on the interposer;
+  - a jumper per candidate signal, to pick 3;
+  - `MAIN_TRIG` and the analyzers' chain trigger as digital inputs, so the scope triggers on either. The ascope firmware takes the chain trigger on its GPIO1 today; add `MAIN_TRIG` on another pin.
+- **Candidates for the analog header.** Only slow phenomena are visible at this rate: a bus cycle is 560 ns, a sample ~6 us.
+
+| Signal | What it would show |
+|---|---|
+| A15 | The halted 6502 losing A15 late in long holds (~0.5-1+ ms): whether the level sags slowly or drops |
+| 5 V (header 47/48) | Supply sag and ripple under load; the power-on ramp |
+| READY (RDY) | The held level during a halt (fully low?) and the open-drain release's rise |
+| D5 | The contention during main's reset: the ROM driving U0TXD high against the DRAM shows as an intermediate level (the D5 decision, section 2) |
+| RESET | The power-on reset ramp; on a modded Atari, the shared reset line |
+| Main's 3V3 | The ESP's own rail during resets and Wi-Fi bursts: needs a header pin (2x30 only) |
+
+- **Dividers and buffering:**
+  - The 5 V rail can take a plain divider.
+  - The bus lines need a high-impedance tap (≥100 kΩ total, e.g. 47 kΩ over 68 kΩ). The ADC's sampling capacitor needs a low-impedance source at these rates, so follow each divider with a rail-to-rail op-amp follower (a quad on 3.3 V covers all channels).
+  - The divider ratio lets 5 V signals read ~3 V full scale.
+
 ## 1. Vet on the boards that are coming
 
 The header approach is new; prove these before spinning.
@@ -51,13 +105,13 @@ The header approach is new; prove these before spinning.
 - **Monitor the Atari's 5 V.** Two pool problems (.5, .7) were sagging supplies, found late. Add a divider from VCC50 to a Sidecar ADC pin and report the voltage in the 20 s stats line and the boot report. Header pin 48 (`VCC50_2`) is unused on the hdr board and is a natural source.
 
 ### Debug and analyzer access
-- **Main's firmware trigger line (FWTRIG) on GPIO20 (USB D+).** Main's last free pin, if GPIO19 (USB D−) stays the RESET option for a standalone main.
+- **Main's firmware trigger line (`MAIN_TRIG`, formerly FWTRIG) on GPIO20 (USB D+).** Main's last free pin, if GPIO19 (USB D−) stays the RESET option for a standalone main.
   - **Why main:** the Sidecar can raise a trigger too (its IO8, IO18, IO21 and IO38 are on J7, behind R18-R21), but the message from main to the Sidecar adds high latency, as seen in the analyzer captures. A direct line from main marks the moment itself. A Sidecar trigger is still useful for the Sidecar's own events.
   - **Make it active low.** At every reset the ROM's USB PHY pulls D+ up (1.5 kΩ) until the app takes the pin, so the line idles high through a boot. A low pulse never fires falsely.
   - **Who drives it while hot:** a GPIO write from core 0 is a peripheral access that core 1's bus loop competes with (the hot-bus rules). Drive it cold (at the exit freeze, as LA_TRIGGER does now) or from core 1 through a dedicated-GPIO channel, which is CPU-local rather than on the peripheral bus. Rare writes from core 0 might be tolerable: measure.
   - It replaces LA_TRIGGER's extSel_ trick, which disturbs the bus it marks.
-  - **Route it** to the bus header (an unused pin or a GND swap) or to a labelled pad, so the analyzer interposer can pick it up.
-  - **On today's boards:** GPIO20 is unconnected on the XL and header boards (the XL README). A bodge wire to U1's IO20 pad would give FWTRIG now.
+  - **Route it** to the bus header (see "The agreed direction") and to a Sidecar input.
+  - **On today's boards:** GPIO20 is unconnected on the XL and header boards (the XL README). A bodge wire to U1's IO20 pad would give `MAIN_TRIG` now.
 - **Test points** for PHI2, R/W, RDY, EXTSEL, REFRESH and the link's three lines, for the scope and the ascope. These are cheaper than another interposer.
 - **Main's console.** The bare main module has no USB: it talks over the link or J5. Keep a reachable UART pad for bench bring-up.
 
@@ -80,7 +134,7 @@ The header approach is new; prove these before spinning.
 - **A third adapter, the analyzer interposer.** The 2x25 header makes the logic analyzer a stackable interposer: header in, socket out, the analyzer's taps in between. One analyzer card then serves the XL and the XE, and the main board is unchanged. This is where the next analyzer adapter belongs. Its plan is in [`docs/LOGIC_ANALYZER.md`](../docs/LOGIC_ANALYZER.md):
   - PHI2, RW, RDY, EXTSEL, REFRESH and IRQ on both analyzer boards;
   - A0-A15 on one board's trigger channels, and data plus control on the other's;
-  - FWTRIG;
+  - `MAIN_TRIG` and `SC_TRIG`;
   - short stubs, with no buffers of our own: the analyzer boards' TXU0104 front ends already buffer every input;
   - an ascope header.
   - Note: an interposer adds another connector pair. Measure it with `BOARD_SELFTEST` and soak runs against the plain stack.
@@ -90,7 +144,7 @@ The header approach is new; prove these before spinning.
 - What do PBI pins 33, 37 and 39 carry on the 600XL/800XL? (GND on the header today.)
 - Is the Atari's real RESET line open collector on every model (600XL, 800XL, 130XE, 65XE), so the mod can share it safely?
 - Is 2.54 mm pitch right for the bus header, or 2.0 mm (about 12 mm less strip)?
-- Is there a pin to free for D5? GPIO20 is earmarked for FWTRIG and GPIO19 for the RESET option. D5 would need one of them, or a series resistor (section 2).
+- Is there a pin to free for D5? GPIO20 is earmarked for `MAIN_TRIG` and GPIO19 for the RESET option. D5 would need one of them, or a series resistor (section 2).
 
 ## How to add to this
 

@@ -68,24 +68,24 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
 | Channels | Signals |
 |---|---|
 | 0-15 | A0-A15, in order (complex trigger on any full address) |
-| 16-23 | PHI2, RW, RDY, EXTSEL, REFRESH, IRQ, RESET, H1 |
+| 16-23 | PHI2, RW, RDY, EXTSEL, REFRESH, IRQ, MAIN_TRIG, EXTDEC |
 
 **Board B (the data board):**
 
 | Channels | Signals |
 |---|---|
-| 0-4 | PHI2, RW, EXTSEL, RDY, FWTRIG (fast-trigger group) |
+| 0-4 | PHI2, RW, EXTSEL, RDY, MAIN_TRIG (fast-trigger group) |
 | 5-12 | D0-D7 |
-| 13-15 | REFRESH, EXTDEC, MPD |
-| 16-23 | IRQ, RAS, CAS, PBI pins 33/37/39 (if they carry anything), H2-H3 |
+| 13-15 | REFRESH, MPD, H1 |
+| 16-23 | IRQ, RAS, CAS, SC_TRIG, RESET, AUDIO (digital: activity only), H2-H3 |
 
 - **Board B's trigger options:**
   - a complex trigger on channels 0-12 (a data byte plus RW/PHI2/EXTSEL/RDY, e.g. "write of `$xx` while PHI2 is high");
-  - a fast trigger on FWTRIG alone or with the phase (low trigger latency).
-- **FWTRIG** is main's own trigger line, active low, on GPIO20 (USB D+), its last free pin (`hardware/NEXT_SPIN.md`). It replaces LA_TRIGGER's extSel_ trick, which disturbs the bus it marks.
-  - A Sidecar-driven trigger (its spare pins on J7) is possible too, but the message from main to the Sidecar adds high latency. Use it only for the Sidecar's own events: a second FWTRIG channel if one is free.
-  - Route FWTRIG to the boards and to the ascope.
-- **The trade-off:** a combined address-plus-data trigger is impossible with 16 trigger bits on each board. An address trigger matches reads and writes alike. An exact "write to `$D301`" event comes from the firmware's FWTRIG instead.
+  - a fast trigger on MAIN_TRIG alone or with the phase (low trigger latency).
+- **MAIN_TRIG** is main's own trigger line, active low, on GPIO20 (USB D+), its last free pin. **SC_TRIG** is the Sidecar's, for its own events (a trigger relayed from main through the Sidecar lags by the link's message latency). Both reach the interposer through the bus header; neither touches the Atari's bus (`hardware/NEXT_SPIN.md`, "The agreed direction").
+  - MAIN_TRIG replaces LA_TRIGGER's extSel_ trick, which disturbs the bus it marks.
+  - MAIN_TRIG also goes to the ascope, which can trigger on it.
+- **The trade-off:** a combined address-plus-data trigger is impossible with 16 trigger bits on each board. An address trigger matches reads and writes alike. An exact "write to `$D301`" event comes from the firmware's MAIN_TRIG instead.
 - **Board count:** this map uses 48 channels. A third chained board (up to 5 are supported) would add room for more main- or Sidecar-side signals.
 
 ## Signal integrity and mechanics
@@ -95,7 +95,7 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
 - **Ground.** Interleave ground pins on the analyzer connectors, and keep a solid ground plane under the pass-through, as on the PBI.
 - **Pass-through.** Keep the J1→J2 pass-through short and direct.
 - **Record card changes.** Make fitting or removing the card a deliberate, recorded event (an entry in `docs/testpool.md`), and check the seating each time (lesson 5).
-- **Add an ascope header:** three analog taps (e.g. A15, RDY, PHI2, or AUDIO) behind a jumper, through high-value resistors (a scope tap, not a logic input).
+- **An ascope header:** analog taps with dividers and op-amp followers, jumper-selected, plus MAIN_TRIG and the chain trigger as digital inputs. The candidates (A15, the 5 V rail, RDY, D5, RESET, main's 3V3) and the circuit are in `hardware/NEXT_SPIN.md`, "The agreed direction".
 - **Fit the analyzers' boards by keyed connectors with the board label silk-screened** (lesson 6).
 
 ## Open questions
