@@ -22,23 +22,26 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 
 ### The bus header carries everything the analyzer could want
 - **Every PBI line crosses the adapters to the header**, even those main never uses (RAS, CAS, EXTDEC, RESET, AUDIO), so the analyzer interposer can see them. Today's PBI adapter already passes all of them; the ECI adapter has no source for EXTDEC/CAS/RAS.
-- **Two trigger lines on the header, not wired to the Atari's bus:**
-  - `MAIN_TRIG`: main's GPIO20 (USB D+), active low (section 2).
-  - `SC_TRIG`: a Sidecar output (IO38 or IO21, both on J7 today).
-  - The adapters leave both pins off the PBI/ECI edge. Only the main/Sidecar board and the analyzer interposer connect to them.
-- **More grounds.**
+- **The header grows to 2x30 (60 pins), still two rows** (decided by the user, 2026-12-09):
+  - **Why two rows:** the ECI adapter can then take a right-angle header, so the main/Sidecar board sits in the same orientation behind an XE as the XL board does behind an XL.
+  - **Pins 1-50 stay PBI pins 1-50,** so the PBI adapter remains a straight pass-through. The PBI's NC pins 33, 37 and 39 stay GND.
+  - **Pins 51-60 are new.** None reaches the Atari's bus: the adapters leave them off the edge. Only the main/Sidecar board and the analyzer interposer connect to them. Proposed:
 
-**Decision needed: header size.** The 2x25 header has no free pins: header pin n is PBI pin n for all 50, and the only slack is the PBI's three NC pins (33, 37, 39, grounded on the header today). Two ways:
+| Pin | Signal | Pin | Signal |
+|---|---|---|---|
+| 51 | `MAIN_TRIG` (main GPIO20, active low) | 52 | GND |
+| 53 | `SC_TRIG` (Sidecar IO38 or IO21) | 54 | GND |
+| 55 | `MAIN_3V3_SENSE` (main's 3V3 through a 1 kΩ series resistor: a sense point, never power) | 56 | GND |
+| 57 | spare (main side) | 58 | GND |
+| 59 | spare (Sidecar side) | 60 | GND |
 
-| | Keep 2x25 | Grow to 2x30 (or more) |
-|---|---|---|
-| Triggers | 37 = `MAIN_TRIG`, 39 = `SC_TRIG` | 2 of the 10 new pins |
-| Grounds | 33 stays GND; no new grounds (12 in total, as now) | up to 8 more, e.g. between the trigger pins and the fast lines |
-| Other spares | none | room for main's 3V3 (a sense point for the analog header), a second 5 V sense, or future signals |
-| Cost | none: today's mechanics and adapters stay | 12.7 mm more strip on every board (the hdr board is 80.6 mm wide; a 2x30 is 76 mm long), new adapters |
-| Risk | NC pins 33/37/39 might carry something on some model: harmless, since the adapters don't connect them to the edge | none new |
-
-Whichever is chosen, `tools/bus_header.py` stays the one source of the pinout.
+  - **Each new signal sits beside a ground** (its even-numbered partner), and the ground count goes from 12 to 17.
+  - **The spares** are routed to pads on the main/Sidecar board, for whatever comes next (a second trigger, a sense line), so a future need doesn't force another header change.
+- **Mechanics to recheck:**
+  - A 2x30 at 2.54 mm is 76.2 mm long. The hdr board is 80.6 mm wide, which leaves ~2 mm a side; widen the board if routing or the socket's body needs it.
+  - The adapters grow to match.
+  - Keying (section 1) still applies.
+- **`tools/bus_header.py` stays the one source of the pinout.** The boards now on order stay 2x25; the 2x30 belongs to the next spin.
 
 ### Trigger lines everywhere they help
 - **Main → the Sidecar's sampler.** Wire `MAIN_TRIG` to a Sidecar input too (IO18 or IO21), on the main/Sidecar board itself. The Sidecar's bus sampler (`sidecarSampler`) has always wanted a trigger or sample-mark line from main, and this one arrives with no link latency.
@@ -70,7 +73,7 @@ Whichever is chosen, `tools/bus_header.py` stays the one source of the pinout.
 | 3 | READY (RDY) | The held level during a halt (fully low?) and the open-drain release's rise |
 | 4 | D5 | The contention during main's reset: the ROM driving U0TXD high against the DRAM shows as an intermediate level (the D5 decision, section 2) |
 | 5 | RESET | The power-on reset ramp; on a modded Atari, the shared reset line |
-| 6 | jumper: MPD, D7 or main's 3V3 | MPD (GPIO46) and D7 (GPIO45) are the other two strap pins on the bus, worth the same look as D5 during main's reset; main's 3V3 (its rail during resets and Wi-Fi bursts) needs a header pin, so the 2x30 header only |
+| 6 | jumper: MPD, D7 or main's 3V3 | MPD (GPIO46) and D7 (GPIO45) are the other two strap pins on the bus, worth the same look as D5 during main's reset; main's 3V3 (its rail during resets and Wi-Fi bursts) comes from header pin 55 (`MAIN_3V3_SENSE`), through its own divider like the other bus lines |
 
 - **Dividers only, no followers** (the user, 2026-12-09). The sampler is for gradual changes over tens of microseconds and more (drain-down, sag, ramps). Fast analog edges get a real scope.
   - **Scale 5 V to ~2.4 V.** The classic ESP32's ADC is nonlinear above ~2.45 V even at its widest attenuation, and its pins aren't 5 V tolerant. Use a ratio of ~0.47:
@@ -89,7 +92,7 @@ The header approach is new; prove these before spinning.
 
 - **Fit and stack.** Stack height (about 8.5 mm estimated), fit behind each machine (800XL, 600XL, 130XE), and the ECI adapter's fit in the XE's cartridge opening and which way the stack faces. All unchecked (hdr and ECI READMEs).
 - **Seating.** The XL board's loose card-edge seating caused failures that looked like a bad board and code-layout effects (2026-12-08, 28:84:85:BA:BA:CC). The adapters now carry the card edge. Check that they seat positively and visibly, and that the header and socket hold under a USB-C insertion at J9 (the socket carries the board's weight and that strain).
-- **Keying.** Plain 2x25 pins can go in reversed or one row off, with 5 V on the header. Decide between a shrouded header and a key pin. Until then, mark pin 1 loudly on both parts.
+- **Keying.** Plain 2-row pins (2x25 now, 2x30 next) can go in reversed or one row off, with 5 V on the header. Decide between a shrouded header and a key pin. Until then, mark pin 1 loudly on both parts.
 - **Signal integrity through the extra connector.** Two mated connectors and the adapter's traces now sit between the Atari and the ESP32.
   - Run `BOARD_SELFTEST` on the analyzer fixture.
   - Soak SDX in the pool next to an XL board on the same Atari (.2 is the demanding one: D5-sensitive).
@@ -154,7 +157,7 @@ The header approach is new; prove these before spinning.
 
 - What do PBI pins 33, 37 and 39 carry on the 600XL/800XL? (GND on the header today.)
 - Is the Atari's real RESET line open collector on every model (600XL, 800XL, 130XE, 65XE), so the mod can share it safely?
-- Is 2.54 mm pitch right for the bus header, or 2.0 mm (about 12 mm less strip)?
+- Is 2.54 mm pitch right for the 2x30, or 2.0 mm (about 15 mm less strip)? 2.54 mm is what the right-angle header plan assumes.
 - Is there a pin to free for D5? GPIO20 is earmarked for `MAIN_TRIG` and GPIO19 for the RESET option. D5 would need one of them, or a series resistor (section 2).
 
 ## How to add to this
