@@ -118,7 +118,24 @@ The header approach is new; prove these before spinning.
     - **GPIO45** (the VDD_SPI strap): RDY idles high, so the 3.3 V eFuse becomes strictly mandatory, as it already is in practice (bring-up checks it; modules seem to ship burned).
     - **GPIO46** (boot-mode strap): harmless with GPIO0 pulled high, as today.
     - **The Sidecar's serial-flash lines stay on GPIO43/44** (UART0), now tapping MPD and PHI2 instead of D5/D6. They're high-impedance except while flashing, which needs the Atari off anyway.
-    - **Firmware:** a new board version: `pinDefs.h`, the data field's shift (6 → 3), dedicated-GPIO channels, the extSel_/mpd_ ctrl-bit positions, csim, the bootloader hook. Then `tools/core1_cycle_count.py` and a hardware soak (and .2, the D5-sensitive 800XL).
+    - **Firmware: done, untested on hardware** (branch `exp-gpio43-mpd`, da9dc653, 2026-12-09): `-DBOARD_VERSION=4` = version 2's address map (A0-A13 on GPIO1-14, R/W 15, A14-A15 16-17) with the pins above.
+      - Core 1's loop is version 2's instruction for instruction but for the data shifts (6 → 3): the same cycle counts (P1 11, P2 25, P3 38, P5 69/70), literal pools and `l32r` placement; the post-build checks pass.
+      - csim `BUS_CYCLE=1` (SDX, 60 s): identical to version 2 (1,037 I/Os, 32,669 halts, `DONE 0`).
+      - The bootloader hook counts PHI2 edges on GPIO36 and GPIO44 and trusts the busier, so its park detection works on either map. The self-test's Sidecar flash-line taps, the boot log, `bmon_core.py --board 4` and csim's Makefile know version 4.
+    - **Hardware test (to do; on the jumper-wire standalone prototype, rewired):**
+
+      | Atari signal | Versions 1-3 | Version 4 |
+      |---|---|---|
+      | D0-D7 | GPIO38-45 | GPIO35-42 |
+      | MPD | 46 | 43 |
+      | PHI2 | 36 | 44 |
+      | RDY (halt_) | 35 | 45 |
+      | IRQ | 37 | 46 |
+      | EXTSEL | 47 | 47 |
+
+      - The address lines follow version 2 (a version 1 prototype moves A14, A15 and R/W too). The 3.3 V eFuse is required (GPIO45 = RDY idles high). Flash with the Atari off.
+      - On an 800XL, the old failing park: `boot.sh -t 600 -DBOARD_VERSION=4 -DSLED_LOOP=5 -DSLED_LOOP_RESTART=20 -DSLED_PARK_JMP=1`. Versions 1-3 lost the `JMP $3000` park within ~10 ms of each restart; version 4 should pass all 20. Run it once on the old wiring for the before/after, then an SDX soak.
+    - **It may not be needed** (the user, 2026-12-09). The hazard exists only when main boots or reboots under a 6502 that is running (a sled catch, a safe reboot's stack wait, an OTA's restart). Every park main itself sets up already tolerates D5 high (`BCS *`, bit 5 set), so the cost today is a design rule, not a failure. Keep version 4 as a ready option; decide before layout whether that rule is acceptable for deployed use.
   - **Fallbacks** if the move hits a snag:
   - **A series resistor**: big enough that the RAM cleanly wins a conflict during reset, small enough that core 1 still drives D5 in time. Rough numbers, to be measured:
     - **To lose cleanly:** the RAM must pull D5 below the 6502's 0.8 V input low against our 3.3 V. With TTL-ish drive (~4 mA low), that's ≳1 kΩ.
@@ -196,7 +213,7 @@ The PCBWay XL boards worked almost out of the box, which was lucky: we weren't r
 
 ## 4. Open questions
 
-- D5: the data byte on GPIO35-42 with MPD on GPIO43 (section 2): check that nothing on the module or in core 1 blocks it before layout.
+- D5: is the move (GPIO35-42 data, MPD on GPIO43; firmware on `exp-gpio43-mpd` as board version 4) needed at all, or is "every park tolerates D5 high" enough for deployed use? If it's adopted: test it on the rewired prototype first (section 2).
 
 ## How to add to this
 
