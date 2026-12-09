@@ -15,6 +15,8 @@ Everything lives outside the repo, in `~/llm` and `~/bin` on a24.
 | `~/llm/cc_usage.py` | token usage per Claude Code session from the local transcripts (`~/.claude/projects/<project>/*.jsonl`): calls, fresh/cache-write/cache-read/output tokens, a weighted proxy, tool output by tool, `llm-ask` calls and their wall time |
 | `~/llm/flag-case` (also `~/bin`) | sets aside a real log question as an A/B case (below) |
 | `~/llm/cases/NNN-*/` | the cases: `case.json` and the log(s), gzipped |
+| `~/llm/prefilter.py LOG[.gz]` | cuts a console log to what a question needs, with the original line numbers (`N: text`, split on `\n` only, as `grep -n`/`sed -n` count): drops everything before main's first `[NNNNN]` line (build, flash), heap/MMU/bank tables, hex dumps, all screenshots but the last, and after the last DONE all but the crash essentials; lines of a frequent "shape" (digit runs and spacing normalized, seen more than 20 times) keep only their first and last 4, so a rare line (one `E1` among thousands of `E0`) survives. Fixed rules, so an A/B compares models, not filters. The cases went from 24-724 KB to 5-23 KB (~3-13k tokens) |
+| `~/llm/ab_run.py --model models/X.gguf [--label L] [--cases 1,3] [--threads 16]` | model-vs-model replay: starts its own `llama-server` on port 8089 (8088 left alone), runs every case through `prefilter.py` and `llm-ask --no-log`, scores the answer against the case's facts, saves answers and speeds to `~/llm/ab_results/<time>-<label>.json`. `--filters-only`: per-case size and whether each fact's evidence survived the filter. `--compare`: all saved runs side by side. The fact score is coarse: read the answers |
 
 Start: `~/llm/serve.sh > ~/llm/server.log 2>&1 &`. Stop: `kill $(cat ~/llm/server.pid)`. Never `pkill -f` a pattern that appears in your own command line: it kills your own shell.
 
@@ -53,7 +55,22 @@ flag-case --log <path> --question "<as it arose>" --fact "-17" --fact-re "PORTB\
 
 Facts are verified substrings or regexes that a correct answer must contain, so scoring is mechanical. Skipped: trivial greps (DONE tallies) and questions that needed code or hardware state beyond the log. The user can flag one too ("flag that one").
 
-**The replay harness, still to write once there are ~5+ cases:** run each case through headless Claude Code (`claude -p --output-format json`, which reports usage and duration) twice, once allowed to use `llm-ask` and once not. Compare tokens, wall time and the fact score. Expect it to cost about 2 short sessions per case.
+**Model vs model** (which model, and so which card): `ab_run.py` (above). Five cases since 2026-12-09: 001 .8 `-17` BRK (state at the trap), 002 .8 `-3` (screen, 0 I/O, a buried `unknown key //D1` config warning), 003 .5 `-10` CORE1_HANG (vector loop at `$FFFE`, the `refresh_` stuck-low warning), 004 .7 `-2` (STRESS bank tests, 53 I/O), 005 a clean 5.5 h .7 run (negative control: no invented failures). First run, Qwen3.5-4B on the CPU: 15/23 facts, 158 s for all five; its misses were real misreadings (a refresh counter as the I/O count, core 1's PC as a 6502 address, the `refresh_` warning passed over).
+
+Same day, the 24 GB vs 32 GB question (CPU, 16 threads; facts after `--rescore`; answers read by hand):
+
+| Model | Size | Facts | Time, 5 cases | Prompt / gen tok/s (CPU) |
+|---|---|---|---|---|
+| Qwen3.5-4B Q4_K_M | 2.7 GB | 16/22 | 158 s (8 threads) | ~300 / ~17 |
+| Qwen3.5-27B Q4_K_M (fits 24 GB) | 16.7 GB | 19/22 | 661 s | ~74 / 3.4 |
+| Qwen3.5-27B Q6_K (needs 32 GB) | 22.5 GB | 20/22 | 642 s | ~96 / 2.7 |
+| Qwen3.5-35B-A3B Q4_K_M (MoE, 3B active) | 22.0 GB | 17/22 | 185 s | ~260 / ~17 |
+
+- Q6 over Q4 is one fact (Q6 quoted the `-17`): no case for 32 GB from quality yet. Five cases is a small sample.
+- Every model, big or small, called core 1's ESP32 PC (`0x4037e484`) the 6502's and missed the `$FFFE/$FFFF` vector loop in case 003: missing domain knowledge, not size. The glossary (below) is the likelier fix.
+- The MoE runs at 4B-like speed on the CPU (3B active) with 27B-like answers, a little less careful (case 002: "the log does not state the I/O", with `ioCount 0` in it). Usable on the CPU today.
+
+**Claude with vs without `llm-ask`, still to write once there are more cases:** run each case through headless Claude Code (`claude -p --output-format json`, which reports usage and duration) twice, once allowed to use `llm-ask` and once not. Compare tokens, wall time and the fact score. Expect it to cost about 2 short sessions per case.
 
 ## GPU plan
 
