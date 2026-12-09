@@ -18,6 +18,9 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 
 **Plan:** vet the header idea on the arriving boards, then spin again quickly with the items below.
 
+**Decide before the next order** (a pin move can't wait for the spin after):
+- **D5: adopt board version 4's pin map or not** (the data byte on GPIO35-42, MPD on GPIO43; firmware ready on `exp-gpio43-mpd`). If yes, the next main/Sidecar board routes it, and the branch merges with it. The inputs are section 2's "Boot-pin hazards": the prototype's hardware test, the power-on timing test, and whether a soft restart covers reboots under a running Atari.
+
 ## The agreed direction (the user, 2026-12-09)
 
 ### The bus header carries everything the analyzer could want
@@ -217,7 +220,7 @@ The PCBWay XL boards worked almost out of the box, which was lucky: we weren't r
 
 ## 4. Open questions
 
-- D5: is the move (GPIO35-42 data, MPD on GPIO43; firmware on `exp-gpio43-mpd` as board version 4) needed at all, or is "every park tolerates D5 high" enough for deployed use? If it's adopted: test it on the rewired prototype first (section 2).
+- D5: is the move (GPIO35-42 data, MPD on GPIO43; firmware on `exp-gpio43-mpd` as board version 4) needed at all, or is "every park tolerates D5 high" enough for deployed use? **Must be settled before the next order** ("Where we are"). If it's adopted: test it on the rewired prototype first (section 2).
 
 ## How to add to this
 
