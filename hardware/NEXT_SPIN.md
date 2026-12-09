@@ -59,7 +59,7 @@ Whichever is chosen, `tools/bus_header.py` stays the one source of the pinout.
 - **The header carries:**
   - 6 analog lines, one per ADC1 input, so no jumpers are needed unless a candidate is optional (below);
   - `MAIN_TRIG`, the analyzers' chain trigger (`TRIG`) and `SC_TRIG` as digital inputs;
-  - 3V3 from the sampler and GND.
+  - GND.
 - **Firmware change:** the sampler takes the chain trigger on GPIO16 (rising edge) today. It needs `MAIN_TRIG` on another pin (e.g. GPIO17, falling edge: it's active low) and a per-capture choice of trigger source.
 - **The six channels.** Slow and medium phenomena: a bus cycle is 560 ns, so single cycles are visible only at the one-channel rate.
 
@@ -72,12 +72,16 @@ Whichever is chosen, `tools/bus_header.py` stays the one source of the pinout.
 | 5 | RESET | The power-on reset ramp; on a modded Atari, the shared reset line |
 | 6 | jumper: MPD, D7 or main's 3V3 | MPD (GPIO46) and D7 (GPIO45) are the other two strap pins on the bus, worth the same look as D5 during main's reset; main's 3V3 (its rail during resets and Wi-Fi bursts) needs a header pin, so the 2x30 header only |
 
-- **Dividers and buffering:**
-  - **Scale 5 V to ~2.4 V.** The classic ESP32's ADC is nonlinear above ~2.45 V even at its widest attenuation, and its pins aren't 5 V tolerant. Use a ratio of ~0.47, e.g. 68 kΩ over 62 kΩ: 5.0 V → 2.38 V, 5.25 V → 2.50 V. The sampler's notes assume 2:1, which is a touch high; calibrate either way.
-  - **Bus lines need a high-impedance tap** (≥100 kΩ total, as above).
-  - **A follower after each divider.** At these rates the ADC's sampling capacitor needs a low-impedance source, so follow each divider with a rail-to-rail op-amp follower. A quad plus a dual covers six. For the one-channel 2 MS/s mode to mean anything, the op-amps need ~5-10 MHz of bandwidth.
-  - **Power the followers from the sampler's 3V3**, through the header. Their outputs then can't exceed the ADC pins' rail whatever the inputs do.
-  - **The 5 V rail** could take a plain divider, but give it a follower too, for uniform source impedance.
+- **Dividers only, no followers** (the user, 2026-12-09). The sampler is for gradual changes over tens of microseconds and more (drain-down, sag, ramps). Fast analog edges get a real scope.
+  - **Scale 5 V to ~2.4 V.** The classic ESP32's ADC is nonlinear above ~2.45 V even at its widest attenuation, and its pins aren't 5 V tolerant. Use a ratio of ~0.47:
+    - bus lines: 68 kΩ over 62 kΩ (130 kΩ load on the line; 5.0 V → 2.38 V, 5.25 V → 2.50 V);
+    - the 5 V rail: ten times lower, 6.8 kΩ over 6.2 kΩ (the rail doesn't mind the load).
+    - The sampler's notes assume 2:1, which is a touch high; calibrate either way.
+  - **A small capacitor at each ADC pin.** The round-robin switching makes the ADC's sampling capacitor pull charge from each input in turn, and a high-impedance divider can't refill it before the next sample. A local capacitor supplies that charge, keeping the error to a few percent and channels from bleeding into each other. Keep the RC (the divider's Thevenin resistance × C) a few microseconds, well under the timescales we want:
+    - bus lines: ~32 kΩ × 220 pF ≈ 7 us;
+    - the 5 V rail: ~3.2 kΩ × 1 nF ≈ 3 us.
+  - Fewer channels in a capture means less switching and cleaner readings.
+  - No 3V3 needed from the sampler: the header carries the divided signals, the triggers and GND.
 
 ## 1. Vet on the boards that are coming
 
