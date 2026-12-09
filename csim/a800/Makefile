@@ -30,7 +30,8 @@ BUS_CYCLE_FLAGS += -DFAKE_SIO
 endif
 # BOARD_VERSION=2: the re-spun main board's pin map (R/W on GPIO15, A14-A15
 # on GPIO16-17; main/pinDefs.h; the firmware: -DBOARD_VERSION=2). Default: 1,
-# the test pool's boards.
+# the test pool's boards. BOARD_VERSION=4: experimental (data on GPIO35-42,
+# MPD on GPIO43; branch exp-gpio43-mpd).
 BOARD_VERSION ?= 1
 BOARD_FLAGS := -DA8BB_BOARD_VERSION=$(BOARD_VERSION)
 LIBSMB2_DIR := ../../components/libsmb2/libsmb2

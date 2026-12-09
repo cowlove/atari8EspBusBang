@@ -1,7 +1,7 @@
 // Main's second-stage bootloader hook: the UART0 pads off the Atari's data
 // bus as early as software can (AGENTS.md, boot-time pin hazards).
 //
-// GPIO43 and GPIO44 are Atari D5 and D6, and their reset function is
+// GPIO43 and GPIO44 are Atari D5 and D6 (board version 4: MPD and PHI2), and their reset function is
 // U0TXD/U0RXD. With the ROM log fuse burned and no UART console the chip
 // shouldn't drive them, but this makes sure, before anything else in the
 // bootloader runs: GPIO function, output enable off, input on, no pulls.
@@ -70,8 +70,13 @@ static uint32_t busSample(void)
     // on GPIO16-17. Each map's decode of the other's park-loop reads is a
     // write (R/W reads A14 or A15, 0 at $3000 and $0104), so the park counts don't
     // cross; a board's writes are the fewer of the two maps' counts.
+    // Version 4 (experimental, exp-gpio43-mpd) has version 2's address map
+    // but phi2 on GPIO44, where 1-3 have D6 (and GPIO36, their phi2, is its
+    // D1): count rising edges on both and believe the busier one, phi2
+    // rising every cycle and a data line at most that often.
     uint32_t cycles = 0, park1 = 0, park2 = 0, writes1 = 0, writes2 = 0, resetLow = 0;
-    int high = 0;
+    uint32_t cycles4 = 0, park4 = 0, writes4 = 0;
+    int high = 0, high4 = 0;
     // Input on for the pads sampled (only FUN_IE: nothing driven, the
     // function and pulls left alone). A pad whose input is off at reset
     // reads 0: on board version 2, R/W (GPIO15, also XTAL_32K_P) read as a
@@ -79,6 +84,7 @@ static uint32_t busSample(void)
     // while main's own probe in setup() saw it.
     for (int g = 1; g <= 17; g++) PIN_INPUT_ENABLE(PERIPHS_IO_MUX_GPIO0_U + 4 * g);   // IO_MUX_GPIOn_REG
     PIN_INPUT_ENABLE(IO_MUX_GPIO36_REG);
+    PIN_INPUT_ENABLE(IO_MUX_GPIO44_REG);
     PIN_INPUT_ENABLE(IO_MUX_GPIO48_REG);
     for (int i = 0; i < 40000; i++) {
         const uint32_t in1 = REG_READ(GPIO_IN1_REG), in0 = REG_READ(GPIO_IN_REG);
@@ -94,9 +100,22 @@ static uint32_t busSample(void)
             else if (isPark(addr2)) park2++;
         }
         high = clk;
+        const int clk4 = (in1 & (1u << (44 - 32))) != 0;
+        if (clk4 && !high4) {
+            cycles4++;
+            const uint32_t addr4 = ((in0 >> 1) & 0x3fff) | ((in0 >> 16) & 3) << 14;
+            if ((in0 & (1u << 15)) == 0) writes4++;
+            else if (isPark(addr4)) park4++;
+        }
+        high4 = clk4;
     }
-    const uint32_t park = park1 > park2 ? park1 : park2;
-    const uint32_t writes = writes1 < writes2 ? writes1 : writes2;
+    uint32_t park = park1 > park2 ? park1 : park2;
+    uint32_t writes = writes1 < writes2 ? writes1 : writes2;
+    if (cycles4 > cycles) {
+        cycles = cycles4;
+        park = park4;
+        writes = writes4;
+    }
     return (cycles > 100) << 13 | (park * 4 > cycles && cycles > 100) << 14 | (writes > 0 || resetLow > 0) << 15;
 }
 

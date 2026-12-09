@@ -68,20 +68,31 @@ static constexpr int gpios[] = {
 #ifndef A8BB_BOARD_VERSION
 #define A8BB_BOARD_VERSION 1
 #endif
-#if A8BB_BOARD_VERSION != 1 && A8BB_BOARD_VERSION != 2 && A8BB_BOARD_VERSION != 3
-#error "A8BB_BOARD_VERSION: 1, 2 or 3"
+#if A8BB_BOARD_VERSION != 1 && A8BB_BOARD_VERSION != 2 && A8BB_BOARD_VERSION != 3 && A8BB_BOARD_VERSION != 4
+#error "A8BB_BOARD_VERSION: 1, 2, 3 or 4"
 #endif
 // Version 3: PCBWay's bare-module boards (hardware/sidecar_pcb_xl, REV
 // 6d0de9f6, 2026-12): version 2's pin map; a version of its own for its
 // defaults (the i2slink's rate: top-level CMakeLists.txt).
 #define A8BB_PINMAP_V2 (A8BB_BOARD_VERSION >= 2)
+// Version 4 (experimental, branch exp-gpio43-mpd, 2026-12-09; the next
+// spin's candidate, hardware/NEXT_SPIN.md): version 2's address map, the
+// data byte moved down to GPIO35-42 and MPD on GPIO43. The ROM drives
+// GPIO43 (U0TXD) high through every reset of main; as D5 that beat the
+// 800XLs' RAM and derailed a parked 6502, while MPD's high is its inactive
+// level (the Atari's own pull-up). PHI2 goes to GPIO44 (U0RXD, an input at
+// reset), RDY to GPIO45 (the VDD_SPI strap: the 3.3 V eFuse is mandatory),
+// IRQ to GPIO46; extSel_ stays on GPIO47.
+#define A8BB_DATA_LOW (A8BB_BOARD_VERSION == 4)
 // Version 1 (the test pool's boards today): A0-A15 on GPIO1-16, R/W on
 // GPIO17. Version 2 (the re-spin: hardware/espBusBangSidecar and
 // sidecar_pcb_xl): R/W on GPIO15, between A13 and A14, so it sits
 // right above A8-A13 and core 1 takes the page's table index (page in block,
 // PAGESEL_RD) with one extract (core1.cpp). The address is addrLo (A0-A13)
 // and addrHi (A14-A15): use r0ToAddr()/addrToR0() (below), not a shift.
-#if A8BB_BOARD_VERSION == 3
+#if A8BB_BOARD_VERSION == 4
+#define A8BB_BOARD_NAME "4 (experimental: data on GPIO35-42, MPD on GPIO43)"
+#elif A8BB_BOARD_VERSION == 3
 #define A8BB_BOARD_NAME "3 (the SMD XL board: version 2's pins)"
 #elif A8BB_BOARD_VERSION == 2
 #define A8BB_BOARD_NAME "2 (R/W on GPIO15)"
@@ -91,7 +102,11 @@ static constexpr int gpios[] = {
 
 static const DRAM_ATTR struct BusPins {
    // GPIO0 pins, primarily input 
+#if A8BB_DATA_LOW
+   static const Pin<44>     clock; 
+#else
    static const Pin<36>     clock; 
+#endif
    static const Pin<1,14>  addrLo;   // A0-A13
 #if A8BB_PINMAP_V2
    static const Pin<15>    rw;
@@ -105,11 +120,19 @@ static const DRAM_ATTR struct BusPins {
    static const Pin<CONFIG_A8BB_REFRESH_GPIO> refresh_; // active low 
 #endif
    // GPIO1 pins, primarily output 
+#if A8BB_DATA_LOW
+   static const Pin<45>    halt_;    // active low 
+   static const Pin<35, 8> data;
+   static const Pin<43>    mpd;
+   static const Pin<47>    extSel;
+   static const Pin<46>    irq_;     // active low 
+#else
    static const Pin<35>    halt_;    // active low 
    static const Pin<38, 8> data;
    static const Pin<46>    mpd;
    static const Pin<47>    extSel;
    static const Pin<37>    irq_;     // active low 
+#endif
    // No pads: their GPIO_ENABLE1 bits stand for extSel_ and mpd_ in the
    // MMU's ctrl[] words (see below), which core 1 also writes to its
    // dedicated outputs.
@@ -201,7 +224,7 @@ static const int sidecarTxPin = 0, sidecarRxPin = 18;
 // channels. Core 1 asserts both lines with one ee.wr_mask_gpio_out of the
 // ctrl word as value and mask: it sets the channels whose bits are set and
 // leaves the rest. The word's other bits only reach channels routed to no
-// pin (halt_: 3, D0/D1: 6/7); bit 0 (channel 0, the profile pin) is
+// pin (halt_: 3, D0/D1: 6/7; version 4: D0-D4: 3-7); bit 0 (channel 0, the profile pin) is
 // GPIO32's, never used.
 static_assert(bus.ctrlExtSel.shift == 1 && bus.ctrlMpd.shift == 2,
               "extSel_'s and mpd_'s ctrl bits must be dedicated channels 1 and 2");

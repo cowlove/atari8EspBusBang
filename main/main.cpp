@@ -4145,7 +4145,8 @@ static void bootPinsReport() {
         snprintf(text[p], sizeof(text[p]), "%s, %s%s%s", (s & 1) ? "OUTPUT" : "input",
                  (s & 2) ? (p ? "U0RXD" : "U0TXD") : "GPIO", (s & 4) ? ", pull-up" : "", (s & 8) ? ", pull-down" : "");
     }
-    LOG("boot pins: at the bootloader's start GPIO43 (D5) %s; GPIO44 (D6) %s; both made plain inputs\n", text[0], text[1]);
+    LOG("boot pins: at the bootloader's start GPIO43 (%s) %s; GPIO44 (%s) %s; both made plain inputs\n",
+        A8BB_DATA_LOW ? "MPD" : "D5", text[0], A8BB_DATA_LOW ? "PHI2" : "D6", text[1]);
     {
         const uint32_t s = (bootPinsWord >> 8) & 0xf;
         LOG("boot pins: GPIO48 (R1 to RESET on espBusBang boards) %s, %s%s%s, %s at the bootloader's start; "

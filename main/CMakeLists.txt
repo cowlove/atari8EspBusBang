@@ -71,8 +71,8 @@ set(PROFILE_POINT "" CACHE STRING "Core1 instrumentation point (0 through 6), fo
 # test pool's boards (A0-A15 on GPIO1-16, R/W on GPIO17), or 2, the
 # re-spun boards (R/W on GPIO15, A14-A15 on GPIO16-17), whose core 1 decode
 # is shorter (core1.cpp). Main's sources see A8BB_BOARD_VERSION.
-set(BOARD_VERSION "1" CACHE STRING "Main board version (pin map): 1, 2 or 3 (2's pins, its own defaults)")
-set_property(CACHE BOARD_VERSION PROPERTY STRINGS 1 2 3)
+set(BOARD_VERSION "1" CACHE STRING "Main board version (pin map): 1, 2, 3 (2's pins, its own defaults) or 4 (experimental: data on GPIO35-42, MPD on GPIO43)")
+set_property(CACHE BOARD_VERSION PROPERTY STRINGS 1 2 3 4)
 option(FAKE_CLOCK "Generate synthetic bus signals for standalone testing" OFF)
 option(NO_REFRESH "No refresh_ input: main keeps GPIO19 and its USB console in Sidecar builds (bench pair on two USB cables; clear with cmake -U NO_REFRESH)" OFF)
 option(FAKE_SIO "With FAKE_CLOCK: the SIO stress test, core 0 playing the 6502's PBI side (main/fakeSio.h)" OFF)
@@ -131,10 +131,10 @@ foreach(define_name CART_IMAGE HW_TYPE RUN_SEC BOOT_TOKEN TEST_PANIC TEST_FAIL_E
         list(APPEND A8BB_COMPILE_OPTIONS "-D${define_name}=${${define_name}}")
     endif()
 endforeach()
-if(BOARD_VERSION STREQUAL "1" OR BOARD_VERSION STREQUAL "2" OR BOARD_VERSION STREQUAL "3")
+if(BOARD_VERSION STREQUAL "1" OR BOARD_VERSION STREQUAL "2" OR BOARD_VERSION STREQUAL "3" OR BOARD_VERSION STREQUAL "4")
     list(APPEND A8BB_COMPILE_OPTIONS "-DA8BB_BOARD_VERSION=${BOARD_VERSION}")
 else()
-    message(FATAL_ERROR "BOARD_VERSION=${BOARD_VERSION}: 1 (the default), 2 or 3")
+    message(FATAL_ERROR "BOARD_VERSION=${BOARD_VERSION}: 1 (the default), 2, 3 or 4")
 endif()
 if(FAKE_CLOCK)
     list(APPEND A8BB_COMPILE_OPTIONS "-DFAKE_CLOCK")

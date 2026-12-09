@@ -228,8 +228,14 @@ const SharedNet kShared[] = {
     {17, 15},   // D1
     {0, 16},    // A0
     {30, 17},   // refresh_
+#if A8BB_DATA_LOW
+    // Version 4: the serial flasher's lines (main's UART0, GPIO43/44) are MPD and PHI2.
+    {27, 13},   // MPD (through R13: the serial flasher's RX)
+    {25, 12},   // PHI2 (through R12: its TX, an input but in a flash)
+#else
     {21, 13},   // D5 (through R13: the serial flasher's RX)
     {22, 12},   // D6 (through R12: its TX, an input but in a flash)
+#endif
 };
 constexpr int kSharedN = sizeof(kShared) / sizeof(kShared[0]);
 
