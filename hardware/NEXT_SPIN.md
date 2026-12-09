@@ -24,7 +24,7 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 - **Every PBI line crosses the adapters to the header**, even those main never uses (RAS, CAS, EXTDEC, RESET, AUDIO), so the analyzer interposer can see them. Today's PBI adapter already passes all of them; the ECI adapter has no source for EXTDEC/CAS/RAS.
 - **The header grows to 2x30 (60 pins), still two rows** (decided by the user, 2026-12-09):
   - **Why two rows:** the ECI adapter can then take a right-angle header, so the main/Sidecar board sits in the same orientation behind an XE as the XL board does behind an XL.
-  - **Pins 1-50 stay PBI pins 1-50,** so the PBI adapter remains a straight pass-through. The PBI's NC pins 33, 37 and 39 stay GND.
+  - **Pins 1-50 stay PBI pins 1-50,** so the PBI adapter remains a straight pass-through. The PBI's pins 33, 37 and 39 are NC/reserved in the PBI spec (the user, 2026-12-09) and stay GND on the header.
   - **Pins 51-60 are new.** None reaches the Atari's bus: the adapters leave them off the edge. Only the main/Sidecar board and the analyzer interposer connect to them. Proposed:
 
 | Pin | Signal | Pin | Signal |
@@ -175,7 +175,6 @@ The PCBWay XL boards worked almost out of the box, which was lucky: we weren't r
 
 ## 4. Open questions
 
-- What do PBI pins 33, 37 and 39 carry on the 600XL/800XL? (GND on the header today.)
 - Is the Atari's real RESET line open collector on every model (600XL, 800XL, 130XE, 65XE), so the mod can share it safely?
 - Is 2.54 mm pitch right for the 2x30, or 2.0 mm (about 15 mm less strip)? 2.54 mm is what the right-angle header plan assumes.
 - Is there a pin to free for D5? GPIO20 is earmarked for `MAIN_TRIG` and GPIO19 for the RESET option. D5 would need one of them, or a series resistor (section 2).

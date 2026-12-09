@@ -18,7 +18,7 @@ Dr. Gusman's LogicAnalyzer: two Pico 2 boards (the V2 firmware, 24 channels each
 | J4 | NC, NC, NC, H7, H5, H3, H1, CAS, IRQ, D6, D4, D2, D3, D5, D7, MPD | RAS, H2, H4, H6, NC, NC, NC, NC |
 
 What isn't captured:
-- **Not captured:** RESET (pin 34), AUDIO (49), and PBI pins 33/37/39. They pass through to main's board, but no analyzer channel sees them.
+- **Not captured:** RESET (pin 34), AUDIO (49), and PBI pins 33/37/39 (NC/reserved in the PBI spec). RESET and AUDIO pass through to main's board, but no analyzer channel sees them.
 - **CAS/RAS** are captured from the Atari's side (J1) but not passed through to main's board: J2's pins 41/44 aren't connected. That's harmless, since main ignores them. Captures show RAS toggling once per PHI2 transition and CAS with memory activity.
 - **Unused:** seven of J4's inputs.
 - **TRIG** (J5) is an output: a diode from the boards' chain line, high when the master triggers.
@@ -56,7 +56,7 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
 
 ## The next adapter: goals
 
-1. **Capture every PBI signal that can be useful.** Add RESET, keep RAS/CAS (the PBI provides them for expansion DRAM; main ignores them, but they mark each cycle's memory timing), and add PBI pins 33/37/39 (check the 800XL PBI pinout; capture them if they carry anything). Keep spare H inputs for signals from main's or the Sidecar's board.
+1. **Capture every PBI signal that can be useful.** Add RESET, keep RAS/CAS (the PBI provides them for expansion DRAM; main ignores them, but they mark each cycle's memory timing). (PBI pins 33/37/39 are NC/reserved: nothing to capture.) Keep spare H inputs for signals from main's or the Sidecar's board.
 2. **Each board can be decoded on its own.** Both boards get PHI2, RW, RDY, EXTSEL, REFRESH and IRQ. Each capture is then self-describing (address or data per cycle, with its phase), and alignment is checked directly on PHI2's edges.
 3. **Useful triggers on both boards.** A full 16-bit address trigger on one board; a data-byte plus control trigger on the other; a fast trigger on a firmware-driven line.
 4. **Short stubs.** The analyzer boards already buffer their inputs. What we control is the trace length from each bus line to them (below).
@@ -100,6 +100,6 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
 
 ## Open questions
 
-- What do PBI pins 33/37/39 carry on the 800XL and 600XL? Is the ECI on the 130XE worth a version of this card?
+- Is the ECI on the 130XE worth a version of this card? (Answered: PBI pins 33/37/39 are NC/reserved in the PBI spec; nothing to capture.)
 - Should the next card pass RAS/CAS through to main's board? Nothing on main uses them today; passing them through costs nothing and keeps the option open.
 - Has `la_capture.py` been run on the hardware in chained mode? (It was tested against an emulator of the firmware; captures since then may have used the vendor's GUI.)
