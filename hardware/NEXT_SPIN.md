@@ -168,7 +168,10 @@ The PCBWay XL boards worked almost out of the box, which was lucky: we weren't r
   - **Pin budget.** A DevKitC-1 N8R2 has ~36 usable GPIOs (its quad PSRAM leaves GPIO35-37 free). The fixture needs A0-A15, D0-D7, PHI2, RW and REFRESH as outputs (27), and EXTSEL, READY, IRQ and MPD as inputs (4), which makes 31; `MAIN_TRIG` and `SC_TRIG` make 33. That fits, but tightly, and USB D−/D+ (GPIO19/20) are best kept for the fixture's own console.
   - **Power.** If the fixture powers the board under test through header pins 47/48 from its USB 5 V, two S3 modules' Wi-Fi peaks may exceed a USB port's budget. Plan a separate 5 V input.
   - **Strap pins.** The fixture's own straps (GPIO0, 3, 45, 46) carry bus signals once wired. Keep its flashing and boot independent of the board under test, e.g. by not plugging the board in until the fixture runs.
-  - **Speed.** A fixture on an S3 can't run a real 1.79 MHz bus cycle with full checks the way core 1 serves one. It doesn't need to: slow cycles prove connectivity and logic. A timing margin test comes after, on a real Atari with the analyzer.
+  - **Two test phases** (agreed with the user, 2026-12-09):
+    1. **Slow and methodical:** one request at a time, every wire and every response checked. This is the real verification.
+    2. **A quick functionality pass at 1.79 MHz:** clocks and requests at the real rate, with spot checks only. The fixture can't verify every response live at speed, but this shows that the board keeps up.
+    - Full timing margins come after that, on a real Atari with the analyzer.
 
 ## 4. Open questions
 
