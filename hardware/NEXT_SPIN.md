@@ -52,25 +52,32 @@ Whichever is chosen, `tools/bus_header.py` stays the one source of the pinout.
 
 ### The analyzer interposer
 - **The digital channel map:** `docs/LOGIC_ANALYZER.md`, "Proposed channel map". Board A carries A0-A15 on its trigger channels. Board B carries the control lines and `MAIN_TRIG` in its fast-trigger group, plus D0-D7. Both boards carry PHI2, RW, RDY, EXTSEL, REFRESH and IRQ.
-- **An analog header for the ascope** (a Pico 2: 3 usable ADC inputs, GPIO26-28, at 500 kS/s shared round-robin, ~167 kS/s each). It needs:
-  - dividers on the interposer;
-  - a jumper per candidate signal, to pick 3;
-  - `MAIN_TRIG` and the analyzers' chain trigger as digital inputs, so the scope triggers on either. The ascope firmware takes the chain trigger on its GPIO1 today; add `MAIN_TRIG` on another pin.
-- **Candidates for the analog header.** Only slow phenomena are visible at this rate: a bus cycle is 560 ns, a sample ~6 us.
+- **An analog header for the analog sampler** (`tools/ascope_esp32/`: a classic ESP32, a D1 Mini clone; not the Pico 2 version in `tools/ascope/`).
+  - The classic ESP32's ADC1 runs continuously through I2S DMA at up to 2 MS/s, shared round-robin over the channels in use. The S3's ADC tops out at 83 kS/s, which is why it's a classic ESP32.
+  - It has 6 ADC1 inputs: GPIO36, 39, 32, 33, 34, 35. Rate per channel: 2 MS/s with one channel (500 ns a sample, about one bus cycle), 1 MS/s with two, ~333 kS/s with all six.
+  - Status: built and run once on a24's board with a software trigger (77,824 samples at 2 MS/s, 2026-12-08). Nothing wired yet.
+- **The header carries:**
+  - 6 analog lines, one per ADC1 input, so no jumpers are needed unless a candidate is optional (below);
+  - `MAIN_TRIG`, the analyzers' chain trigger (`TRIG`) and `SC_TRIG` as digital inputs;
+  - 3V3 from the sampler and GND.
+- **Firmware change:** the sampler takes the chain trigger on GPIO16 (rising edge) today. It needs `MAIN_TRIG` on another pin (e.g. GPIO17, falling edge: it's active low) and a per-capture choice of trigger source.
+- **The six channels.** Slow and medium phenomena: a bus cycle is 560 ns, so single cycles are visible only at the one-channel rate.
 
-| Signal | What it would show |
-|---|---|
-| A15 | The halted 6502 losing A15 late in long holds (~0.5-1+ ms): whether the level sags slowly or drops |
-| 5 V (header 47/48) | Supply sag and ripple under load; the power-on ramp |
-| READY (RDY) | The held level during a halt (fully low?) and the open-drain release's rise |
-| D5 | The contention during main's reset: the ROM driving U0TXD high against the DRAM shows as an intermediate level (the D5 decision, section 2) |
-| RESET | The power-on reset ramp; on a modded Atari, the shared reset line |
-| Main's 3V3 | The ESP's own rail during resets and Wi-Fi bursts: needs a header pin (2x30 only) |
+| Channel | Signal | What it would show |
+|---|---|---|
+| 1 | A15 | The halted 6502 losing A15 late in long holds (~0.5-1+ ms): whether the level sags slowly or drops |
+| 2 | 5 V (header 47/48) | Supply sag and ripple under load; the power-on ramp |
+| 3 | READY (RDY) | The held level during a halt (fully low?) and the open-drain release's rise |
+| 4 | D5 | The contention during main's reset: the ROM driving U0TXD high against the DRAM shows as an intermediate level (the D5 decision, section 2) |
+| 5 | RESET | The power-on reset ramp; on a modded Atari, the shared reset line |
+| 6 | jumper: MPD, D7 or main's 3V3 | MPD (GPIO46) and D7 (GPIO45) are the other two strap pins on the bus, worth the same look as D5 during main's reset; main's 3V3 (its rail during resets and Wi-Fi bursts) needs a header pin, so the 2x30 header only |
 
 - **Dividers and buffering:**
-  - The 5 V rail can take a plain divider.
-  - The bus lines need a high-impedance tap (≥100 kΩ total, e.g. 47 kΩ over 68 kΩ). The ADC's sampling capacitor needs a low-impedance source at these rates, so follow each divider with a rail-to-rail op-amp follower (a quad on 3.3 V covers all channels).
-  - The divider ratio lets 5 V signals read ~3 V full scale.
+  - **Scale 5 V to ~2.4 V.** The classic ESP32's ADC is nonlinear above ~2.45 V even at its widest attenuation, and its pins aren't 5 V tolerant. Use a ratio of ~0.47, e.g. 68 kΩ over 62 kΩ: 5.0 V → 2.38 V, 5.25 V → 2.50 V. The sampler's notes assume 2:1, which is a touch high; calibrate either way.
+  - **Bus lines need a high-impedance tap** (≥100 kΩ total, as above).
+  - **A follower after each divider.** At these rates the ADC's sampling capacitor needs a low-impedance source, so follow each divider with a rail-to-rail op-amp follower. A quad plus a dual covers six. For the one-channel 2 MS/s mode to mean anything, the op-amps need ~5-10 MHz of bandwidth.
+  - **Power the followers from the sampler's 3V3**, through the header. Their outputs then can't exceed the ADC pins' rail whatever the inputs do.
+  - **The 5 V rail** could take a plain divider, but give it a follower too, for uniform source impedance.
 
 ## 1. Vet on the boards that are coming
 
@@ -112,7 +119,7 @@ The header approach is new; prove these before spinning.
   - It replaces LA_TRIGGER's extSel_ trick, which disturbs the bus it marks.
   - **Route it** to the bus header (see "The agreed direction") and to a Sidecar input.
   - **On today's boards:** GPIO20 is unconnected on the XL and header boards (the XL README). A bodge wire to U1's IO20 pad would give `MAIN_TRIG` now.
-- **Test points** for PHI2, R/W, RDY, EXTSEL, REFRESH and the link's three lines, for the scope and the ascope. These are cheaper than another interposer.
+- **Test points** for PHI2, R/W, RDY, EXTSEL, REFRESH and the link's three lines, for the scope and the analog sampler. These are cheaper than another interposer.
 - **Main's console.** The bare main module has no USB: it talks over the link or J5. Keep a reachable UART pad for bench bring-up.
 
 ### The link
@@ -136,7 +143,7 @@ The header approach is new; prove these before spinning.
   - A0-A15 on one board's trigger channels, and data plus control on the other's;
   - `MAIN_TRIG` and `SC_TRIG`;
   - short stubs, with no buffers of our own: the analyzer boards' TXU0104 front ends already buffer every input;
-  - an ascope header.
+  - an analog header for the classic-ESP32 sampler (`tools/ascope_esp32/`).
   - Note: an interposer adds another connector pair. Measure it with `BOARD_SELFTEST` and soak runs against the plain stack.
 
 ## 4. Open questions
