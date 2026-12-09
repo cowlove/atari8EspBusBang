@@ -76,7 +76,7 @@ The header approach is new; prove these before spinning.
   - PHI2, RW, RDY, EXTSEL, REFRESH and IRQ on both analyzer boards;
   - A0-A15 on one board's trigger channels, and data plus control on the other's;
   - FWTRIG;
-  - buffered or series-resistor taps, since the current card perturbs the bus;
+  - short stubs, with no buffers of our own: the analyzer boards' TXU0104 front ends already buffer every input;
   - an ascope header.
   - Note: an interposer adds another connector pair. Measure it with `BOARD_SELFTEST` and soak runs against the plain stack.
 

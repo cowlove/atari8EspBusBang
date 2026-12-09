@@ -42,11 +42,11 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
    - Global channel n = board n // 24, channel n % 24, in `--dev` order.
    - The adapter joins both boards' trigger pins (net TRIG), so either board can be the master in software. There are name files for both orders (`_j3_master`, `_j4_master`).
 4. **Use a long pre-trigger.** The vendor's driver caps the pre-trigger at a tenth of the buffer, but the firmware only checks that pre plus post fit. `tools/la_capture.py`, a Python port of the protocol (v6.0.0.1, with multi-board support, which `TerminalCapture` lacks), uses most of the buffer: 786 us at 100 MHz with 48 channels. We need it: the BRK trap's trigger comes 150-300 us after the event.
-5. **The adapter changes the bus it observes.**
-   - **.1:** clean for hours under HALT_STRESS, then `-17` BRKs within 10 s on its first two boots with the card fitted (2026-12-06; an OS VBI loop doubled a read and skipped a byte, with no halt involved).
-   - **.8:** failing every 15-60 min before; ran 37+ minutes clean after its card went in.
-   - **.7:** died at early boot with cards fitted (2026-11-30). This is confounded: its 5 V supply was failing too.
-   - So the card's stubs and loading matter. Before blaming code for an unexplained early-boot death, ask whether a card is fitted. The next board needs proper signal-integrity design (below).
+5. **Whether the card perturbs the bus is unproven.**
+   - **What was seen:** .1 hit `-17` BRKs within 10 s on its first two boots with the card fitted, after being clean for hours under HALT_STRESS (2026-12-06). .8, failing every 15-60 min, ran 37+ minutes clean after its card went in. .7 died at early boot with cards fitted (2026-11-30), but its 5 V supply was failing too.
+   - **The confound:** on 2026-12-08 the PBI card-edge seating was found loose. Fitting or removing the card reseats the edge, which explains the pattern as well as the card's loading does.
+   - **The analyzer's own inputs are buffered:** the project's level shifter uses TXU0104 translators, which are fixed-direction with high-impedance Schmitt inputs and no pull-ups. So the card's effect on the bus is its stubs: the traces and connectors between the bus and those buffers.
+   - Before blaming code for an unexplained early-boot death, check the seating and ask whether a card was just fitted or removed.
 6. **Label the boards physically.** .1's `BUSA_J3`/`BUSA_J4` entries in `tools/config` were swapped once (fixed 2026-12-06). Identify boards by serial number, not by which port appeared first.
 7. **It found real things:**
    - The halted 6502's address output losing A15 (1→0) late in halts of ~0.5-1+ ms, and correct again after the release. Two captures on .8, 2026-12-07; this led to `HALT_HOLD_US` and the halt-latency work.
@@ -59,7 +59,7 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
 1. **Capture every PBI signal that can be useful.** Add RESET, keep RAS/CAS (the PBI provides them for expansion DRAM; main ignores them, but they mark each cycle's memory timing), and add PBI pins 33/37/39 (check the 800XL PBI pinout; capture them if they carry anything). Keep spare H inputs for signals from main's or the Sidecar's board.
 2. **Each board can be decoded on its own.** Both boards get PHI2, RW, RDY, EXTSEL, REFRESH and IRQ. Each capture is then self-describing (address or data per cycle, with its phase), and alignment is checked directly on PHI2's edges.
 3. **Useful triggers on both boards.** A full 16-bit address trigger on one board; a data-byte plus control trigger on the other; a fast trigger on a firmware-driven line.
-4. **Less effect on the bus.** See "Signal integrity" below.
+4. **Short stubs.** The analyzer boards already buffer their inputs. What we control is the trace length from each bus line to them (below).
 
 ## Proposed channel map (a starting point, not final)
 
@@ -88,13 +88,12 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
 
 ## Signal integrity and mechanics
 
-- **Tap through buffers or series resistors placed right at J2**, not long unterminated stubs. Candidates: 74LVC/74AHC buffers (one load per line), or ~100-330 Ω series resistors at the tap.
-  - Check the V2 board's input stage first (its VREF pin and its input thresholds and protection), to choose between buffering and level-shifting.
-  - Buffers add a fixed delay. Keep it equal across all lines, so the phase measurements stay meaningful.
-- **Keep the J2→J1 pass-through short and direct**, over a solid ground plane, with ground pins interleaved as on the PBI.
-- **Power the buffers from the Atari's 5 V** (with a jumper option), so an unpowered Atari doesn't back-power through the inputs.
-- **Make adding or removing the card a deliberate, recorded event** (an entry in `docs/testpool.md`), since it changes the experiment.
-- **Add an ascope header:** three analog taps (e.g. A15, RDY, PHI2, or AUDIO) behind a jumper, through high-value resistors.
+- **No buffers or series resistors of our own.** The analyzer boards' front ends are already buffers: TXU0104 level translators with high-impedance Schmitt inputs, referenced to 5 V. We couldn't place our own parts any closer to the bus than those are, so ours would only add parts and delay. (Their exact revision on our V2 boards is unconfirmed; check the board's schematic.)
+- **Keep the stubs short.** What remains is the length from each bus line to the analyzer board's input. Put the analyzer connectors right beside the pass-through, with taps branching off the through-trace rather than via detours, and keep the analyzer boards plugged directly onto the card (no ribbon cables).
+- **Ground.** Interleave ground pins on the analyzer connectors, and keep a solid ground plane under the pass-through, as on the PBI.
+- **Pass-through.** Keep the J1→J2 pass-through short and direct.
+- **Record card changes.** Make fitting or removing the card a deliberate, recorded event (an entry in `docs/testpool.md`), and check the seating each time (lesson 5).
+- **Add an ascope header:** three analog taps (e.g. A15, RDY, PHI2, or AUDIO) behind a jumper, through high-value resistors (a scope tap, not a logic input).
 - **Fit the analyzers' boards by keyed connectors with the board label silk-screened** (lesson 6).
 
 ## Open questions
