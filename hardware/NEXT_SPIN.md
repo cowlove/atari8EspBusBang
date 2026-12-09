@@ -109,13 +109,23 @@ The header approach is new; prove these before spinning.
 ### Boot-pin hazards
 - **D5 on GPIO43 (U0TXD).**
   - **The problem:** the ROM sets up UART0 at every reset of main, so TX idles high and D5 is driven high from the reset until the bootloader hook makes the pin an input (the ROM's boot: a window, not a blip). On the 800XLs this beats the RAM: a parked 6502 fetching a byte with bit 5 clear reads it with bit 5 set, and leaves its loop (a `JMP $3000` park, within ~10 ms of every restart). The 130XEs and the 600XL never minded. Today only parks with bit 5 set survive (`BCS *`).
-  - **Moving D5 isn't an option:** core 1 drives D0-D7 as one contiguous field (GPIO38-45), and the board is out of pins.
-  - **Option 1, a series resistor** (the user's idea, 2026-12-09): big enough that the RAM cleanly wins a conflict during reset, small enough that core 1 still drives D5 in time. Rough numbers, to be measured:
+  - **The leading fix: move the data byte to GPIO35-42** (the user's idea, 2026-12-09). This frees GPIO43 for a signal whose reset-time high is harmless.
+    - **Why it's possible:** core 1 drives D0-D7 as one contiguous field of `GPIO_OUT1_REG`. Main's usable pins there are GPIO35-48 (GPIO32 is the flash's; 33/34 have no pads). 35-42 is the only 8-pin window that avoids 43.
+    - **Today's map:** RDY (`halt_`) 35, PHI2 36, IRQ 37, D0-D7 38-45, MPD 46, EXTSEL 47, BCLK 48.
+    - **Proposed:** D0-D7 → 35-42; then **43 = MPD**, 44 = PHI2, 45 = RDY, 46/47 = IRQ and EXTSEL, 48 = BCLK.
+    - **GPIO43** (driven high through main's reset): MPD's high is its inactive state, the level the Atari's pull-up gives it anyway. It matters only to a 6502 running in `$D800-$DFFF`, which no park does. EXTSEL would also be benign (high is inactive), but it's core 1's most timing-critical output. IRQ (wired-OR with POKEY/PIA), RDY (ANTIC pulls it low for WSYNC) and PHI2 (an input: the Atari's clock) must not be there.
+    - **GPIO44** (U0RXD, an input at reset): PHI2, an input anyway.
+    - **GPIO45** (the VDD_SPI strap): RDY idles high, so the 3.3 V eFuse becomes strictly mandatory, as it already is in practice (bring-up checks it; modules seem to ship burned).
+    - **GPIO46** (boot-mode strap): harmless with GPIO0 pulled high, as today.
+    - **The Sidecar's serial-flash lines stay on GPIO43/44** (UART0), now tapping MPD and PHI2 instead of D5/D6. They're high-impedance except while flashing, which needs the Atari off anyway.
+    - **Firmware:** a new board version: `pinDefs.h`, the data field's shift (6 → 3), dedicated-GPIO channels, the extSel_/mpd_ ctrl-bit positions, csim, the bootloader hook. Then `tools/core1_cycle_count.py` and a hardware soak (and .2, the D5-sensitive 800XL).
+  - **Fallbacks** if the move hits a snag:
+  - **A series resistor**: big enough that the RAM cleanly wins a conflict during reset, small enough that core 1 still drives D5 in time. Rough numbers, to be measured:
     - **To lose cleanly:** the RAM must pull D5 below the 6502's 0.8 V input low against our 3.3 V. With TTL-ish drive (~4 mA low), that's ≳1 kΩ.
     - **To drive in time:** 1 kΩ into ~50-100 pF of bus is an RC of 50-100 ns, so D5 reaches 2.0 V ~50-90 ns later. Core 1's margins are a few tens of ns.
     - **A smaller resistor** (~220 Ω) keeps the timing, but the RAM would need to sink >10 mA to win.
     - The window may not exist. It depends on what drives the 800XL's data bus (the DRAMs directly, or a buffer) and how hard.
-  - **Option 2, a FET bus switch on D5 only** (74CBT/CB3T-type single bit: ~5 Ω, <1 ns, bidirectional). Open through main's boot, closed once main is up: D5 is cleanly disconnected during the reset, at essentially no cost in timing.
+  - **A FET bus switch on D5 only** (74CBT/CB3T-type single bit: ~5 Ω, <1 ns, bidirectional). Open through main's boot, closed once main is up: D5 is cleanly disconnected during the reset, at essentially no cost in timing.
     - **Control:** main has no free pin. The Sidecar sequences main's boot anyway (it holds EN, then releases it), so a spare Sidecar pin can hold the switch open until main reports BOOT COMPLETE.
     - **A standalone main** gets a jumper or pull that leaves the switch closed: no protection, as today.
     - Its other cost is one small part.
@@ -186,7 +196,7 @@ The PCBWay XL boards worked almost out of the box, which was lucky: we weren't r
 
 ## 4. Open questions
 
-- D5: a series resistor or a bus switch (section 2), to be decided by measurement.
+- D5: the data byte on GPIO35-42 with MPD on GPIO43 (section 2): check that nothing on the module or in core 1 blocks it before layout.
 
 ## How to add to this
 
