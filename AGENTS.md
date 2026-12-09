@@ -83,7 +83,7 @@ Use `tools/boot.sh` for every hardware build/flash/boot rather than `idf.py flas
 
 **The logic analyzer** (`BUSA`/`BUSA_J3`/`BUSA_J4` in a slot's `tools/config`; `tools/busa.sh`, `tools/la_capture.py`, `tools/la_decode.py`, `-DLA_TRIGGER=1`, the PBI adapter card): `docs/DIAGNOSTICS.md`; lessons learned and the next adapter board: `docs/LOGIC_ANALYZER.md`.
 
-**Local LLM (a24, outside the repo):** `~/bin/llm-ask` digests prefiltered logs with a local model; `~/bin/flag-case` sets aside real log questions as A/B cases; `~/llm/cc_usage.py` measures session token use. Status, numbers and the GPU plan: `docs/LOCAL_LLM.md`.
+**Local LLM (a24, outside the repo):** `~/bin/llm-ask` digests prefiltered logs with a local model; `~/bin/flag-case` sets aside real log questions as A/B cases; `~/llm/cc_usage.py` measures session token use. Status, A/B results and the GPU plan live in `~/llm` (`README.md`, `HARDWARE.md`).
 
 **Other tools.** `tools/halt.sh` (ask a running main to stop: `exit 2` on its USB and/or `main exit 2` through the Sidecar's console); `tools/screenshot_png.py <log> <png>` (renders the shutdown report's screenshot); `tools/bench_soak.sh` (`-sc -qq` runs back to back); `tools/bench_net_soak.sh [-H host] [-t 180] [-n runs] [-m both|main|sidecar]` (`-net` runs with new BOOT_TOKENs each, every run an OTA of both apps; `stash/bench_net_soak.summary`; stop with `touch stash/bench_net_soak.STOP`); `tools/core1_cycle_count.py` (core 1's static cycle counts per sample point, run after every build); `tools/stress_core.py <stash prefix>` (the Atari's memory from a main core dump, where main serves it, mapped by the exit report: stress.c's RAM test state, its OS-off trap record, `--dump ADDR:LEN`); `tools/verify_*.py` (the post-build checks, below).
 
