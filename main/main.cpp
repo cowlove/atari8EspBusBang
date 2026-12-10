@@ -3566,7 +3566,7 @@ void IFLASH_ATTR threadFunc(void *) {
         if (i % 8 == 7) LOG("\n");
     }
     dumpScreenToSerial('B');      // the text screen: always (small)
-#if defined(SCREEN_LOG) && SCREEN_LOG
+#if defined(SCREEN_DUMP_LOG) && SCREEN_DUMP_LOG
     dumpScreenshot("shutdown");   // graphics modes too: tools/screenshot_png.py
 #endif
 #endif
