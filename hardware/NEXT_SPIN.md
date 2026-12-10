@@ -44,6 +44,12 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
   - **Pitch: 2.54 mm** (the user, 2026-12-09): easy to solder, and simple right-angle connectors are easy to find. A 2x30 at 2.54 mm is 76.2 mm long. The hdr board is 80.6 mm wide, which leaves ~2 mm a side; widen the board if routing or the socket's body needs it.
   - The adapters grow to match.
   - Keying (section 1) still applies.
+  - **A stackable socket for J1** (the user, 2026-12-10): a long-tail female header (Arduino-shield style; e.g. Samtec's ESQ elevated sockets come in 2x30, to be sourced) in J1's footprint, soldered from the back as today. Its tails come out on the module side, on J1's strip, where nothing else goes (hdr README). Pin n of the tails lies over pin n of the socket, so another board, or an interposer, plugs straight into it, with no mirroring and no adapter. It's the same footprint as the plain socket, so it's an assembly-time choice; it serves the test fixture and the interposer (below).
+    - **Decided (the user, 2026-12-10):**
+      - **Every board keeps J1's outline clear on both faces,** so a stackable header always fits. This is a layout rule for every spin.
+      - **Deployed boards get the plain socket.** One or two boards are assembled with the stackable socket as fixture boards.
+      - **Insertion depth isn't a concern:** this is the use stackable headers are made for. Their tails are long enough to go through a 1.6 mm board and still seat fully in a standard socket.
+    - **Keying** still works with a clipped tail and a plugged hole, as with a key pin. A shrouded header on the tails doesn't.
 - **`tools/bus_header.py` stays the one source of the pinout.** The boards now on order stay 2x25; the 2x30 belongs to the next spin.
 
 ### Trigger lines everywhere they help
@@ -190,19 +196,24 @@ The header approach is new; prove these before spinning.
 
 - **PBI adapter:** a straight pass-through, CAS/RAS/EXTDEC included. Nothing wanted yet beyond keying and seating (section 1).
 - **ECI adapter:** nothing for HALT or RESET: they pass straight through, and the mods are on the Atari (section 1). Without the HALT→RDY mod, main must know it can't halt on an XE (the PORTB-write halts would do nothing useful): a configuration setting, not hardware.
-- **A third adapter, the analyzer interposer.** The 2x25 header makes the logic analyzer a stackable interposer: header in, socket out, the analyzer's taps in between. One analyzer card then serves the XL and the XE, and the main board is unchanged. This is where the next analyzer adapter belongs. Its plan is in [`docs/LOGIC_ANALYZER.md`](../docs/LOGIC_ANALYZER.md):
+- **A third adapter, the analyzer interposer.** The 2x25 header makes the logic analyzer a stackable interposer: socket in (from the adapter's header), pins out (into the board's socket), the analyzer's taps in between. One analyzer card then serves the XL and the XE, and the main board is unchanged. This is where the next analyzer adapter belongs. Its plan is in [`docs/LOGIC_ANALYZER.md`](../docs/LOGIC_ANALYZER.md):
   - PHI2, RW, RDY, EXTSEL, REFRESH and IRQ on both analyzer boards;
   - A0-A15 on one board's trigger channels, and data plus control on the other's;
   - `MAIN_TRIG` and `SC_TRIG`;
   - short stubs, with no buffers of our own: the analyzer boards' TXU0104 front ends already buffer every input;
   - an analog header for the classic-ESP32 sampler (`tools/ascope_esp32/`).
+  - **Build it on one stackable header** (the user, 2026-12-10), not a female socket and a male header joined by traces: the stackable part mounted with its body on the interposer's bottom face takes the adapter's header, and its tails come up through the board into the main board's socket. Each signal then passes straight through one pin; the analyzer's tap is a short stub from that pin's pad. That saves the routing between two connectors, its trace capacitance, and board area, and it adds one connector pair, not two. Check that the tails, after the interposer's thickness, still reach the main board's socket's mating depth, and that nothing tall on the interposer's top face sits under the main board.
   - Note: an interposer adds another connector pair. Measure it with `BOARD_SELFTEST` and soak runs against the plain stack.
 
 ## The bring-up test fixture (the user, 2026-12-09)
 
 The PCBWay XL boards worked almost out of the box, which was lucky: we weren't ready for serious hardware diagnostics. For the 2x30 boards, a test fixture that plays the Atari.
 
-- **The board:** a bare, component-free carrier for a DevKitC-1 ESP32-S3 N8R2, mating the 60-pin bus header. It's cheap and quick: order it locally (bare boards from OSH Park) while the PCBWay boards are in the works.
+- **The board: a second production board, no fixture PCB** (the user, 2026-12-10). A main/Sidecar board already has every bus line main uses on its own main module's pins; with fixture firmware, its main plays the Atari against the board under test. This replaces the earlier plan, a bare DevKitC-1 carrier (2026-12-09): no new board, no pin budget to fit, and the fixture's Sidecar gives it a console, Wi-Fi and the link for its reports.
+- **Joining the two boards** (the bus nets connect pin n to pin n):
+  - **2x30 boards: stack them.** With a stackable J1 on the fixture board (above, "Mechanics to recheck"), its tails plug straight into the board under test's socket: no adapter.
+  - **Two plain sockets** need a crossover, because two sockets facing each other are mirrored: turned to face each other, either the rows swap (pin 1 meets pin 2) or the order reverses (pin 1 meets pin 59). So a plain male-to-male pin strip doesn't work. A crossover adapter is a small PCB with a male header on each face (SMD, or offset), one via per net.
+  - **Today's XL boards (the PBI card-edge socket):** a crossover paddle card with gold fingers at both ends. One board stands upside down to the other, so each net goes from a finger on the top face at one end to the same lateral position on the bottom face at the other end, through one via. That's 50 nets on a 1.6 mm card, plus the pull-ups (below).
 - **The flow:**
   1. The new board runs `boot.sh -sc --bringup` and its own self-tests (`BOARD_SELFTEST`) first.
   2. Then the fixture drives the header like an Atari: a clock (PHI2), addresses, R/W and memory requests, and checks what the board under test serves: data, EXTSEL, READY (halts), IRQ, the triggers.
@@ -210,9 +221,19 @@ The PCBWay XL boards worked almost out of the box, which was lucky: we weren't r
   - `FAKE_CLOCK` and `FAKE_SIO` already have core 0 playing the 6502's PBI side (a fake clock, R/W and A0; PBI requests, bank ops);
   - `tools/board_selftest_check.py` already judges pins by net.
 - **Notes for when it's designed** (not now):
-  - **Pin budget.** A DevKitC-1 N8R2 has ~36 usable GPIOs (its quad PSRAM leaves GPIO35-37 free). The fixture needs A0-A15, D0-D7, PHI2, RW and REFRESH as outputs (27), and EXTSEL, READY, IRQ and MPD as inputs (4), which makes 31; `MAIN_TRIG` and `SC_TRIG` make 33. That fits, but tightly, and USB D−/D+ (GPIO19/20) are best kept for the fixture's own console.
-  - **Power.** If the fixture powers the board under test through header pins 47/48 from its USB 5 V, two S3 modules' Wi-Fi peaks may exceed a USB port's budget. Plan a separate 5 V input.
-  - **Strap pins.** The fixture's own straps (GPIO0, 3, 45, 46) carry bus signals once wired. Keep its flashing and boot independent of the board under test, e.g. by not plugging the board in until the fixture runs.
+  - **The nets the boards share.** Both boards' main modules sit on the same nets, on the same GPIOs.
+    - The fixture's main drives PHI2, REFRESH, A0-A15 and R/W, which are inputs on its own board in normal use.
+    - Data is two-way. The fixture's firmware must keep its data pins off the bus whenever the board under test drives them. A bug fights two pads: no damage at that drive, but a wrong result.
+    - The new pins 51-60 are outputs on both boards: `MAIN_TRIG`, `SC_TRIG` and the spares. The fixture keeps them as inputs, so it reads the triggers of the board under test. `MAIN_3V3_SENSE` ties the two 3V3 rails through 2 kΩ, which is harmless.
+    - **Pull-ups the Atari provides** (MPD, READY, IRQ, EXTSEL: check each) are missing on the fixture. **A small pull-up board** supplies them (the user, 2026-12-10), so the production boards carry no jumpers or fitted-for-test parts.
+      - It plugs into the free socket on the fixture board's back, on top of the two-board stack.
+      - It has resistors only on the lines that need them.
+      - If we make a PBI crossover card for today's XL boards, its pull-ups go on that card.
+      - To decide: the pull-up rail. The header has no 3V3, only 5 V (pins 47/48), which is what the Atari uses; or the board could carry a small regulator.
+      - The fixture's internal pull-ups (~45 kΩ) can stand in for the slow phase.
+  - **Power.** J6 joins each board's `+5V` to header pin 47. With J6 fitted on both boards, one supply (J4/J5's VDD, or the USB-C) feeds both, and neither board can back-power the other through its pads. Two boards' Wi-Fi peaks (four S3 modules) may exceed a USB port's budget, so plan a bench 5 V.
+  - **Strap pins.** The board under test's main resets under the fixture: the ROM drives D5 (GPIO43) high at reset, which the fixture sees and can check. GPIO45 = D7 is harmless on both boards, since their flash-voltage eFuse is burned. Start the fixture first with every bus pin an input, then let the board under test boot (its Sidecar holds its main's EN).
+  - **The board under test runs its production firmware,** OTA and link included (`boot.sh -sc --bringup`). The fixture tests the real thing, not a test build.
   - **Two test phases** (agreed with the user, 2026-12-09):
     1. **Slow and methodical:** one request at a time, every wire and every response checked. This is the real verification.
     2. **A quick functionality pass at 1.79 MHz:** clocks and requests at the real rate, with spot checks only. The fixture can't verify every response live at speed, but this shows that the board keeps up.
