@@ -79,8 +79,8 @@ struct BootConfig {
     int wifiConnectDelay = 0;
     bool enableMdns = false;
     int serialStatusSec = 6;
-    int serialScreenDumpSec = 90;
-    bool logScreen = true;
+    int serialScreenDumpSec = 0;   // off by default: -DSCREEN_LOG=1 (applyBuildOverrides())
+    bool logScreen = false;
     string wifiSSID = "ClemmyNet";
     string wifiPassword = "clementine is a cat";
     string wifiHostname = "busbang-$MAC";

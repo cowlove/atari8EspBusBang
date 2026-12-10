@@ -68,7 +68,7 @@ printf -- '-net: images to %s on the Sidecar\n' "${NET_UPDATE_DIR}"
 
 # 1. Both apps, as boot_sidecar.sh builds them.
 ./tools/clear_build_defines.sh build "${IDF_ARGS[@]}"
-idf.py "${IDF_ARGS[@]}" --ccache build
+idf_build "${IDF_ARGS[@]}" --ccache build
 # main's own spiffs image (spiffs/spiffs.bin: the carts, disks and config
 # main reads), rebuilt when its sources changed, as plain boot.sh does; this
 # mode doesn't flash it (main_xfer.py, or a plain boot.sh over USB).
@@ -85,7 +85,7 @@ for arg in "${IDF_ARGS[@]}"; do
 	   "${arg}" == -DHW_TYPE=* || "${arg}" == -DBOARD_VERSION=* || "${arg}" == -DLINK_FAST=* ]] && SIDECAR_ARGS+=("${arg}")   # HW_TYPE: the slot (-p), for the mDNS name; BOARD_VERSION: the link's defaults
 done
 if [[ -f sidecar/build/CMakeCache.txt ]]; then
-	for knob in SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG I2SLINK_FRAMES_PER_SECOND I2SLINK_SLAVE_CLOCK_FPS I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT BOOT_TOKEN TEST_UNHEALTHY HW_TYPE BOARD_VERSION LINK_FAST; do
+	for knob in SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG I2SLINK_FRAMES_PER_SECOND I2SLINK_SLAVE_CLOCK_FPS I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT BOOT_TOKEN TEST_UNHEALTHY HW_TYPE BOARD_VERSION LINK_FAST SAMPLER_HIST; do
 		# BOOT_TOKEN among boot.sh's own -D args is main's: the Sidecar's comes from SIDECAR_DEFINES only.
 		given=" ${SIDECAR_DEFINES:-} ${IDF_ARGS[*]} "
 		[[ "${knob}" == BOOT_TOKEN ]] && given=" ${SIDECAR_DEFINES:-} "
@@ -94,7 +94,7 @@ if [[ -f sidecar/build/CMakeCache.txt ]]; then
 		fi
 	done
 fi
-idf.py -C sidecar "${SIDECAR_ARGS[@]}" --ccache build
+idf_build -C sidecar "${SIDECAR_ARGS[@]}" --ccache build
 
 # This build's app tokens (the first 4 bytes of the ELF SHA-256 in the app
 # description, offset 0xb0 of the image; little endian, as printed).

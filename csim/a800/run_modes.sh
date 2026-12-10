@@ -7,7 +7,8 @@
 set -e
 : ${RUN_SEC:=15}
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-make -C "$SCRIPT_DIR" BUS_CYCLE=1 BOOT_CONFIG=MODES_CSIM_BUS hybrid
+# The graphics screenshot is opt-in (-DSCREEN_LOG=1).
+make -C "$SCRIPT_DIR" BUS_CYCLE=1 BOOT_CONFIG=MODES_CSIM_BUS CSIM_DEFINES="${CSIM_DEFINES:-} -DSCREEN_LOG=1" hybrid
 cd "$SCRIPT_DIR"
 ./make_modes_cart.py modes.car
 BOOT_CONFIG=MODES_CSIM_BUS CSIM_RUN_SEC=$RUN_SEC ./build-atari/atari800-csim -xl -nopatchall -turbo "$@" \

@@ -3163,13 +3163,29 @@ static void core1HotCopyFill() {}
 // The exit report's ring listing: oldest first, ending at the newest
 // (head - 1), 16 a line ("W0015", "R00ff"); "|F|" marks the head at a
 // failure's freeze (entries after it: the detach's settle), "|D|" the
-// wedge detector's head (the reads it judged end there).
+// wedge detector's head (the reads it judged end there). Only the newest
+// `tail` entries, reaching back far enough to show each marker with 32
+// entries before it; -DBMON_DUMP_FULL=1: the whole ring (a failure's core
+// has the whole ring either way: tools/bmon_core.py).
+#ifndef BMON_DUMP_FULL
+#define BMON_DUMP_FULL 0
+#endif
 static IFLASH_ATTR void bmonPrintRing(const char *name, const BmonEntry *ring, unsigned size, unsigned head,
-                                      unsigned frozenHead, bool frozen, unsigned detHead, bool det) {
-    LOG("bmon %s ring, oldest first (head %u%s):\n", name, head, frozen ? ", |F| the freeze" : "");
+                                      unsigned frozenHead, bool frozen, unsigned detHead, bool det,
+                                      unsigned tail) {
+    unsigned n = size;
+    if (!BMON_DUMP_FULL) {
+        n = tail;
+        if (frozen && head - frozenHead + 32 > n) n = head - frozenHead + 32;
+        if (det && head - detHead + 32 > n) n = head - detHead + 32;
+        n = (n + 15) & ~15u;
+        if (n > size) n = size;
+    }
+    LOG("bmon %s ring, oldest first (head %u, newest %u of %u%s):\n", name, head, n, size,
+        frozen ? ", |F| the freeze" : "");
     std::string line;
-    for (unsigned k = 0; k < size; k++) {
-        const unsigned idx = head - size + k;
+    for (unsigned k = 0; k < n; k++) {
+        const unsigned idx = head - n + k;
         if (frozen && idx == frozenHead) line += "|F| ";
         if (det && idx == detHead) line += "|D| ";
         const uint32_t r0 = ring[idx & (size - 1)].r0 >> bmonR0Shift;
@@ -3381,9 +3397,9 @@ void IFLASH_ATTR threadFunc(void *) {
     const bool wedgeDet = false;
     const unsigned wedgeDetHead = 0;
 #endif
-    bmonPrintRing("writes", bmonCopy, bmonArraySz, bmonCopyWrHead, core1FrozenWrHead, core1Frozen, 0, false);
+    bmonPrintRing("writes", bmonCopy, bmonArraySz, bmonCopyWrHead, core1FrozenWrHead, core1Frozen, 0, false, 128);
     bmonPrintRing("reads", bmonCopy + bmonArraySz, bmonRdArraySz, bmonCopyRdHead, core1FrozenRdHead, core1Frozen,
-                  wedgeDetHead, wedgeDet);
+                  wedgeDetHead, wedgeDet, 512);
  #endif
 
 
@@ -3549,8 +3565,10 @@ void IFLASH_ATTR threadFunc(void *) {
         LOG("%02x ", atariRam[dlist + i]);
         if (i % 8 == 7) LOG("\n");
     }
-    dumpScreenToSerial('B');
+    dumpScreenToSerial('B');      // the text screen: always (small)
+#if defined(SCREEN_LOG) && SCREEN_LOG
     dumpScreenshot("shutdown");   // graphics modes too: tools/screenshot_png.py
+#endif
 #endif
     
     int memReadErrors = 0;//(atariRam[0x609] << 24) + (atariRam[0x608] << 16) + (atariRam[0x607] << 16) + atariRam[0x606];

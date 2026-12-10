@@ -158,14 +158,22 @@ struct Period {
 };
 Period period;
 
-void report(const Period &p, bool final)
+// The histograms and captures at a period's end (and its totals at a Stop)
+// print only with -DSAMPLER_HIST=1 (SIDECAR_DEFINES; ~8 KB a period in
+// every run's capture otherwise); asked for (the console's "sample report",
+// main's Report, a totals request), they always print.
+#ifndef SAMPLER_HIST
+#define SAMPLER_HIST 0
+#endif
+
+void report(const Period &p, bool final, bool histograms)
 {
     const double mhz = p.mhz;
     const int64_t ms = (esp_timer_get_time() - p.startUs) / 1000;
     printf("sampler: period %" PRIu32 " (category %u, %s, %lld ms): %.3f MHz phi2, %" PRIu64
            " captures (%" PRIu64 " without a clock fall)\n",
            p.number, (unsigned)p.category, final ? "ended" : "so far", (long long)ms, mhz, p.captures, p.noFall);
-    if (p.captures) {
+    if (histograms && p.captures) {
         busProfilerPrintHistograms(hist, busProfilerChannels);
         busProfilerPrintCaptures(state, kPins, false);
     }
@@ -276,13 +284,13 @@ void endPeriod()
 {
     const bool stopping = !enabled;
     say([&] {
-        report(period, true);
+        report(period, true, SAMPLER_HIST);
         addToTotals(period);
         // The category's running total (at a Stop the totals below print
         // it, for a category with two or more periods).
         if (period.category < kTotalCategories && !(stopping && totals[period.category].periods >= 2))
             printTotalsLine(period.category);
-        if (stopping) printTotals(kAllCategories, true);
+        if (stopping && SAMPLER_HIST) printTotals(kAllCategories, true);
         printf("SAMPLER_PERIOD_END %" PRIu32 " category %u captures %" PRIu64 " %s\n", period.number,
                (unsigned)period.category, period.captures, stopping ? "stop" : "next");
     });
@@ -485,7 +493,7 @@ void samplerTask(void *)
             // end (main's Stop before its exit report: the totals too).
             if (!quiet && reportRequested) {
                 reportRequested = false;
-                say([&] { report(period, false); });
+                say([&] { report(period, false, true); });
             }
             // Every 10 s: the clock stopped (or changed rate)? Survey again.
             if (now >= nextReport) {

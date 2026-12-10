@@ -61,6 +61,15 @@ void SysConfig::applyBuildOverrides() {
     if (const char *port = getenv("CSIM_HTTP_PORT"))
         httpServerPort = atoi(port);
 #endif
+#if defined(SCREEN_LOG) && SCREEN_LOG
+    // -DSCREEN_LOG=1: the screen's text as it changes (ATARI: lines), the
+    // periodic screen dump (SCREENY, every 90 s unless a configuration says
+    // otherwise) and the exit report's graphics screenshot (dl:, screenmem:,
+    // charset: for tools/screenshot_png.py). Off by default (log size).
+    logScreen = true;
+    if (serialScreenDumpSec <= 0)
+        serialScreenDumpSec = 90;
+#endif
 #ifdef CART_IMAGE
     // -DCART_IMAGE=\"<spec>\": this build's cartridge, whatever the
     // configuration says (e.g. \"sidecar!/sd/SDX451_atarimax128.car.gz\"; "" none).

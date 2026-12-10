@@ -225,12 +225,31 @@ if $TESTPOOL; then
 	IDF_ARGS+=("-DHW_TYPE=\"TESTPOOL${HW_TYPE_SUFFIX}\"")
 fi
 
+# idf.py with its output in this run's .build_log (next to the .output, from
+# run_capture.sh's RUN_CAPTURE_PREFIX) instead of the console capture: one
+# line in the capture, and on a failure the build log's last 60 lines (the
+# compiler error or the post-build check). Without run_capture, as before.
+# Also used by boot_sidecar.sh and boot_net.sh (sourced).
+idf_build() {
+	[[ -n "${RUN_CAPTURE_PREFIX:-}" ]] || { idf.py "$@"; return; }
+	local log="$RUN_CAPTURE_PREFIX.build_log" t0=$SECONDS rc=0
+	printf '=== %s idf.py %s\n' "$(date +%T)" "$*" >> "$log"
+	idf.py "$@" >> "$log" 2>&1 || rc=$?
+	if ((rc)); then
+		echo "BUILD FAILED (rc $rc): idf.py $*; the last lines of ${log##*/}:"
+		tail -n 60 "$log"
+	else
+		echo "build: idf.py $* ok, $((SECONDS - t0)) s (output in ${log##*/})"
+	fi
+	return $rc
+}
+
 #IDF_ARGS+=("-DPROFILE_MODE=OFF" "-DFAKE_CLOCK=OFF")
 
 if $NOFLASH; then
 	./tools/flash_spiffs.sh -u --noflash
 	./tools/clear_build_defines.sh build "${IDF_ARGS[@]}"
-	idf.py "${IDF_ARGS[@]}" -b 1152000 --ccache app
+	idf_build "${IDF_ARGS[@]}" -b 1152000 --ccache app
 	exit 0
 fi
 
@@ -286,10 +305,10 @@ fi
 if $QUICK_RESET; then
 	esptool --chip auto --port "${PORT}" run
 elif $QUICK; then
-	idf.py "${IDF_ARGS[@]}" --ccache app
+	idf_build "${IDF_ARGS[@]}" --ccache app
 	esptool_flash_build build flash_app_args "${PORT}"
 else
-	idf.py "${IDF_ARGS[@]}" --ccache build
+	idf_build "${IDF_ARGS[@]}" --ccache build
 	esptool_flash_build build flash_args "${PORT}"
 fi
 $QUICK_RESET || ./tools/elf_archive.sh   # by SHA, for decoding a core of this build later (crash_bundle.sh)

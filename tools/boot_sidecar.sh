@@ -95,7 +95,7 @@ else
 # 1. main. Not rm -rf build: an earlier run's -D settings are cleared
 # instead (cache variables persist), and the build stays incremental.
 ./tools/clear_build_defines.sh build "${IDF_ARGS[@]}"
-idf.py "${IDF_ARGS[@]}" --ccache build
+idf_build "${IDF_ARGS[@]}" --ccache build
 # main's own spiffs image (spiffs/spiffs.bin: the carts, disks and config
 # main reads), rebuilt when its sources changed, as plain boot.sh does; this
 # mode doesn't flash it (main_xfer.py, or a plain boot.sh over USB).
@@ -121,7 +121,7 @@ for arg in "${IDF_ARGS[@]}"; do
 	   "${arg}" == -DHW_TYPE=* || "${arg}" == -DBOARD_VERSION=* || "${arg}" == -DLINK_FAST=* ]] && SIDECAR_ARGS+=("${arg}")   # HW_TYPE: the slot (-p), for the mDNS name; BOARD_VERSION: the link's defaults
 done
 if [[ -f sidecar/build/CMakeCache.txt ]]; then
-	for knob in SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG I2SLINK_FRAMES_PER_SECOND I2SLINK_SLAVE_CLOCK_FPS I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT BOOT_TOKEN TEST_UNHEALTHY HW_TYPE BOARD_VERSION LINK_FAST; do
+	for knob in SLOT_TUNE SLOT_FAST_US SLOT_TRACE ERASE_CORE I2SLINK_STATS_LOG I2SLINK_FRAMES_PER_SECOND I2SLINK_SLAVE_CLOCK_FPS I2SLINK_RX_BCLK_INVERT MAIN_RX_BCLK_INVERT SIDECAR_RX_BCLK_INVERT BOOT_TOKEN TEST_UNHEALTHY HW_TYPE BOARD_VERSION LINK_FAST SAMPLER_HIST; do
 		# Only a knob in the cache: an unconditional -U reconfigured every run.
 		# BOOT_TOKEN among boot.sh's own -D args is main's: the Sidecar's comes from SIDECAR_DEFINES only.
 		given=" ${SIDECAR_DEFINES:-} ${IDF_ARGS[*]} "
@@ -131,7 +131,7 @@ if [[ -f sidecar/build/CMakeCache.txt ]]; then
 		fi
 	done
 fi
-idf.py -C sidecar "${SIDECAR_ARGS[@]}" --ccache build
+idf_build -C sidecar "${SIDECAR_ARGS[@]}" --ccache build
 esptool_flash_build sidecar/build flash_args "${SIDECAR_PORT}"
 
 # 3. Its spiffs, with main's images staged in main/.
