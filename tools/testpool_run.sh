@@ -16,7 +16,8 @@ HW_TYPE=`pwd | sed -E 's/[^.]*//' | tr -d .`
 # core 0 code panics at once with its PC.
 # 2026-11-29, later: no more safe-reboot soak (RESET_AFTER): plain 20000 s
 # runs; SOAK keeps HOT_CACHE_TRAP.
-SOAK="-DHOT_CACHE_TRAP=1"
+# SCREEN_TEXT_LOG: the ATARI: screen-text lines (off by default since 2026-12-10).
+SOAK="-DHOT_CACHE_TRAP=1 -DSCREEN_TEXT_LOG=1"
 # 2026-12-06: HALT_STRESS (stack-page writes halt too, ~25x the halt
 # releases) on .8 (fails after halting PORTB writes) and .1 (an 800XL
 # without a Sidecar, v1 board: the comparison). .8 and .1 (analyzers on both, 2026-12-06) also LA_TRIGGER: a failure
