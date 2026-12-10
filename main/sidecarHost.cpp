@@ -744,7 +744,11 @@ void SidecarHost::begin()
         .rx_edge = MAIN_RX_EDGE,
         .sync_timeout_us = 0,
         .loopback = false,
+#if A8BB_MAIN_TX_SYNC
+        .tx_auto_sync = true,    // experimental: phase and lane only (no slot tuning built), so the Sidecar decodes aligned
+#else
         .tx_auto_sync = false,   // the Sidecar syncs its TX to us
+#endif
         .log = nullptr,          // the Sidecar protocol's (LOG())
     };
 #endif
@@ -752,6 +756,12 @@ void SidecarHost::begin()
         LOG("Sidecar: link init failed\n");
         return;
     }
+#if A8BB_MAIN_TX_SYNC && !A8BB_SIDECAR_LOOPBACK
+    // Phase and lane only: slot tuning (the frame's place) stays the Sidecar's.
+    // On hardware it isn't built here (I2SLINK_SLOT_TUNE_CODE=0); csim builds
+    // one i2slink for both ends, with it.
+    i2slink_test_slot_tune(sidecar.link(), false);
+#endif
 #if A8BB_SIDECAR_LOOPBACK
     {
         // Startup self-test: a burst of byte-checked echoes.

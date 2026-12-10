@@ -1047,6 +1047,12 @@ FAKESIO_COLD void progress()
                 (unsigned)link.reads_crc, (unsigned)link.reads_no_lock, (unsigned)link.reads_stalled,
                 (unsigned)link.late, (unsigned)link.tripped, (unsigned)link.framing, (unsigned)link.jumps,
                 (unsigned)link.locks);
+            LOG("FAKE_SIO SEQ: main link writes %u, cycles mean %u max %u (render %u), bytes mean %u, TX shift %u, realigns %u\n",
+                (unsigned)link.writes, (unsigned)(link.writes ? link.write_cycles_total / link.writes : 0U),
+                (unsigned)link.write_cycles_max,
+                (unsigned)(link.writes ? link.write_render_cycles / link.writes : 0U),
+                (unsigned)(link.writes ? link.write_bytes_total / link.writes : 0U),
+                (unsigned)link.tx_shift, (unsigned)link.realigns);
         }
 #endif
     }

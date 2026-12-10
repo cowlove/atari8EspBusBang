@@ -3,9 +3,19 @@
 cmake_minimum_required(VERSION 3.5)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-# Main never TX-frame-auto-syncs (the Sidecar does; main only reports its
-# lock): leave that code out of IRAM (components/i2slink/src/i2slink.c).
-idf_build_set_property(COMPILE_DEFINITIONS "I2SLINK_TX_AUTO_SYNC_CODE=0" APPEND)
+# Main TX-frame-auto-syncs only with MAIN_TX_SYNC (experimental: it shifts its
+# TX so the Sidecar's RX lock is aligned, phase and lane only, no slot tuning;
+# measured 2026-12-10, docs/LINK_TIMING.md: ~2% slower than without, now the
+# Sidecar's unaligned decode is cheap);
+# by default the Sidecar alone syncs and main only reports its lock, and that
+# code stays out of main's IRAM (components/i2slink/src/i2slink.c).
+option(MAIN_TX_SYNC "Main shifts its link TX so the Sidecar decodes aligned (experimental)" OFF)
+if(MAIN_TX_SYNC)
+    idf_build_set_property(COMPILE_DEFINITIONS "A8BB_MAIN_TX_SYNC=1" APPEND)
+    idf_build_set_property(COMPILE_DEFINITIONS "I2SLINK_SLOT_TUNE_CODE=0" APPEND)
+else()
+    idf_build_set_property(COMPILE_DEFINITIONS "I2SLINK_TX_AUTO_SYNC_CODE=0" APPEND)
+endif()
 # SMB disk images follow main's Kconfig A8BB_WIFI (components/disk_image/
 # smbNetwork.h): without WiFi, libsmb2 and lwIP drop out of the link. The
 # Sidecar app always has them.
