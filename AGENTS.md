@@ -90,7 +90,7 @@ Use `tools/boot.sh` for every hardware build/flash/boot rather than `idf.py flas
 
 ## The test pool (on a24)
 
-Seven Ataris with boards, cabled to a24 (this machine) since 2026-12-01 (miner6 before). Checkouts `~/src/atari8EspBusBang.<N>`, N = 1-7 (fresh clones, plain `git@github.com` remotes), all on `master`, beside this working checkout (`~/src/atari8EspBusBang`) and the bench pairs' `.a`/`.b`. "Fast-forward machine 3" means `git -C ~/src/atari8EspBusBang.3 pull --ff-only && git -C ~/src/atari8EspBusBang.3 submodule update` (after pushing). `tools/testpool_forEach.sh "<cmd>"` runs a command in all seven.
+Seven Ataris with boards, cabled to a24 (this machine) since 2026-12-01 (miner6 before). Checkouts `~/src/atari8EspBusBang.<N>`, N = 1-7 (fresh clones, plain `git@github.com` remotes), all on `master`, beside this working checkout (`~/src/atari8EspBusBang`) and the bench pairs' `.a`/`.b`. "Fast-forward machine 3" means `git -C ~/src/atari8EspBusBang.3 pull --ff-only && git -C ~/src/atari8EspBusBang.3 submodule update` (after pushing). `tools/testpool_forEach.sh "<cmd>"` runs a command in each numbered checkout in order, `.1` up to the first missing number (2026-12-10: `.1`-`.11`, the link-soak boards `.9`-`.11` included).
 
 **What is where: `docs/testpool.md`**, a table the user updates when hardware moves between slots (each slot's Atari, main board and version, MACs, plug, quirks). Read it before reasoning about a machine; don't trust older notes about which Atari is in which slot.
 
