@@ -33,12 +33,13 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 | Pin | Signal | Pin | Signal |
 |---|---|---|---|
 | 51 | `MAIN_TRIG` (main GPIO20, active low) | 52 | GND |
-| 53 | `SC_TRIG` (Sidecar IO38 or IO21) | 54 | GND |
-| 55 | `MAIN_3V3_SENSE` (main's 3V3 through a 1 kΩ series resistor: a sense point, never power) | 56 | GND |
+| 53 | `SC_TRIG` (Sidecar IO38) | 54 | GND |
+| 55 | GND | 56 | GND |
 | 57 | spare (main side) | 58 | GND |
 | 59 | spare (Sidecar side) | 60 | GND |
 
-  - **Each new signal sits beside a ground** (its even-numbered partner), and the ground count goes from 12 to 17.
+  - **Each new signal sits beside a ground** (its even-numbered partner), and the ground count goes from 12 to 18.
+  - **Pin 55 is a plain ground** (the user, 2026-12-11). It was to be `MAIN_3V3_SENSE`, main's 3V3 for the analog sampler; dropped: main's 3V3 is trusted, and its brownout detector covers a doubt.
   - **The spares** are routed to pads on the main/Sidecar board, for whatever comes next (a second trigger, a sense line), so a future need doesn't force another header change.
 - **Mechanics to recheck:**
   - **Pitch: 2.54 mm** (the user, 2026-12-09): easy to solder, and simple right-angle connectors are easy to find. A 2x30 at 2.54 mm is 76.2 mm long. The hdr board is 80.6 mm wide, which leaves ~2 mm a side; widen the board if routing or the socket's body needs it.
@@ -53,8 +54,8 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 - **`tools/bus_header.py` stays the one source of the pinout.** The boards now on order stay 2x25; the 2x30 belongs to the next spin.
 
 ### Trigger lines everywhere they help
-- **Main → the Sidecar's sampler.** Wire `MAIN_TRIG` to a Sidecar input too (IO18 or IO21), on the main/Sidecar board itself. The Sidecar's bus sampler (`sidecarSampler`) has always wanted a trigger or sample-mark line from main, and this one arrives with no link latency.
-- **`SC_TRIG`** marks the Sidecar's own events (a link stall, `MAIN_LINK_SILENT`, an OTA step). It goes to the analyzer through the header.
+- **Main → the Sidecar's sampler.** Wire `MAIN_TRIG` to a Sidecar input too (**IO18**, the user, 2026-12-11), on the main/Sidecar board itself. The Sidecar's bus sampler (`sidecarSampler`) has always wanted a trigger or sample-mark line from main, and this one arrives with no link latency.
+- **`SC_TRIG`** (Sidecar **IO38**, the user, 2026-12-11) marks the Sidecar's own events (a link stall, `MAIN_LINK_SILENT`, an OTA step). It goes to the analyzer through the header.
 - **To the analyzer:** both, on the interposer's digital channels (`MAIN_TRIG` in a trigger group), and `MAIN_TRIG` also on the analog header.
 
 ### The Sidecar measures the Atari's 5 V
@@ -82,7 +83,7 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 | 3 | READY (RDY) | The held level during a halt (fully low?) and the open-drain release's rise |
 | 4 | D5 | The contention during main's reset: the ROM driving U0TXD high against the DRAM shows as an intermediate level (the D5 decision, section 2) |
 | 5 | RESET | The power-on reset ramp; on a modded Atari, the shared reset line |
-| 6 | jumper: MPD, D7 or main's 3V3 | MPD (GPIO46) and D7 (GPIO45) are the other two strap pins on the bus, worth the same look as D5 during main's reset; main's 3V3 (its rail during resets and Wi-Fi bursts) comes from header pin 55 (`MAIN_3V3_SENSE`), through its own divider like the other bus lines |
+| 6 | jumper: MPD or D7 | MPD (GPIO46) and D7 (GPIO45) are the other two strap pins on the bus, worth the same look as D5 during main's reset |
 
 - **Dividers only, no followers** (the user, 2026-12-09). The sampler is for gradual changes over tens of microseconds and more (drain-down, sag, ramps). Fast analog edges get a real scope.
   - **Scale 5 V to ~2.4 V.** The classic ESP32's ADC is nonlinear above ~2.45 V even at its widest attenuation, and its pins aren't 5 V tolerant. Use a ratio of ~0.47:
@@ -101,7 +102,7 @@ The header approach is new; prove these before spinning.
 
 - **Fit and stack.** Stack height (about 8.5 mm estimated), fit behind each machine (800XL, 600XL, 130XE), and the ECI adapter's fit in the XE's cartridge opening and which way the stack faces. All unchecked (hdr and ECI READMEs).
 - **Seating.** The XL board's loose card-edge seating caused failures that looked like a bad board and code-layout effects (2026-12-08, 28:84:85:BA:BA:CC). The adapters now carry the card edge. Check that they seat positively and visibly, and that the header and socket hold under a USB-C insertion at J9 (the socket carries the board's weight and that strain).
-- **Keying.** Plain 2-row pins (2x25 now, 2x30 next) can go in reversed or one row off, with 5 V on the header. Decide between a shrouded header and a key pin. Until then, mark pin 1 loudly on both parts.
+- **Keying: left open** (the user, 2026-12-11). Plain 2-row pins (2x25 now, 2x30 next) can go in reversed or one row off, with 5 V on the header. Use shrouded, keyed connectors if suitable ones can be found; otherwise, for our own use, trim the end ground pin (pin 59/60's end) off the male header and fill that hole of the female header with hot glue. Either way, mark pin 1 loudly on both parts.
 - **Signal integrity through the extra connector.** Two mated connectors and the adapter's traces now sit between the Atari and the ESP32.
   - Run `BOARD_SELFTEST` on the analyzer fixture.
   - Soak SDX in the pool next to an XL board on the same Atari (.2 is the demanding one: D5-sensitive).
@@ -150,35 +151,55 @@ The header approach is new; prove these before spinning.
       - **A soft restart could remove the second case:** main re-initializes in place instead of resetting the chip, with no ROM boot and so no D5 window. It's also quicker and more visually seamless for the user.
       - Keep version 4 as a ready option; decide before layout whether these hold for deployed use.
   - **Fallbacks** if the move hits a snag:
-  - **A series resistor**: big enough that the RAM cleanly wins a conflict during reset, small enough that core 1 still drives D5 in time. Rough numbers, to be measured:
-    - **To lose cleanly:** the RAM must pull D5 below the 6502's 0.8 V input low against our 3.3 V. With TTL-ish drive (~4 mA low), that's ≳1 kΩ.
-    - **To drive in time:** 1 kΩ into ~50-100 pF of bus is an RC of 50-100 ns, so D5 reaches 2.0 V ~50-90 ns later. Core 1's margins are a few tens of ns.
-    - **A smaller resistor** (~220 Ω) keeps the timing, but the RAM would need to sink >10 mA to win.
-    - The window may not exist. It depends on what drives the 800XL's data bus (the DRAMs directly, or a buffer) and how hard.
-  - **A FET bus switch on D5 only** (74CBT/CB3T-type single bit: ~5 Ω, <1 ns, bidirectional). Open through main's boot, closed once main is up: D5 is cleanly disconnected during the reset, at essentially no cost in timing.
-    - **Control:** main has no free pin. The Sidecar sequences main's boot anyway (it holds EN, then releases it), so a spare Sidecar pin can hold the switch open until main reports BOOT COMPLETE.
-    - **A standalone main** gets a jumper or pull that leaves the switch closed: no protection, as today.
-    - Its other cost is one small part.
-  - **Decide by measuring:**
-    - the analog sampler on D5 during a main reset on an 800XL (the conflict's level shows how hard the RAM drives);
-    - the analyzer's view of D5's timing margin with a trial resistor;
-    - what drives the 800XL's data bus.
+    - **A series resistor**: big enough that the RAM cleanly wins a conflict during reset, small enough that core 1 still drives D5 in time. Rough numbers, to be measured:
+      - **To lose cleanly:** the RAM must pull D5 below the 6502's 0.8 V input low against our 3.3 V. With TTL-ish drive (~4 mA low), that's ≳1 kΩ.
+      - **To drive in time:** 1 kΩ into ~50-100 pF of bus is an RC of 50-100 ns, so D5 reaches 2.0 V ~50-90 ns later. Core 1's margins are a few tens of ns.
+      - **A smaller resistor** (~220 Ω) keeps the timing, but the RAM would need to sink >10 mA to win.
+      - The window may not exist. It depends on what drives the 800XL's data bus (the DRAMs directly, or a buffer) and how hard.
+    - **A FET bus switch on D5 only** (74CBT/CB3T-type single bit: ~5 Ω, <1 ns, bidirectional). Open through main's boot, closed once main is up: D5 is cleanly disconnected during the reset, at essentially no cost in timing.
+      - **Control:** main has no free pin. The Sidecar sequences main's boot anyway (it holds EN, then releases it), so a spare Sidecar pin can hold the switch open until main reports BOOT COMPLETE.
+      - **A standalone main** gets a jumper or pull that leaves the switch closed: no protection, as today.
+      - Its other cost is one small part.
+    - **Decide by measuring:**
+      - the analog sampler on D5 during a main reset on an 800XL (the conflict's level shows how hard the RAM drives);
+      - the analyzer's view of D5's timing margin with a trial resistor;
+      - what drives the 800XL's data bus.
 - **GPIO45 = D7 is the VDD_SPI strap.** Main modules seem to ship with the eFuse burned (2 of 2), and `flash efuse` covers the rest. Keep the 3.3 V burn in the bring-up steps; no board change unless a pin frees up.
 - **GPIO46 = MPD is a strap.** ROM download mode needs the Atari off. Fine as long as main is only serial-flashed off the Atari (the user's rule). Note it on the silkscreen.
 
 ### Supply monitoring
-- **Monitor the Atari's 5 V.** Two pool problems (.5, .7) were sagging supplies, found late. Add a divider from VCC50 to a Sidecar ADC pin and report the voltage in the 20 s stats line and the boot report. Header pin 48 (`VCC50_2`) is unused on the hdr board and is a natural source.
+- **The Atari's 5 V on a Sidecar ADC pin:** decided; see "The Sidecar measures the Atari's 5 V" above (IO8, header pin 48). A usable ADC1 pin with the divider is all this spin needs (the user, 2026-12-11).
 
 ### Debug and analyzer access
 - **Main's firmware trigger line (`MAIN_TRIG`, formerly FWTRIG) on GPIO20 (USB D+).** Main's last free pin, if GPIO19 (USB D−) stays the RESET option for a standalone main.
-  - **Why main:** the Sidecar can raise a trigger too (its IO8, IO18, IO21 and IO38 are on J7, behind R18-R21), but the message from main to the Sidecar adds high latency, as seen in the analyzer captures. A direct line from main marks the moment itself. A Sidecar trigger is still useful for the Sidecar's own events.
+  - **Why main:** the Sidecar can raise a trigger too (`SC_TRIG`), but the message from main to the Sidecar adds high latency, as seen in the analyzer captures. A direct line from main marks the moment itself. A Sidecar trigger is still useful for the Sidecar's own events.
   - **Make it active low.** At every reset the ROM's USB PHY pulls D+ up (1.5 kΩ) until the app takes the pin, so the line idles high through a boot. A low pulse never fires falsely.
   - **Who drives it while hot:** a GPIO write from core 0 is a peripheral access that core 1's bus loop competes with (the hot-bus rules). Drive it cold (at the exit freeze, as LA_TRIGGER does now) or from core 1 through a dedicated-GPIO channel, which is CPU-local rather than on the peripheral bus. Rare writes from core 0 might be tolerable: measure.
   - It replaces LA_TRIGGER's extSel_ trick, which disturbs the bus it marks.
   - **Route it** to the bus header (see "The agreed direction") and to a Sidecar input.
   - **On today's boards:** GPIO20 is unconnected on the XL and header boards (the XL README). A bodge wire to U1's IO20 pad would give `MAIN_TRIG` now.
 - **Test points** for PHI2, R/W, RDY, EXTSEL, REFRESH and the link's three lines, for the scope and the analog sampler. These are cheaper than another interposer.
-- **Main's console.** The bare main module has no USB: it talks over the link or J5. Keep a reachable UART pad for bench bring-up.
+- **Main's console:** the main USB breakout header (below) gives main its USB console and USB download mode, in place of J5's UART.
+
+### USB breakout headers replace J7 and the ESP-Prog headers (the user, 2026-12-11)
+- **Drop J7** (the Sidecar's GPIO breakout) **and J4/J5** (the ESP-Prog program headers). Nothing uses J7 today but its USB D−/D+ pins: wiring a cheap USB breakout card to them has been the easiest and preferred way to `--bringup` the version 3 boards. The ESP-Prog headers have gone unused.
+- **In their place, one USB breakout header per module,** each a **single-row, 6-pin, 2.54 mm female header** whose order matches that breakout card, so the card plugs straight in:
+
+| Pin | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| Signal | VBUS | GND | CC1 (NC) | D− (IO19) | D+ (IO20) | CC2 (NC) |
+
+  - CC1 and CC2 are left unconnected: the card carries its own CC pull-downs.
+  - **The Sidecar's:** IO19/IO20, which are used for nothing else.
+  - **The main module's:** the same header, though we've never yet had to reach main directly on a version 3 board (the Sidecar's `flash main`/OTA covered it). Main's USB pins have board jobs: GPIO19 = the RESET option (`RESET_DRV` → R1; J3 today), GPIO20 = `MAIN_TRIG`. **Two pins beside the header carry those board nets**, one next to D− (`RESET_DRV`) and one next to D+ (`MAIN_TRIG`): a jumper from D− or D+ to its neighbour connects the board use. The card and the jumpers then use the same header pins, so they can't both be fitted: no separate select jumper (J3 goes), and no way to leave USB and a board use connected together.
+- **Power from VBUS** (decided, the user, 2026-12-11): each header's VBUS feeds `+5V` through its own Schottky, as J9's does (D3). Either card then powers the board (J4/J5's VDD pin was the bench power path).
+- **J6 goes; the Atari's 5 V tie moves to the Sidecar's USB header** (the user, 2026-12-11), by the same trick as main's D−/D+ jumpers: a pin beside the header's VBUS carries the PBI 5 V (header pin 47, `VCC50_1`, J6's source today), and a jumper from VBUS to it powers the board from the Atari.
+  - **Mutually exclusive by construction:** the card and the jumper use the same VBUS pin, so the board runs from the Atari or from the Sidecar's card, never both tied together.
+  - **No back-feed anywhere:** the Atari's 5 V then reaches `+5V` through the Sidecar header's Schottky, so that one diode keeps both a USB host and an unpowered Atari from being fed by the board (main's card or J9 plugged in, the Atari off: the diode blocks the Atari's side). With J6 as a plain tie, a USB card plugged in with the Atari off would have fed the Atari's whole 5 V rail.
+  - **Routing rule:** each source has its own diode and its own pre-diode VBUS node. J9 keeps D3 and must not share the Sidecar header's VBUS ahead of the diodes: if it did, with the tie jumper fitted, a USB-C host would be joined straight to the Atari's 5 V.
+  - **The cost:** the Atari's 5 V now drops ~0.3-0.4 V in the Schottky before the 3.3 V regulators (AP7361C: ~0.36 V dropout at 1 A), leaving ~1.2 V of headroom at a nominal 5 V. Check it at Wi-Fi peaks on a sagging supply (.5 and .7 sagged). Header pin 48's divider (the Sidecar's 5 V monitor) still reads the Atari's side, ahead of the diode.
+  - Only the 600XL puts 5 V on the PBI pin; on the adapters both 47 and 48 are the Atari's 5 V.
+- **J9 (the hdr board's Sidecar USB-C) stays,** beside the Sidecar's header (the user, 2026-12-11). Hand-built boards will skip it and use the breakout card; fabbed boards get it populated.
 
 ### The link
 - Keep TX, RX and BCLK short and ground-guarded, away from the bus lines. RX next to R/W relocked at 312,500 on the carrier.
@@ -188,7 +209,13 @@ The header approach is new; prove these before spinning.
 - The halted 6502 lost A15 (1→0) late in halts of ~0.5 ms or more (2026-12-07, .1/.8). Firmware now keeps halts short. On the hardware side, keep the load on the address lines low: count the taps (main, the Sidecar's taps, an analyzer) and avoid stubs.
 
 ### Carry-overs from the XL/XE boards
-- GPIO19's RESET option (J3) stays a jumper; the firmware can't see it.
+- GPIO19's RESET option stays a jumper, the firmware can't see it; it moves from J3 to main's USB breakout header (above).
+- **Drop the RCA jack (J8) and its video ladder (R18-R21)** (the user, 2026-12-11): never used. Bring 4-bit video out on a small header instead (the user, 2026-12-11: nice 4-bit output still wanted), and prototype the ladder on a breakout card. It frees board room for the 2x30 (the hdr board is 80.6 mm wide, the 2x30 76.2 mm long), with J7, J4 and J5 gone too.
+  - **New pins:** the ladder's old pins now have jobs: IO8 the 5 V ADC, IO18 `MAIN_TRIG`'s input, IO38 `SC_TRIG` (IO21 was the only one still free). Dropping J4 frees IO43/IO44 (UART0: on this board they go only to J4; the Sidecar's console is USB-Serial-JTAG), so the video header gets **IO21, IO43, IO44 and IO45**, dedicated: no jumpers, no sharing, nothing lost while video is in use. LCD_CAM reaches any pin through the GPIO matrix.
+  - **Bit order: bit 3 (330 Ω, the heaviest) on IO21, bit 0 (2.7 kΩ, the lightest) on IO43.** IO43 is driven high by the ROM's UART0 through every reset of the Sidecar (as on main's D5), and on the lightest bit that shows as a faint gray during boot, harmlessly.
+  - **IO45 is the VDD_SPI strap:** it must be low at reset unless the eFuse is burned. Its internal pull-down holds it low with nothing plugged in, and the ladder into the TV's 75 Ω pulls it low too. Fine either way; check it on the first board.
+  - **The header:** IO21, IO43, IO44, IO45 and GND, single row, 2.54 mm.
+  - **No free Sidecar GPIO is left after this** (IO3 is the RESET drive, R22; IO0/IO46 are straps with jobs; IO35-37 are the octal PSRAM's). Header pin 59 ("spare, Sidecar side") then goes to a pad, for a wire to whatever pin a future use frees up.
 - AUDIO (pin 49) is driven by the Sidecar's IO47 through R7. Keep main's GPIO0 (link TX) away from it: on the version 1 board they shared a net and the link reached PBI audio.
 - Check the Sidecar module's pins against `sidecar/main/` (link TX 46, RX 9, BCLK 10, main EN 11, serial-flash TX/RX 12/13, RESET drive 3, SD 1/2/39-42, LED 48, audio 47).
 
@@ -224,14 +251,14 @@ The PCBWay XL boards worked almost out of the box, which was lucky: we weren't r
   - **The nets the boards share.** Both boards' main modules sit on the same nets, on the same GPIOs.
     - The fixture's main drives PHI2, REFRESH, A0-A15 and R/W, which are inputs on its own board in normal use.
     - Data is two-way. The fixture's firmware must keep its data pins off the bus whenever the board under test drives them. A bug fights two pads: no damage at that drive, but a wrong result.
-    - The new pins 51-60 are outputs on both boards: `MAIN_TRIG`, `SC_TRIG` and the spares. The fixture keeps them as inputs, so it reads the triggers of the board under test. `MAIN_3V3_SENSE` ties the two 3V3 rails through 2 kΩ, which is harmless.
+    - The new signal pins (51, 53, 57, 59) are outputs on both boards: `MAIN_TRIG`, `SC_TRIG` and the spares. The fixture keeps them as inputs, so it reads the triggers of the board under test.
     - **Pull-ups the Atari provides** (MPD, READY, IRQ, EXTSEL: check each) are missing on the fixture. **A small pull-up board** supplies them (the user, 2026-12-10), so the production boards carry no jumpers or fitted-for-test parts.
       - It plugs into the free socket on the fixture board's back, on top of the two-board stack.
       - It has resistors only on the lines that need them.
       - If we make a PBI crossover card for today's XL boards, its pull-ups go on that card.
-      - To decide: the pull-up rail. The header has no 3V3, only 5 V (pins 47/48), which is what the Atari uses; or the board could carry a small regulator.
+      - **The pull-up rail is the PBI's 5 V** (header pins 47/48), as on a real Atari (the user, 2026-12-11).
       - The fixture's internal pull-ups (~45 kΩ) can stand in for the slow phase.
-  - **Power.** J6 joins each board's `+5V` to header pin 47. With J6 fitted on both boards, one supply (J4/J5's VDD, or the USB-C) feeds both, and neither board can back-power the other through its pads. Two boards' Wi-Fi peaks (four S3 modules) may exceed a USB port's budget, so plan a bench 5 V.
+  - **Power.** With the 5 V tie on the Sidecar's USB header (section 2; J6 is gone), each board takes power *from* header pin 47 through its Sidecar header's Schottky, and neither can feed pin 47: one board's USB card can't power the other through the stack. So the stack's 5 V comes in on pin 47, from a bench supply, with the tie jumper fitted on both boards. The pull-up board (below), on top of the stack, is a natural place for that input, as the Atari's 5 V would be. Four S3 modules' Wi-Fi peaks would exceed a USB port's budget anyway.
   - **Strap pins.** The board under test's main resets under the fixture: the ROM drives D5 (GPIO43) high at reset, which the fixture sees and can check. GPIO45 = D7 is harmless on both boards, since their flash-voltage eFuse is burned. Start the fixture first with every bus pin an input, then let the board under test boot (its Sidecar holds its main's EN).
   - **The board under test runs its production firmware,** OTA and link included (`boot.sh -sc --bringup`). The fixture tests the real thing, not a test build.
   - **Two test phases** (agreed with the user, 2026-12-09):
