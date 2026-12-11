@@ -171,6 +171,15 @@ The header approach is new; prove these before spinning.
 - **GPIO45 = D7 is the VDD_SPI strap.** Main modules seem to ship with the eFuse burned (2 of 2), and `flash efuse` covers the rest. Keep the 3.3 V burn in the bring-up steps; no board change unless a pin frees up.
 - **GPIO46 = MPD is a strap.** ROM download mode needs the Atari off. Fine as long as main is only serial-flashed off the Atari (the user's rule). Note it on the silkscreen.
 
+### The Sidecar holds RDY through main's reboots (the user, 2026-12-11)
+- **A 3-pin jumper `RESET – IO3 – RDY`** on the Sidecar's RESET drive (IO3, `SC_RESET_DRV`; today R22, 0 Ω, to RESET):
+  - **IO3–RDY (a stock XL):** the Sidecar holds the 6502 on RDY while main reboots (an OTA, a power-on): assert RDY, release main's EN, release RDY at main's `BOOT COMPLETE`. The 6502 then rides out main's D5-high window (GPIO43, "Boot-pin hazards"): held, it latches nothing until RDY rises. Its park (`BCS *` in page 1) is an instruction-boundary hold, the kind that survived ~2M 2 ms holds on .8 (`docs/DIAGNOSTICS.md`: only holds after stack writes, mid-instruction, lost A15).
+  - **IO3–RESET (a machine with the RESET mod):** the real reset, as R22 gives today.
+  - **No jumper:** a stock XE. **Never IO3–RDY on an unmodded XE:** its header pin 36 is ANTIC's buffered HALT output (silkscreen).
+  - One jumper, one use: RESET and RDY are never tied together.
+- **No diode** (the user, 2026-12-11): the firmware keeps IO3 open drain (pull low only), as it does R22's and main's R1 drive today. A diode would only have guarded against a firmware bug driving IO3 high into ANTIC's RDY or the 74LS14's input. **A series resistor in place of R22's 0 Ω** (~100-220 Ω) limits such a fight to a few tens of mA at no cost in the low level (RDY's pull-up is kilohms: still well under 0.8 V). Value to check against the XL's RDY pull-up.
+- **The assert's timing:** the Sidecar's assert is asynchronous to PHI2; the Sidecar sees PHI2 (IO4), so its firmware can time the assert as main does if the phase matters.
+
 ### Supply monitoring
 - **The Atari's 5 V on a Sidecar ADC pin:** decided; see "The Sidecar measures the Atari's 5 V" above (IO8, header pin 48). A usable ADC1 pin with the divider is all this spin needs (the user, 2026-12-11).
 
