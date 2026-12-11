@@ -182,6 +182,12 @@ The header approach is new; prove these before spinning.
 - **Main's RESET drive** (GPIO19 = USB D−, through R1 to RESET) stays jumper-configured, now at main's USB breakout header (its D− pin jumpered to the `RESET_DRV` pin beside it; J3 goes). **R1 gets the same ~220 Ω**: its value is unset in the schematics (a bare `R`), and the same wrong-machine fight applies.
 - **The assert's timing:** the Sidecar's assert is asynchronous to PHI2; the Sidecar sees PHI2 (IO4), so its firmware can time the assert as main does if the phase matters.
 
+### A real pull-up on RDY (the user's research, 2026-12-11)
+- **RDY's only pull-up in the Atari is ANTIC's internal depletion load: weak.** Atari's own guidance for PBI devices (reported by the user; the document itself not found yet: the 1983 PBI spec draft mirrored at landley.net leaves AC characteristics "To be specified") recommends a **3.3-4.7 kΩ pull-up on the device** for a crisp rising edge. (The reset-delay node's pull-up is 56 kΩ, so the 220 Ω drives above clobber both easily.)
+- **We have none:** main drives RDY open drain (`pinOpenDrainIdle()`, no internal pull-up), so every halt release rises on ANTIC's weak pull-up alone, slowly, into a pin the 6502 samples once a cycle. Relevant to the halt-release race history (the resume race, the late-PORTB-switch RDY race at PHI2: AGENTS.md's memories) and to the RDY/A15 investigation (`docs/DIAGNOSTICS.md`).
+- **On the board:** a pull-up footprint on RDY, **to 3V3, not 5 V** (the ESP32 pins aren't 5 V tolerant; 3.3 V is well above the 6502's 2.0 V input high), ~3.3-4.7 kΩ, fitted or not by what the measurements show.
+- **Measure first, on today's boards:** RDY's release edge on the analog sampler (its READY channel) or a scope, then a bodged 4.7 kΩ to main's 3V3 on one XL (.8 or .1) and compare: the rise, and the halt counters (`HALT_RUNON`, `HALT_DROP`, `-16`/`-17` rates).
+
 ### Supply monitoring
 - **The Atari's 5 V on a Sidecar ADC pin:** decided; see "The Sidecar measures the Atari's 5 V" above (IO8, header pin 48). A usable ADC1 pin with the divider is all this spin needs (the user, 2026-12-11).
 
