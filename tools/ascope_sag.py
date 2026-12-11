@@ -4,6 +4,7 @@ each capture's trigger (50 us windows whose minimum stays above 2.8 V for 1 ms+)
 then the decay of the lower envelope (the held 6502's A15; ANTIC's DMA cycles keep
 the upper percentiles high): time from 2.9 V to 2.0/1.0/0.3 V and the floor.
 Usage: ascope_sag.py traces/ascope/as.*.csv"""
+import sys, glob, os, math
 W=50.0
 def load(fn):
     t=[];v=[]
