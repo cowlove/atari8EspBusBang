@@ -64,13 +64,14 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 - Why: sagging Atari supplies caused trouble on .5 and .7 and were found late.
 
 ### The analyzer interposer
+- **Mechanics: the two analyzer boards inline, chained end to end** (the user, 2026-12-11). Orient the two analyzer headers so the boards sit in a line, end to end, so the 3-pin daisy-chain connectors on the analyzer boards' end edges meet directly, as the analyzer's design intends (no jumper wires between them). The header spacing comes from the user's caliper measurements of the V2 boards (pending: header-to-header pitch along the line, and where each board's chain connector sits relative to its input header).
 - **The digital channel map:** `docs/LOGIC_ANALYZER.md`, "Proposed channel map". Board A carries A0-A15 on its trigger channels. Board B carries the control lines and `MAIN_TRIG` in its fast-trigger group, plus D0-D7. Both boards carry PHI2, RW, RDY, EXTSEL, REFRESH and IRQ.
 - **An analog header for the analog sampler** (`tools/ascope_esp32/`: a classic ESP32, a D1 Mini clone; not the Pico 2 version in `tools/ascope/`).
   - The classic ESP32's ADC1 runs continuously through I2S DMA at up to 2 MS/s, shared round-robin over the channels in use. The S3's ADC tops out at 83 kS/s, which is why it's a classic ESP32.
   - It has 6 ADC1 inputs: GPIO36, 39, 32, 33, 34, 35. Rate per channel: 2 MS/s with one channel (500 ns a sample, about one bus cycle), 1 MS/s with two, ~333 kS/s with all six.
   - Status: built and run once on a24's board with a software trigger (77,824 samples at 2 MS/s, 2026-12-08). Nothing wired yet.
 - **The header carries:**
-  - 6 analog lines, one per ADC1 input, so no jumpers are needed unless a candidate is optional (below);
+  - 4 analog lines brought out first (the user, 2026-12-11: the 3-4 signals of most interest): A15, RDY, the 5 V rail, D5 (channels 1-4 below; the lead-in suite showed the data bus's content during a hold sets A15's decay, so a data line earns its place); channels 5-6 (RESET, MPD/D7) as unpopulated divider positions, fitted when wanted;
   - `MAIN_TRIG`, the analyzers' chain trigger (`TRIG`) and `SC_TRIG` as digital inputs;
   - GND.
 - **Firmware change:** the sampler takes the chain trigger on GPIO16 (rising edge) today. It needs `MAIN_TRIG` on another pin (e.g. GPIO17, falling edge: it's active low) and a per-capture choice of trigger source.
@@ -85,6 +86,7 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 | 5 | RESET | The power-on reset ramp; on a modded Atari, the shared reset line |
 | 6 | jumper: MPD or D7 | MPD (GPIO46) and D7 (GPIO45) are the other two strap pins on the bus, worth the same look as D5 during main's reset |
 
+- **A15's divider loads the line it measures.** 130 kΩ to ground on the held 6502's A15, the very node that decays. A 10 kΩ pull-up on A15 (to 5 V, 2026-12-11) changed nothing, so a weaker pull-down probably doesn't either, but check: compare the suite's onsets with the divider fitted and not (a jumper or a DNP link in series), or use ~10x higher values for A15 (1.3 MΩ, with the capacitor sized for the resulting RC).
 - **Dividers only, no followers** (the user, 2026-12-09). The sampler is for gradual changes over tens of microseconds and more (drain-down, sag, ramps). Fast analog edges get a real scope.
   - **Scale 5 V to ~2.4 V.** The classic ESP32's ADC is nonlinear above ~2.45 V even at its widest attenuation, and its pins aren't 5 V tolerant. Use a ratio of ~0.47:
     - bus lines: 68 kΩ over 62 kΩ (130 kΩ load on the line; 5.0 V → 2.38 V, 5.25 V → 2.50 V);

@@ -95,7 +95,8 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
 - **Ground.** Interleave ground pins on the analyzer connectors, and keep a solid ground plane under the pass-through, as on the PBI.
 - **Pass-through.** Keep the J1→J2 pass-through short and direct.
 - **Record card changes.** Make fitting or removing the card a deliberate, recorded event (an entry in `docs/testpool.md`), and check the seating each time (lesson 5).
-- **An analog header for the classic-ESP32 sampler:** six analog lines (dividers with a small capacitor at each ADC pin; no followers: the sampler watches gradual changes, a scope gets the fast ones), plus MAIN_TRIG, the chain trigger and SC_TRIG. The channels (A15, the 5 V rail, RDY, D5, RESET, and one jumper-selected among MPD, D7 and main's 3V3) and the circuit are in `hardware/NEXT_SPIN.md`, "The agreed direction".
+- **An analog header for the classic-ESP32 sampler:** four analog lines first (A15, RDY, the 5 V rail, D5), with positions for two more (RESET; MPD or D7) (dividers with a small capacitor at each ADC pin; no followers: the sampler watches gradual changes, a scope gets the fast ones), plus MAIN_TRIG, the chain trigger and SC_TRIG. Channels and circuit: `hardware/NEXT_SPIN.md`, "The analyzer interposer".
+- **The two analyzer boards inline, end to end** (2026-12-11), their 3-pin chain connectors meeting directly; spacing from the user's caliper measurements (pending): `hardware/NEXT_SPIN.md`.
 - **Fit the analyzers' boards by keyed connectors with the board label silk-screened** (lesson 6).
 
 ## Open questions
