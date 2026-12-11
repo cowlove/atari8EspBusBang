@@ -1614,32 +1614,53 @@ int mainNO() {
 // -DSTRESS_LEADIN=1 (stress-leadin.car.gz, boot configuration LEADIN; main
 // built -DHALT_STRESS=1 -DHALT_LEADIN=1, main.cpp leadinHold()): the lead-in
 // suite for the A15 flip (TODO.md, "A held 6502 loses A15"). Instead of the
-// stress rounds, stubs at $9000 in RAM, one per lead-in into a halt, run
-// round-robin, each held by main for HALT_LEADIN_US. Each stub writes
-// 0x80 | its number to the mailbox at $06E0 just before its halting write;
-// main holds only those halts. The held read is the next byte after the
-// stub's lead-in (an RTS, PLA, or JSR's operand), always at $90xx, A15=1;
-// the stubs are copied to $1000 too ($90xx ^ $8000), so a read that lost A15
-// latches the same byte and the 6502 carries on. Interrupts are off from
-// before the arming to after the hold (SEI, NMIEN 0): an interrupt's pushes
-// would halt on the stack page and take the shot. The patterns (main's
-// kLdNames; 0-3 halt on $D301, 4-9 on the stack page):
+// stress rounds, stubs in RAM, one per lead-in into a halt, run round-robin,
+// each held by main for HALT_LEADIN_US. Each stub writes 0x80 | its number
+// to the mailbox at $06E0 just before its halting write; main holds only
+// those halts. Interrupts are off from before the arming to after the hold
+// (SEI, NMIEN 0): an interrupt's pushes would halt on the stack page and take
+// the shot. Every held address has a copy of its byte at address ^ $8000,
+// so a read that lost A15 latches the same byte and the 6502 carries on.
+//
+// The lead-ins (main's kLdNames; 0-3 halt on $D301, 4-9 on the stack page),
+// each held at the byte after it (an RTS, PLA, or JSR's operand):
 //   0 STA $D301        1 STA $D301,X     2 STA ($CB),Y = $D301
 //   3 SEC; ROL $D301 (PORTB $FF only: an identity write)
 //   4 STA $0100        5 STA $0100,X     6 STA ($CD),Y = $0100
 //   7 ROL $0100        8 PHA (then PLA)  9 JSR (the operand fetch held)
-// $D301 patterns write PORTB's current value back.
+// v4: on four pages (pattern = page * 16 + lead-in), for the held address's
+// other bits (on .2 no flip in 40,000 holds at $90xx, where FLIP's flips
+// were all in the OS ROM, $C000-$FFFF): 0 $90xx (RAM, A14 0), and RAM under
+// the OS ROM, with PORTB bit 0 off for the shot (no OS: interrupts are off):
+// 1 $C1xx, 2 $E1xx, 3 $F1xx. Mirrors at $10xx, $41xx, $61xx, $71xx. Their
+// $D301 lead-ins write PORTB with the OS still off, so no ROL there.
+// And two held in the OS ROM itself, the OS on:
+//   60 BRK: its pushes halt, held at the IRQ vector's fetch, $FFFE (mirror
+//      $7FFE); VIMIRQ ($0216) points at an RTI.
+//   61 a POKEY timer 1 IRQ through the OS's handler: its PHA at $C030
+//      halts, held at $C031 (as one of FLIP's flips on .1; mirror $4031); the
+//      handler dispatches through VTIMR1 ($0210), pointed at PLA; RTI.
+//      Target mode (0x40 in the arm byte): the IRQ's pushes halt first
+//      (held at $FFFE), and main passes halts until one is held at $C031.
 #ifdef STRESS_MEGACART
 #error "STRESS_LEADIN: the AtariMax build only (MegaCart's cartridge covers $8000-$BFFF)"
 #endif
-#define LD_VERSION 3
+#define LD_VERSION 4
 #define LD_CODE CART_BANK(6)
 #define LD_RODATA __attribute__((section(".bank6.rodata")))
 #define LD_CALL(function) CART_CALL(6, (function))
-#define LD_STUBS 0x9000
-#define LD_MIRROR 0x1000
-#define LD_PATTERNS 10
-#define LD_STUB(k) (LD_STUBS + 0x10 + 0x10 * (k))
+#define LD_LEADINS 10
+#define LD_PAGES 4
+#define LD_BRK 60
+#define LD_IRQ 61
+#define LD_SLOTS (LD_PAGES * LD_LEADINS + 2)
+LD_RODATA static const uint8_t ldPageHi[LD_PAGES] = {0x90, 0xc1, 0xe1, 0xf1};
+#define LD_STUB(page, k) (((uint16_t)ldPageHi[page] << 8) + 0x10 + 0x10 * (k))
+// The extra stubs and handlers, at $90C0 on: BRK, the IRQ, the handlers.
+#define LD_BRK_STUB 0x90c0
+#define LD_IRQ_STUB 0x90d0
+#define LD_IRQ_HANDLER 0x90f0   // PLA; RTI (the OS's dispatch leaves A pushed)
+#define LD_BRK_HANDLER 0x90f4   // RTI
 static volatile uint8_t * const ldBox = (volatile uint8_t *)0x06e0;
 #define LD_ARM 0
 #define LD_VER 1
@@ -1648,10 +1669,13 @@ static volatile uint8_t * const ldBox = (volatile uint8_t *)0x06e0;
 #define LD_ONSET 5
 #define LD_PORTB 7
 #define LD_JMP 8
-// Each stub: LDA #$80|k; STA $06E0 (arm); LDA $06E7 (PORTB's value); the
-// lead-in; the held byte. $9000: JMP ($06E8), the dispatcher.
+#define LD_SHOT_PORTB 10   // PORTB for the shot (OS off for pages 1-3)
+#define LD_SAVE_PORTB 11   // PORTB to go back to
+// Each stub: LDA #$80|id; STA $06E0 (arm); LDA $06E7 (the PORTB value); the
+// lead-in; the held byte. $9000: JMP ($06E8), the dispatcher. The id's page
+// bits and JSR's target's high byte are set per page (ldSetup()).
 #define LD_PRE(k) 0xa9, 0x80 | (k), 0x8d, 0xe0, 0x06, 0xad, 0xe7, 0x06
-LD_RODATA static const uint8_t ldStubBytes[LD_PATTERNS][16] = {
+LD_RODATA static const uint8_t ldStubBytes[LD_LEADINS][16] = {
     {LD_PRE(0), 0x8d, 0x01, 0xd3, 0x60},          // sta $d301; rts
     {LD_PRE(1), 0x9d, 0x01, 0xd3, 0x60},          // sta $d301,x; rts
     {LD_PRE(2), 0x91, 0xcb, 0x60},                // sta ($cb),y; rts
@@ -1661,37 +1685,79 @@ LD_RODATA static const uint8_t ldStubBytes[LD_PATTERNS][16] = {
     {LD_PRE(6), 0x91, 0xcd, 0x60},                // sta ($cd),y; rts
     {LD_PRE(7), 0x2e, 0x00, 0x01, 0x60},          // rol $0100; rts
     {LD_PRE(8), 0x48, 0x68, 0x60},                // pha; pla; rts
-    {LD_PRE(9), 0x20, 0xac, 0x90, 0x60, 0x60},    // jsr $90ac (its rts); rts
+    {LD_PRE(9), 0x20, 0xac, 0x90, 0x60, 0x60},    // jsr $xxac (its rts); rts
 };
 // The held byte's offset in each stub.
-LD_RODATA static const uint8_t ldHeldOfs[LD_PATTERNS] = {11, 11, 10, 11, 11, 11, 10, 11, 9, 10};
+LD_RODATA static const uint8_t ldHeldOfs[LD_LEADINS] = {11, 11, 10, 11, 11, 11, 10, 11, 9, 10};
+LD_RODATA static const uint8_t ldBrkStub[] = {
+    0xa9, 0x80 | LD_BRK, 0x8d, 0xe0, 0x06,       // arm
+    0x00, 0xea,                                   // brk (and its padding byte)
+    0x60};                                        // rts
+LD_RODATA static const uint8_t ldIrqStub[] = {
+    0xa9, 0xc0 | LD_IRQ, 0x8d, 0xe0, 0x06,       // arm, target mode
+    0x58,                                         // cli: timer 1's IRQ is pending
+    0xa2, 0x00, 0xca, 0xd0, 0xfd,                 // ldx #0; dex; bne (~700 us)
+    0x78, 0x60};                                  // sei; rts
 
-uint16_t ldShots[LD_PATTERNS], ldFlips[LD_PATTERNS], ldEnded[LD_PATTERNS];
+uint16_t ldShots[LD_SLOTS], ldFlips[LD_SLOTS];
 uint16_t ldBad = 0, ldMirrorBad = 0;
 uint8_t ldLastBad = 0;
 long ldRounds = 0;
+static volatile uint8_t ldRmwOk;
 
-// Copy the stubs to $9000 and $1000 (byte loops through volatile pointers:
-// no memcpy call out of this bank) and set the (zp),Y pointers.
+// Byte copies through volatile pointers (no memcpy call out of this bank).
+LD_CODE static void ldPut(uint16_t at, uint8_t v) {
+    *(volatile uint8_t *)at = v;
+    *(volatile uint8_t *)(at ^ 0x8000) = v;
+}
+LD_CODE static void ldPutPage(uint8_t page) {
+    const uint16_t base = (uint16_t)ldPageHi[page] << 8;
+    for (uint16_t i = 0x10; i < 0x10 + 0x10 * LD_LEADINS; i++) ldPut(base + i, 0xea);
+    for (uint8_t k = 0; k < LD_LEADINS; k++)
+        for (uint8_t i = 0; i < 16; i++) {
+            uint8_t v = ldStubBytes[k][i];
+            if (i == 1) v |= (uint8_t)(page << 4);        // the id: page * 16 + k
+            if (k == 9 && i == 10) v = ldPageHi[page];    // JSR's target's high byte
+            ldPut(LD_STUB(page, k) + i, v);
+        }
+}
+
+// The stubs, their mirrors, the ROM bytes' mirrors, with the OS off for the
+// pages under it.
 LD_CODE void ldSetup(void) {
-    volatile uint8_t *a = (volatile uint8_t *)LD_STUBS, *b = (volatile uint8_t *)LD_MIRROR;
-    for (uint16_t i = 0; i < 256; i++) a[i] = b[i] = 0xea;   // NOP
-    a[0] = b[0] = 0x6c; a[1] = b[1] = 0xe8; a[2] = b[2] = 0x06;   // jmp ($06e8)
-    for (uint8_t k = 0; k < LD_PATTERNS; k++)
-        for (uint8_t i = 0; i < 16; i++)
-            a[0x10 + 0x10 * k + i] = b[0x10 + 0x10 * k + i] = ldStubBytes[k][i];
+    for (uint16_t i = 0; i < 256; i++) ldPut(0x9000 + i, 0xea);   // NOP
+    ldPut(0x9000, 0x6c); ldPut(0x9001, 0xe8); ldPut(0x9002, 0x06);   // jmp ($06e8)
+    ldPutPage(0);
+    for (uint8_t i = 0; i < sizeof ldBrkStub; i++) ldPut(LD_BRK_STUB + i, ldBrkStub[i]);
+    for (uint8_t i = 0; i < sizeof ldIrqStub; i++) ldPut(LD_IRQ_STUB + i, ldIrqStub[i]);
+    ldPut(LD_IRQ_HANDLER, 0x68); ldPut(LD_IRQ_HANDLER + 1, 0x40);   // pla; rti
+    ldPut(LD_BRK_HANDLER, 0x40);                                    // rti
+    // The OS ROM's held bytes at ^ $8000: the IRQ vector, the handler.
+    for (uint16_t a = 0xfffe; a != 0; a++) *(volatile uint8_t *)(a ^ 0x8000) = *(volatile uint8_t *)a;
+    for (uint16_t a = 0xc02c; a < 0xc040; a++) *(volatile uint8_t *)(a ^ 0x8000) = *(volatile uint8_t *)a;
+    // The pages under the OS: written with it off.
+    const uint8_t portb = *(volatile uint8_t *)0xd301;
+    __asm__ volatile("sei\n\tlda #0\n\tsta 0xd40e" : : : "a", "p", "memory");
+    *(volatile uint8_t *)0xd301 = portb & 0xfe;
+    for (uint8_t page = 1; page < LD_PAGES; page++) ldPutPage(page);
+    *(volatile uint8_t *)0xd301 = portb;
+    __asm__ volatile("lda #0x40\n\tsta 0xd40e\n\tcli" : : : "a", "p", "memory");
     ldBox[LD_ARM] = 0;
     ldBox[LD_VER] = LD_VERSION;
 }
 
-LD_CODE static void ldShot(uint8_t k) {
-    const uint16_t entry = LD_STUB(k), held = entry + ldHeldOfs[k];
+// One shot: the stub at entry, held at held, PORTB as given for it.
+// Interrupts stay off after it: the caller CLIs once the vectors it
+// borrowed are back (an IRQ meanwhile would reach the bare RTI and repeat
+// forever).
+LD_CODE static void ldFire(uint8_t slot, uint16_t entry, uint16_t held, uint8_t shotPortb) {
     ldBox[LD_HELD] = (uint8_t)held; ldBox[LD_HELD + 1] = (uint8_t)(held >> 8);
     ldBox[LD_JMP] = (uint8_t)entry; ldBox[LD_JMP + 1] = (uint8_t)(entry >> 8);
     ldBox[LD_RESULT] = 0xff;
-    ldBox[LD_PORTB] = *(volatile uint8_t *)0xd301;
-    // The (zp),Y pointers, every shot: printing (E:) uses $CD/$CE (v1 set
-    // them once; pattern 6 missed every shot after the first report).
+    ldBox[LD_SAVE_PORTB] = *(volatile uint8_t *)0xd301;
+    ldBox[LD_SHOT_PORTB] = shotPortb;
+    ldBox[LD_PORTB] = shotPortb;
+    // The (zp),Y pointers, every shot: printing (E:) uses $CD/$CE.
     volatile uint8_t *zp = (volatile uint8_t *)0;
     zp[0xcb] = 0x01; zp[0xcc] = 0xd3;            // ($cb) = $d301
     zp[0xcd] = 0x00; zp[0xce] = 0x01;            // ($cd) = $0100
@@ -1699,37 +1765,72 @@ LD_CODE static void ldShot(uint8_t k) {
         "sei\n\t"
         "lda #0\n\t"
         "sta 0xd40e\n\t"        // NMIEN off: no VBI pushes
+        "lda 0x06ea\n\t"
+        "sta 0xd301\n\t"        // PORTB for the shot (a halt, unarmed)
         "ldx #0\n\t"
         "ldy #0\n\t"
         "sec\n\t"
         "jsr 0x9000\n\t"
+        "lda 0x06eb\n\t"
+        "sta 0xd301\n\t"        // PORTB back
         "lda #0x40\n\t"
         "sta 0xd40e\n\t"        // the OS's NMIEN (VBI)
-        "cli\n\t"
         : : : "a", "x", "y", "p", "memory");
     const uint8_t r = ldBox[LD_RESULT];
-    ldShots[k]++;
-    if (r == 1 || r == 2) ldFlips[k]++;
-    if (r == 2) ldEnded[k]++;
+    ldShots[slot]++;
+    if (r == 1 || r == 2) ldFlips[slot]++;
     // 3 a wrong-page halt, 4 held address unseen, $ff main never saw it
-    if (r > 2) { ldBad++; ldLastBad = (uint8_t)(k << 4 | (r & 0x0f)); }
-    ldBox[LD_ARM] = 0;   // a shot main never saw stays unarmed
+    if (r > 2) { ldBad++; ldLastBad = r; }
+    ldBox[LD_ARM] = 0;   // a shot main never took stays unarmed
 }
 
-// One round: every pattern once; the RMW on PORTB only while it reads $FF.
-// Then the copies are checked against each other.
+// The OS's vectors these shots borrow, set and put back around each.
+static volatile uint16_t * const ldVimirq = (volatile uint16_t *)0x0216;
+static volatile uint16_t * const ldVtimr1 = (volatile uint16_t *)0x0210;
+
+LD_CODE static void ldBrkShot(void) {
+    const uint16_t old = *ldVimirq;
+    __asm__ volatile("sei" : : : "p", "memory");
+    *ldVimirq = LD_BRK_HANDLER;
+    ldFire(40, LD_BRK_STUB, 0xfffe, *(volatile uint8_t *)0xd301);
+    *ldVimirq = old;
+    __asm__ volatile("cli" : : : "p", "memory");
+}
+
+LD_CODE static void ldIrqShot(void) {
+    const uint16_t old = *ldVtimr1;
+    __asm__ volatile("sei" : : : "p", "memory");
+    *ldVtimr1 = LD_IRQ_HANDLER;
+    *(volatile uint8_t *)0xd208 = 0;             // AUDCTL: 64 kHz
+    *(volatile uint8_t *)0xd201 = 0;             // AUDC1: silent
+    *(volatile uint8_t *)0xd200 = 0;             // AUDF1: the shortest period
+    *(volatile uint8_t *)0xd20e = *(volatile uint8_t *)0x10 | 0x01;   // IRQEN: POKMSK + timer 1
+    *(volatile uint8_t *)0xd209 = 0;             // STIMER
+    ldFire(41, LD_IRQ_STUB, 0xc031, *(volatile uint8_t *)0xd301);
+    *(volatile uint8_t *)0xd20e = *(volatile uint8_t *)0x10;          // IRQEN: POKMSK (the handler did too)
+    *ldVtimr1 = old;
+    __asm__ volatile("cli" : : : "p", "memory");
+}
+
+// One round: every lead-in on every page, then BRK and the IRQ. (The ROL
+// on PORTB only while PORTB reads $FF, the OS on: tested as a byte, see
+// below.) Then the $90 page's copies are checked against each other.
 // (A plain "k != 3 || portbFF" compiled to BIT __set_v, a byte in bank 0
 // at $B387: from bank 6 that reads bank 6's byte there, so pattern 3 never
-// ran (v1-v2). Tested as a byte instead; the Makefile rejects BIT $A000-
-// $BFFF in the cartridge's code.)
-static volatile uint8_t ldRmwOk;
+// ran (v1-v2). The Makefile rejects BIT $A000-$BFFF in banked code.)
 LD_CODE void ldRound(void) {
     ldRmwOk = *(volatile uint8_t *)0xd301;
-    for (uint8_t k = 0; k < LD_PATTERNS; k++) {
-        if (k == 3 && ldRmwOk != 0xff) continue;
-        ldShot(k);
-    }
-    volatile uint8_t *a = (volatile uint8_t *)LD_STUBS, *b = (volatile uint8_t *)LD_MIRROR;
+    for (uint8_t page = 0; page < LD_PAGES; page++)
+        for (uint8_t k = 0; k < LD_LEADINS; k++) {
+            if (k == 3 && (page != 0 || ldRmwOk != 0xff)) continue;
+            const uint16_t entry = LD_STUB(page, k);
+            const uint8_t portb = page == 0 ? ldRmwOk : ldRmwOk & 0xfe;
+            ldFire(page * LD_LEADINS + k, entry, entry + ldHeldOfs[k], portb);
+            __asm__ volatile("cli" : : : "p", "memory");
+        }
+    ldBrkShot();
+    ldIrqShot();
+    volatile uint8_t *a = (volatile uint8_t *)0x9000, *b = (volatile uint8_t *)0x1000;
     for (uint16_t i = 0; i < 256; i++)
         if (a[i] != b[i]) { ldMirrorBad++; b[i] = a[i]; }
     ldRounds++;
@@ -1737,15 +1838,20 @@ LD_CODE void ldRound(void) {
 }
 
 static void ldMain(void) {
-    printf("\n\nLEADIN v%d: stubs $9000/$1000\nramtop $%02x portb $%02x\n", LD_VERSION, OS.ramtop,
+    printf("\n\nLEADIN v%d: $90 $C1 $E1 $F1 + ROM\nramtop $%02x portb $%02x\n", LD_VERSION, OS.ramtop,
            *(volatile uint8_t *)0xd301);
     LD_CALL(ldSetup);
-    printf("patterns 0-9: flips per pattern\n");
+    printf("flips: $90 $C1 $E1 $F1 brk irq\n");
     while (1) {
         LD_CALL(ldRound);
-        if ((ldRounds & 63) == 0) {
+        if ((ldRounds & 15) == 0) {
             printf("%ld", ldRounds);
-            for (uint8_t k = 0; k < LD_PATTERNS; k++) printf(" %u", ldFlips[k]);
+            for (uint8_t page = 0; page < LD_PAGES; page++) {
+                uint16_t n = 0;
+                for (uint8_t k = 0; k < LD_LEADINS; k++) n += ldFlips[page * LD_LEADINS + k];
+                printf(" %u", n);
+            }
+            printf(" %u %u", ldFlips[40], ldFlips[41]);
             if (ldBad) printf(" B%u/%02x", ldBad, ldLastBad);
             if (ldMirrorBad) printf(" M%u", ldMirrorBad);
             printf("\n");
