@@ -1968,6 +1968,13 @@ DRAM_ATTR uint32_t leadinDmaOff = 0, leadinDmaOn = 0;
 // The ctrl mode's bits (box +14): lines main stops or starts driving at the
 // held read for the hold.
 static constexpr uint8_t kLdCtrlNoMpd = 0x01, kLdCtrlNoExtSel = 0x02, kLdCtrlNoData = 0x04, kLdCtrlMpd = 0x08;
+// v9 (2026-12-11): the held byte in main's page swapped for $00 for the
+// hold, the real one back kLdLightRestoreUs before the release (the 6502
+// latches only the released cycle's byte). v7's data: the decay's rate
+// follows what the data bus carries through the hold (.1: floating 166 us,
+// main's $BE 550 us, the Atari's ROM 5.4 ms; a light $60: 0 in 12 ms).
+static constexpr uint8_t kLdCtrlLight = 0x10;
+static constexpr uint32_t kLdLightRestoreUs = 50;
 #if defined(LA_TRIGGER) && LA_TRIGGER
 // -DLA_TRIGGER=1 with the suite: mark a hold's start for the logic analyzer
 // (2026-12-11; the RDY edge's timing against the flips: on .1 the halting
@@ -1998,6 +2005,7 @@ DRAM_ATTR uint32_t leadinLaMarks = 0;
 // Which shots halt at a $D301 write (the rest push: PHA, JSR's target).
 static IRAM_ATTR inline bool ldHaltsAtD301(unsigned id) {
     if (id >= 40 && id < 50) return id >= 44 && id != 48;   // 48: BRK, its pushes
+    if (id >= 52 && id <= 55) return id != 52;               // 52: $DA0A (PHA)
     const unsigned b = id % 30;
     return b < 20 || b >= 26;
 }   // shots with ANTIC's DMA off (the 6502's per-boot choice) / on
@@ -2061,7 +2069,16 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
         *laCtrl = laWas | (uint16_t)bus.ctrlExtSel.mask;
     }
 #endif
-    if (mode) {
+    volatile uint8_t *lightAt = nullptr;
+    uint8_t lightWas = 0;
+    if (mode & kLdCtrlLight) {
+        const int page = pageNr(held);
+        lightAt = &mmuBlock(mmuState, page2L1Block(page))->pages[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU]
+                                                               [held & pageOffsetMask];
+        lightWas = *lightAt;
+        *lightAt = 0x00;
+    }
+    if (mode & ~kLdCtrlLight) {
         const int page = pageNr(held);
         ctrl = &mmuBlock(mmuState, page2L1Block(page))->ctrl[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU];
         ctrlWas = *ctrl;
@@ -2081,6 +2098,10 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
             laCtrl = nullptr;
         }
 #endif
+        if (lightAt != nullptr && now >= 240U * (HALT_LEADIN_US - kLdLightRestoreUs)) {
+            *lightAt = lightWas;   // the real byte for the release
+            lightAt = nullptr;
+        }
         if (ctrl != nullptr && now >= 240U * (HALT_LEADIN_US - 200)) {
             *ctrl = ctrlWas;   // main's own lines again for the release
             ctrl = nullptr;
@@ -2107,6 +2128,7 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
         loopNezDelay(240);   // ~1 us between passes (~2 reads)
     }
     if (ctrl != nullptr) *ctrl = ctrlWas;
+    if (lightAt != nullptr) *lightAt = lightWas;
 #if defined(LA_TRIGGER) && LA_TRIGGER
     if (laCtrl != nullptr) *laCtrl = laWas;
 #endif
@@ -4058,7 +4080,10 @@ void IFLASH_ATTR threadFunc(void *) {
             char name[48];
             const int b = k % 30;
             const char *under = k < 30 ? "" : ", under ~";
+            static const char *const kLdLight[4] = {"LIGHT $DA0A ($00 till 50 us)", "LIGHT cart sta;$BE ($00)",
+                                                    "LIGHT $D7 sta;$BE ($00)", "LIGHT $90 sta;$BE ($00)"};
             if (k >= 40 && k < 49) snprintf(name, sizeof name, "%s", kLdCtrl[k - 40]);
+            else if (k >= 52 && k <= 55) snprintf(name, sizeof name, "%s", kLdLight[k - 52]);
             else if (b < 9) snprintf(name, sizeof name, "cart sta;%s%s", kLdBytes[b], under);
             else if (b >= 10 && b < 19) snprintf(name, sizeof name, "$90 sta;%s", kLdBytes[b - 10]);
             else if (b >= 20) snprintf(name, sizeof name, "%s%s", kLdOther[b - 20], under);

@@ -1651,6 +1651,13 @@ int mainNO() {
 //   0% in v5) and 48 BRK held at the IRQ vector's fetch, $FFFE (the Atari's
 //   own OS ROM serves it, 0 of ~3,500 in v4; mirror $7FFE; VIMIRQ points at
 //   an RTI; it halts on the stack page, HALT_STRESS).
+//   v9: the light byte. v7 showed the decay's rate following what the data
+//   bus carries through the hold, and a light byte ($60) never flipped. So
+//   main serves $00 through the hold and the real byte only for its last
+//   50 us (the 6502 latches the released cycle's byte alone): 52 $DA0A,
+//   53 the cartridge's STA $D301;$BE, 54 $D7xx's, 55 $90xx's (the Atari's
+//   own RAM under LEADIN: there the swap does nothing, a control).
+//   v9 also drops v6's DRAM-under toggling (ids 30-38, 50, 51, 58 no more).
 //   Contention: main's cartridge is virtual (the MMU maps the Atari's DRAM
 //   at $A000-$BFFF and extSel_ takes each read), so if the DRAM answers a
 //   held read until extSel_ lands, the bits where its byte differs from
@@ -1662,7 +1669,7 @@ int mainNO() {
 #ifdef STRESS_MEGACART
 #error "STRESS_LEADIN: the AtariMax build only (MegaCart's cartridge covers $8000-$BFFF)"
 #endif
-#define LD_VERSION 8
+#define LD_VERSION 9
 #define LD_CODE CART_BANK(6)
 #define LD_RODATA __attribute__((section(".bank6.rodata")))
 #define LD_CALL(function) CART_CALL(6, (function))
@@ -1687,6 +1694,7 @@ static volatile uint8_t * const ldBox = (volatile uint8_t *)0x06e0;
 #define LD_NO_EXTSEL 0x02
 #define LD_NO_DATA 0x04
 #define LD_ADD_MPD 0x08
+#define LD_LIGHT 0x10      // v9: main serves $00 through the hold, the real byte for its last 50 us
 // $06F0-$06FD: the held instructions' scratch operand ($06FE/$06FF: the
 // sled's, at boot).
 //
@@ -1881,8 +1889,12 @@ LD_CODE static void ldFireCtrl(uint8_t id, uint16_t entry, uint16_t held, uint8_
 
 LD_CODE void ldRound(void) {
     const uint16_t cart = (uint16_t)(uintptr_t)ldCartStubs;
-    const uint8_t odd = (uint8_t)(ldRounds & 1), cx = odd ? 30 : 0;   // the cartridge's ids + 30 on odd rounds
-    ldUnder(odd ? 0xff : 0x00);
+    // v9: no more DRAM-under toggling (v6's contention test: no effect).
+    // Switching the cartridge off and on between rounds raced with the next
+    // $D301 hold: main sometimes stopped serving the cartridge during it
+    // (csim, v6-v8: the 6502 then latched the DRAM's complement; TODO.md),
+    // and may have caused .2's early LEADIN crashes. The ids stay put.
+    const uint8_t cx = 0;
     for (uint8_t n = 0; n < LD_BYTES; n++) {
         const uint16_t c = cart + LD_STUB_OFS(n), r = LD_RAM_STUBS + LD_STUB_OFS(n);
         ldFire(cx + n, c, c + LD_HELD_STA, 0);
@@ -1909,6 +1921,14 @@ LD_CODE void ldRound(void) {
     {
         const uint16_t rs = LD_RAM_STUBS + LD_STUB_OFS(0);
         ldFireCtrl(46, rs, rs + LD_HELD_STA, 0, LD_ADD_MPD);
+    }
+    // v9: the light byte through the hold.
+    ldFireCtrl(0x40 | 52, LD_PBI_STUB, 0xda0a, 1, LD_LIGHT);
+    ldFireCtrl(53, cs, cs + LD_HELD_STA, 0, LD_LIGHT);
+    ldFireCtrl(54, ds, ds + LD_HELD_STA, 0, LD_LIGHT);
+    {
+        const uint16_t rs = LD_RAM_STUBS + LD_STUB_OFS(0);
+        ldFireCtrl(55, rs, rs + LD_HELD_STA, 0, LD_LIGHT);
     }
     // v8's controls: main serving a light byte, and the Atari's own ROM.
     {
@@ -1941,6 +1961,8 @@ static void ldMain(void) {
             for (uint8_t n = 20; n < 29; n++) printf(" %u", ldFlips[n]);
             printf(" |");
             for (uint8_t n = 40; n < 49; n++) printf(" %u", ldFlips[n]);
+            printf(" |");
+            for (uint8_t n = 52; n < 56; n++) printf(" %u", ldFlips[n]);
             if (ldBad) printf(" B%u/%02x", ldBad, ldLastBad);
             if (ldMirrorBad) printf(" M%u", ldMirrorBad);
             if (ldUnderBad) printf(" U%u", ldUnderBad);
