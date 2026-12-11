@@ -68,6 +68,8 @@ int csim_board_bus_cycle(uint16_t addr, int read, uint8_t *data);
 /* Bus-cycle mode: the board is holding halt_. atari800 runs no
    instruction, but one csim_board_halt_cycle() and a one-cycle tick. */
 int csim_board_halted(void);
+/* halt_ as the pins have it now, without counting a stalled cycle. */
+int csim_board_halted_peek(void);
 void csim_board_halt_cycle(void);
 /* The 6502 held on halt_ (RDY) at an instruction boundary: one bus cycle
    that repeats its stalled read, the next opcode fetch at pc, as a real

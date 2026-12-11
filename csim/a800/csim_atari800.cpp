@@ -90,6 +90,36 @@ bool csim_main_reboot_take();   // csim_atari_reset.cpp
 static void csimMainReboot();
 #endif
 
+// The board's clock, CCOUNT, in atari800 machine cycles (the remainder
+// carries, so the clocks don't drift apart).
+static void csimClockAdvance(uint64_t cycles) {
+	static uint64_t rem = 0;
+	const uint64_t hz = csim_atari800_clock_hz();
+	const uint64_t num = cycles * 240000000ULL + rem;
+	rem = num % hz;
+	CSIM_ADVANCE_CCOUNT(static_cast<uint32_t>(num / hz));
+}
+// Cycles the bus has run ahead of the ticks (bus-cycle mode): each bus
+// cycle moves the clock as it runs (csimClockCycle()); a tick adds only the
+// cycles no bus cycle has covered yet (atari800's instructions make fewer
+// accesses than their cycles), and a tick that counts cycles still to run
+// (the one at an opcode fetch) leaves them to the bus cycles that follow.
+static int64_t csimClockLead = 0;
+#ifdef CSIM_BUS_CYCLE
+// The tick used to advance the clock only after a batch of cycles had run:
+// core 0, resumed by the batch's last cycle, saw the cycles done but not
+// their time, then a jump of the whole batch. A release (resume6502()'s
+// 20 us bound) that began just before a burst of ANTIC's DMA cycles timed
+// out with no bus cycle after it, the 6502 left halted (csim, -16 at a
+// 12 ms hold of the lead-in suite, 2026-12-11).
+static void csimClockCycle() {
+	if (!csim_app_setup_done())
+		return;
+	csimClockLead++;
+	csimClockAdvance(1);
+}
+#endif
+
 void csim_board_tick(uint32_t cycles) {
 	// The Sidecar reset main (csim_atari_reset.cpp): reboot it here, on the
 	// scheduler's stack, between CPU ticks.
@@ -101,12 +131,12 @@ void csim_board_tick(uint32_t cycles) {
 #endif
 	}
 	if (csim_app_setup_done()) {
-		// The remainder carries, so the clocks don't drift apart.
-		static uint64_t rem = 0;
-		const uint64_t hz = csim_atari800_clock_hz();
-		const uint64_t num = uint64_t(cycles) * 240000000ULL + rem;
-		rem = num % hz;
-		CSIM_ADVANCE_CCOUNT(static_cast<uint32_t>(num / hz));
+		// What the bus cycles haven't already advanced (csimClockLead).
+		csimClockLead -= cycles;
+		if (csimClockLead < 0) {
+			csimClockAdvance(static_cast<uint64_t>(-csimClockLead));
+			csimClockLead = 0;
+		}
 #ifdef CSIM_BUS_CYCLE
 		csim_core0_resume();
 #else
@@ -193,6 +223,7 @@ int csim_board_bus_cycle(uint16_t addr, int read, uint8_t *data) {
 		csim_board_setup(MEMORY_mem, 65536);
 		csimBusUp = true;
 	}
+	csimClockCycle();
 	return csimTrackedCycle(addr, read != 0, data);
 }
 
@@ -255,12 +286,17 @@ int csim_board_halted(void) {
 	return halted;
 }
 
+int csim_board_halted_peek(void) {
+	return csimHaltLine != 0 && (csimEnable1 & bus.halt_.mask) != 0;
+}
+
 // One bus cycle with the 6502 halted: a read the board serves or ignores
 // (bmon records only writes), so core 1's release and assert still run.
 void csim_board_halt_cycle(void) {
 	if (!csimBusUp)
 		return;   // the board not up yet (CSIM_MAIN_START_MS): nothing to clock
 	uint8_t data;
+	csimClockCycle();
 	csimTrackedCycle(0xffff, true, &data);
 }
 // Held on halt_ at pc: the read it repeats is that opcode fetch (core 0's
@@ -269,6 +305,7 @@ void csim_board_halt_cycle_at(unsigned int pc) {
 	if (!csimBusUp)
 		return;
 	uint8_t data;
+	csimClockCycle();
 	csimTrackedCycle((uint16_t)pc, true, &data);
 }
 

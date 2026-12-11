@@ -1589,6 +1589,9 @@ static IRAM_ATTR __attribute__((noinline)) void haltRunOnReport() {
            (unsigned)haltRunOnHalts, r.haltAddr, (unsigned)r.n, r.w[0], r.w[1], r.w[2], (unsigned)r.sec);
 }
 
+#if defined(CSIM) && defined(CSIM_BUS_CYCLE)
+extern "C" int csim_board_halted_peek(void);   // csim/a800/csim_atari800.cpp
+#endif
 IRAM_ATTR void resume6502() { 
     bmonDropWrites(kDropResume);
     // Release halt_ for two read cycles, not a blind 15 ticks: a halting
@@ -1607,8 +1610,13 @@ IRAM_ATTR void resume6502() {
     const uint32_t t0 = XTHAL_GET_CCOUNT();
     while (bmonRdHead - mark < 2U && XTHAL_GET_CCOUNT() - t0 < 240U * 20U) {}
     mmuState.pinReleaseMask &= haltMaskNOT;
-    if (bmonRdHead - mark < 2U)
+    if (bmonRdHead - mark < 2U) {
         resumeTimeouts++;
+#if defined(CSIM) && defined(CSIM_BUS_CYCLE)
+        LOG("csim: resume6502() timeout: %u reads in %u ticks; halt_ %s\n", bmonRdHead - mark,
+            (unsigned)(XTHAL_GET_CCOUNT() - t0), csim_board_halted_peek() ? "held" : "released");
+#endif
+    }
     wedgeRearm(bmonRdHead);   // the halted 6502's repeated reads don't count
 }
 
