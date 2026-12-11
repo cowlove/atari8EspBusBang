@@ -46,6 +46,16 @@ DMAOFF="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DHALT_HOLD_DM
 # So the sampler and both analyzers moved to .1 (capture loops in screens
 # la.1 / ascope.1); .3 stays on FLIP as the 600XL control, no analyzers.
 FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256"
+# 2026-12-11: the flipped holds weren't all mid-instruction: $C031/$C97A
+# follow a PHA (the hold at the next opcode fetch). What every flip had in
+# common: the cycle before the held read had A15=0 (a stack write) and the
+# held read A15=1; a PORTB hold's write ($D301) already has A15=1 (0 flips
+# in ~213,000 2 ms holds). LONG: PORTB halts only (no HALT_STRESS), held
+# 10 ms, every 256th at an A15=1 address, with the A15 pad's internal
+# pull-up (~45k to 3.3 V) on or off at random each boot (A15_PULLUP=2):
+# do PORTB holds lose A15 if held long enough, on the 800XL .1 and the
+# 600XL .3, and does a pull-up change it?
+LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DA15_PULLUP=2"
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
@@ -58,9 +68,9 @@ case "${HW_TYPE}" in
 # 2026-11-29, later: no -DBOOT_CONFIG: -bc SDX_AUTO writes config/current
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
-"1") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${FLIP} -DLA_TRIGGER=1 ;; #800XL; 2026-12-11: the flip test (.1: 38 flips in 1,144 holds; .3 600XL: 0 in 133k); analyzers moved here from .3
+"1") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${LONG} -DLA_TRIGGER=1 ;; #800XL; analyzers here since 2026-12-11; LONG (FLIP before: 38 flips in 1,144 holds)
 "2") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL
-"3") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${FLIP} ;;   # board v2; 600XL; the flip test control (0 flips); analyzers moved to .1 2026-12-11
+"3") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${LONG} ;;   # board v2; 600XL; LONG (FLIP before: 0 flips in 133k holds)
 "4") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE

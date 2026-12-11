@@ -1688,6 +1688,9 @@ DRAM_ATTR static uint32_t haltHoldCountdown = HALT_HOLD_EVERY;
 DRAM_ATTR uint32_t haltHoldDmaOff = 0, haltHoldDmaOffWrites = 0;
 #endif
 DRAM_ATTR uint32_t haltHoldReadSum = 0, haltHoldTopSum = 0;
+#if defined(A15_PULLUP) && A15_PULLUP
+DRAM_ATTR uint32_t a15PullupOn = 0;   // -DA15_PULLUP (setup())
+#endif
 DRAM_ATTR uint32_t haltHoldLastFlip[6] = {};   // hold, held address, flipped address, reads before, counts
 // The flip rule above (the "strict" one) missed .1's flips (2026-12-11, the
 // analyzers): A15 sags over ~250 us late in the hold, the address dithers
@@ -1740,6 +1743,14 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
     uint16_t heldAddr = 0, firstWrite = 0, readBefore = 0;
     uint32_t firstWriteUs = 0;
     bool sawWrite = false;
+    // The classing's tracked address: the commonest after 512 reads (by
+    // then the held 6502's reads, ~half of all, outnumber any one ANTIC
+    // address), and its 16 one-bit neighbours counted from there on
+    // directly, not in the table: a long hold's ANTIC fetches (a 10 ms hold:
+    // ~16,000 reads) fill the table's 512 slots before a late flip arrives.
+    HaltHoldSlot nb[17];   // [0-15] trackAddr ^ (1 << k); [16] trackAddr
+    uint16_t trackAddr = 0;
+    bool tracking = false;
     for (;;) {
         const bool done = XTHAL_GET_CCOUNT() - t0 >= 240U * HALT_HOLD_US;
         const unsigned int head = bmonRdHead;
@@ -1755,12 +1766,32 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
         }
         for (; scan != head; scan++) {
             const uint32_t r0 = bmonRdArray[scan & bmonRdArraySzMask].r0 >> bmonR0Shift;
-            HaltHoldSlot *e = haltHoldFind(r0ToAddr(r0), true);
-            if (e == nullptr) continue;
+            const uint16_t a = r0ToAddr(r0);
             const uint32_t at = scan - start < 65535U ? scan - start : 65535U;
+            if (tracking) {
+                const uint32_t d = a ^ trackAddr;
+                if (d == 0 || (d & (d - 1)) == 0) {
+                    HaltHoldSlot &n = nb[d == 0 ? 16 : __builtin_ctz(d)];
+                    if (n.cnt == 0) n.first = at;
+                    if (n.cnt < 65535) n.cnt++;
+                    n.last = at;
+                }
+            }
+            HaltHoldSlot *e = haltHoldFind(a, true);
+            if (e == nullptr) continue;
             if (e->cnt == 0) e->first = at;
             if (e->cnt < 65535) e->cnt++;
             e->last = at;
+        }
+        if (!tracking && (scan - start >= 512 || done)) {
+            tracking = true;
+            const HaltHoldSlot *t = haltHoldTop();
+            trackAddr = t ? t->addr : 0;
+            for (int k = 0; k < 17; k++) {
+                const HaltHoldSlot *c = haltHoldFind(k == 16 ? trackAddr : trackAddr ^ (1U << k), false);
+                nb[k] = c ? *c : HaltHoldSlot{0, 0, 0, 0};
+                nb[k].addr = k == 16 ? trackAddr : trackAddr ^ (1U << k);
+            }
         }
         if (!decided && (scan - start >= 64 || done)) {
             // The held address: the commonest of the first 64 reads (the
@@ -1789,16 +1820,16 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
         if (haltHoldRunOn <= kHaltRunOnLogs) haltHoldRunOnPending = true;
     }
     const uint32_t total = scan - start;
-    if (const HaltHoldSlot *t = heldAddr != 0 ? haltHoldTop() : nullptr) {
-        // The commonest address of the whole hold (the first 64 reads can
-        // be mostly ANTIC's: blank-character fetches at $E000+row, one bit
-        // from the next row's, took the early choice on .1) and the address
-        // one bit from it with the most reads; of the two, the one read
-        // first is the held address (a flip can outnumber it).
+    if (heldAddr != 0 && tracking && nb[16].cnt != 0) {
+        // The tracked address (the first 64 reads' commonest can be ANTIC's:
+        // blank-character fetches at $E000+row, one bit from the next row's,
+        // took that choice on .1) and its one-bit neighbour with the most
+        // reads; of the two, the one read first is the held address.
+        const HaltHoldSlot *t = &nb[16];
         const HaltHoldSlot *o = nullptr;
         for (int k = 0; k < 16; k++) {
-            const HaltHoldSlot *c = haltHoldFind(t->addr ^ (1U << k), false);
-            if (c != nullptr && c->cnt >= kHaltHoldFlipMin && (o == nullptr || c->cnt > o->cnt)) o = c;
+            const HaltHoldSlot *c = &nb[k];
+            if (c->cnt >= kHaltHoldFlipMin && (o == nullptr || c->cnt > o->cnt)) o = c;
         }
         const HaltHoldSlot *h = t;
         if (o != nullptr && o->first < t->first) { h = o; o = t; }
@@ -3685,6 +3716,9 @@ void IFLASH_ATTR threadFunc(void *) {
 #if defined(HALT_HOLD_DMA_OFF) && HALT_HOLD_DMA_OFF
     LOG("HALT_HOLD: DMA_OFF %u (SDMCTL zeroed %u times)\n", (unsigned)haltHoldDmaOff, (unsigned)haltHoldDmaOffWrites);
 #endif
+#if defined(A15_PULLUP) && A15_PULLUP
+    LOG("HALT_HOLD: A15_PULLUP %u\n", (unsigned)a15PullupOn);
+#endif
     LOG("HALT_HOLD: A15-only %d, %u skipped; held addresses by top digit 0-F, none:"
         " %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n", HALT_HOLD_A15, (unsigned)haltHoldSkips,
         (unsigned)haltHoldByNibble[0], (unsigned)haltHoldByNibble[1], (unsigned)haltHoldByNibble[2],
@@ -4476,6 +4510,16 @@ void setup() {
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0 && defined(HALT_HOLD_DMA_OFF) && HALT_HOLD_DMA_OFF
     haltHoldDmaOff = HALT_HOLD_DMA_OFF == 2 ? (esp_random() & 1) : 1;
     LOG("HALT_HOLD: DMA_OFF %u this boot (knob %d)\n", (unsigned)haltHoldDmaOff, (int)HALT_HOLD_DMA_OFF);
+#endif
+#if defined(A15_PULLUP) && A15_PULLUP && !defined(CSIM)
+    // -DA15_PULLUP=1|2 (2026-12-11): the A15 pad's internal pull-up (~45k to
+    // 3.3 V) on, to see whether a held 6502's A15 decay (1->0 after ~1 ms,
+    // the 800XLs .1/.8) is its driver going weak (a pull-up holds the line)
+    // or its pull-down turning on (a pull-up only slows it). =2: on or off
+    // at random each boot (logged), an interleaved A/B on one build.
+    a15PullupOn = A15_PULLUP == 2 ? (esp_random() & 1) : 1;
+    if (a15PullupOn) gpio_pullup_en(static_cast<gpio_num_t>(addrBitPin(15)));
+    LOG("A15_PULLUP %u this boot (knob %d)\n", (unsigned)a15PullupOn, (int)A15_PULLUP);
 #endif
     LOG("BOOT COMPLETE\n");
     sidecarSystemFlags(static_cast<uint32_t>(SidecarSystemFlag::BootComplete), 0);
