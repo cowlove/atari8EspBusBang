@@ -1966,6 +1966,26 @@ DRAM_ATTR uint32_t leadinDmaOff = 0, leadinDmaOn = 0;
 // The ctrl mode's bits (box +14): lines main stops or starts driving at the
 // held read for the hold.
 static constexpr uint8_t kLdCtrlNoMpd = 0x01, kLdCtrlNoExtSel = 0x02, kLdCtrlNoData = 0x04, kLdCtrlMpd = 0x08;
+#if defined(LA_TRIGGER) && LA_TRIGGER
+// -DLA_TRIGGER=1 with the suite: mark a hold's start for the logic analyzer
+// (2026-12-11; the RDY edge's timing against the flips: on .1 the halting
+// write's RDY fall lands 0-39 ns before PHI2's rise, inside any NMOS setup
+// time). The analyzer's trigger is refresh_ and extSel_ low in PHI2-high
+// (laTriggerForExit()), which happens only if main serves page $FF, ANTIC's
+// refresh addresses: core 0 adds extSel_ to page $FF's read control word
+// for ~150 us at the hold's start (an MMU-table edit: no peripheral access
+// while hot; nothing but refresh reads $FFxx while the 6502 is held), so
+// the next refresh cycle fires it and its 786 us of pre-trigger hold the
+// halting write's RDY edge. At most one every HALT_LEADIN_LA_SEC (the
+// analyzer re-arms); each logged (LEADIN_LA:) with the shot's id, held
+// address and outcome, which tools/la_rdy_margin.py pairs with the
+// captures by their held address.
+#ifndef HALT_LEADIN_LA_SEC
+#define HALT_LEADIN_LA_SEC 10
+#endif
+DRAM_ATTR static int leadinLaLastSec = -1000;
+DRAM_ATTR uint32_t leadinLaMarks = 0;
+#endif
 // Which shots halt at a $D301 write (the rest push: PHA, JSR's target).
 static IRAM_ATTR inline bool ldHaltsAtD301(unsigned id) {
     if (id >= 40 && id < 50) return id >= 44;
@@ -2019,6 +2039,19 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
     const uint8_t mode = box[14];
     volatile uint16_t *ctrl = nullptr;
     uint16_t ctrlWas = 0;
+#if defined(LA_TRIGGER) && LA_TRIGGER
+    volatile uint16_t *laCtrl = nullptr;
+    uint16_t laWas = 0;
+    bool laMarked = false;
+    if (elapsedSec - leadinLaLastSec >= HALT_LEADIN_LA_SEC && (held >> 8) != 0xff) {
+        laMarked = true;
+        leadinLaLastSec = elapsedSec;
+        leadinLaMarks++;
+        laCtrl = &mmuBlock(mmuState, page2L1Block(0xff))->ctrl[(0xff & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU];
+        laWas = *laCtrl;
+        *laCtrl = laWas | (uint16_t)bus.ctrlExtSel.mask;
+    }
+#endif
     if (mode) {
         const int page = pageNr(held);
         ctrl = &mmuBlock(mmuState, page2L1Block(page))->ctrl[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU];
@@ -2033,6 +2066,12 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
     for (;;) {
         const uint32_t now = XTHAL_GET_CCOUNT() - t0;
         const bool done = now >= 240U * HALT_LEADIN_US;
+#if defined(LA_TRIGGER) && LA_TRIGGER
+        if (laCtrl != nullptr && now >= 240U * 150U) {
+            *laCtrl = laWas;   // page $FF the Atari's again
+            laCtrl = nullptr;
+        }
+#endif
         if (ctrl != nullptr && now >= 240U * (HALT_LEADIN_US - 200)) {
             *ctrl = ctrlWas;   // main's own lines again for the release
             ctrl = nullptr;
@@ -2059,6 +2098,9 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
         loopNezDelay(240);   // ~1 us between passes (~2 reads)
     }
     if (ctrl != nullptr) *ctrl = ctrlWas;
+#if defined(LA_TRIGGER) && LA_TRIGGER
+    if (laCtrl != nullptr) *laCtrl = laWas;
+#endif
     T.otherBits |= other;
     // Held at all? A held 6502's reads are about half the hold's (ANTIC's
     // DMA the rest); one that ran on reads everything else (a configuration
@@ -2083,6 +2125,12 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
     } else {
         T.bins[kLdBins - 1]++;
     }
+#if defined(LA_TRIGGER) && LA_TRIGGER
+    if (laMarked)
+        LOGHOT("LEADIN_LA: mark %u at %u s: shot %u held $%04x, result %u, onset %u us, ctrl mode %u, dma %u\n",
+               (unsigned)leadinLaMarks, (unsigned)elapsedSec, id, held, (unsigned)result,
+               onset == UINT32_MAX ? 0u : (unsigned)onset, (unsigned)mode, (unsigned)(box[12] & 1));
+#endif
     box[4] = result;
     box[5] = onset == UINT32_MAX ? 0xff : onset & 0xff;
     box[6] = onset == UINT32_MAX ? 0xff : (onset >> 8) & 0xff;
@@ -3987,6 +4035,10 @@ void IFLASH_ATTR threadFunc(void *) {
             " ANTIC's DMA off for %u shots, on for %u\n",
             (unsigned)leadinShots, (unsigned)leadinVersion, (unsigned)HALT_LEADIN_US, (unsigned)leadinLaps,
             (unsigned)leadinPassed, (unsigned)leadinDmaOff, (unsigned)leadinDmaOn);
+#if defined(LA_TRIGGER) && LA_TRIGGER
+        LOG("LEADIN_LA: %u holds marked for the logic analyzer (one per %u s at most)\n", (unsigned)leadinLaMarks,
+            (unsigned)HALT_LEADIN_LA_SEC);
+#endif
         if (leadinShots == 0)
             LOG("LEADIN: NO SHOTS: the 6502 never armed one (not the lead-in cart? boot configuration LEADIN, "
                 "stress-leadin.car.gz from spiffs/stress.c -DSTRESS_LEADIN=1)\n");
