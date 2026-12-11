@@ -4652,6 +4652,42 @@ static constexpr int core1DedicOutSignal(int ch) {
 static_assert(core1DedicOutSignal(1) == CORE1_GPIO_OUT1_IDX && core1DedicOutSignal(2) == CORE1_GPIO_OUT2_IDX &&
               core1DedicOutSignal(3) == CORE1_GPIO_OUT3_IDX, "dedicated channel signals");
 #endif
+#ifndef CSIM
+// pinDefs.h's routing invariant: only extSel_, mpd_, halt_ (HALT_DEDIC) and
+// the profile pin (PIN mode) reach core 1's dedicated channels, since the
+// ctrl words and pinReleaseMask also write channels 4-7 (irq_, D0, D1) every
+// cycle. Before core 1 starts; a violation is fatal (abort()). Signal 54 is
+// channel 7's and only core 1's (soc/gpio_sig_map.h).
+static void checkCore1ChannelRoutes() {
+    int bad = 0;
+    for (int g = 0; g < GPIO_PIN_COUNT; g++) {
+        if (!GPIO_IS_VALID_OUTPUT_GPIO(g)) continue;
+        const uint32_t sig = REG_READ(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * g) & GPIO_FUNC0_OUT_SEL_V;
+        for (int ch = 0; ch < 8; ch++) {
+            if (sig != (uint32_t)core1DedicOutSignal(ch)) continue;
+            const bool ok = (ch == bus.ctrlExtSel.shift && g == bus.extSel.pin)
+                         || (ch == bus.ctrlMpd.shift && g == bus.mpd.pin)
+#if A8BB_HALT_DEDIC
+                         || (ch == bus.halt_.shift && g == bus.halt_.pin)
+#endif
+#ifdef PROFILE_GPIO_PIN_OUTPUT
+                         || (ch == 0 && g == profPin)
+#endif
+                ;
+            if (!ok) {
+                LOG("CHANNEL ROUTE ERROR: GPIO%d is routed to core 1's dedicated channel %d (signal %u)\n", g, ch,
+                    (unsigned)sig);
+                bad++;
+            }
+        }
+    }
+    if (bad) {
+        LOG("CHANNEL ROUTE ERROR: %d pads on core 1's channels that the ctrl words and pinReleaseMask also write "
+            "(pinDefs.h); stopping\n", bad);
+        abort();
+    }
+}
+#endif
 static void pinOpenDrainIdle(int pin, uint32_t mask1) {
     digitalWrite(pin, 1);
     pinMode(pin, OUTPUT_OPEN_DRAIN);
@@ -5126,6 +5162,18 @@ void setup() {
     fakeSioInit();   // allocates and prints: before core 1 and the masked loop
 #endif
     BUS_PROBE("before startCpu1()");
+#ifndef CSIM
+    checkCore1ChannelRoutes();
+#endif
+    {
+        int bad = mmuCheckCtrlWords(const_cast<MmuState &>(mmuState), "mmuState");
+        bad += mmuCheckCtrlWords(const_cast<MmuState &>(mmuStateSaved), "mmuStateSaved");
+        bad += mmuCheckCtrlWords(const_cast<MmuState &>(mmuStateDisabled), "mmuStateDisabled");
+        if (bad) {
+            LOG("MMU ERROR: %d ctrl blocks with bits core 1 must never write (pinDefs.h); stopping\n", bad);
+            abort();
+        }
+    }
     startCpu1();
     busywait(.01);
     sidecarSampling(SidecarSampleAction::Start, 0);   // the bus is ours from here

@@ -448,6 +448,31 @@ void mmuSetPortbHalt(bool on) {
 #endif
 }
 
+int mmuCheckCtrlWords(MmuState &ms, const char *which) {
+    static constexpr uint32_t allowed = bus.data.mask | bus.ctrlExtSel.mask | bus.ctrlMpd.mask | bus.halt_.mask
+                                        | bus.irq_.mask;
+    static_assert((allowed & (1 | (1 << 4))) == 0 && (allowed & (bus.extSel.mask | bus.mpd.mask)) == 0,
+                  "bit 0 (GPIO32/channel 0), bit 4 and the extSel_/mpd_ pads' enables are never ctrl bits");
+    int bad = 0;
+    auto check = [&](const L1Block *b, const char *table, int i) {
+        if (b == nullptr) return;
+        for (int a = 0; a < ARRAYSZ(b->ctrl); a++) {
+            if (b->ctrl[a] & ~allowed) {
+                if (bad++ < 8)
+                    LOG("MMU ERROR: %s %s[%d] ctrl[%d] = 0x%04x has bits 0x%04x core 1 must never write\n", which, table, i,
+                        a, b->ctrl[a], (unsigned)(b->ctrl[a] & ~allowed));
+                return;
+            }
+        }
+    };
+    for (int i = 0; i < ARRAYSZ(ms.l1Blocks); i++) check(ms.l1Blocks[i], "l1Blocks", i);
+    for (int i = 0; i < ARRAYSZ(ms.basicEnL1BlockMux); i++) check(ms.basicEnL1BlockMux[i], "basicEnL1BlockMux", i);
+    for (int i = 0; i < ARRAYSZ(ms.osEnL1BlockMux); i++) check(ms.osEnL1BlockMux[i], "osEnL1BlockMux", i);
+    for (int i = 0; i < ARRAYSZ(ms.cartBanks); i++) check(ms.cartBanks[i], "cartBanks", i);
+    for (int i = 0; i < ARRAYSZ(ms.extBanks); i++) check(ms.extBanks[i], "extBanks", i);
+    return bad;
+}
+
 void mmuInit() { 
     for(int b = 0; b < nrL1Blocks; b++)
         mmuState.l1Blocks[b] = &l1Blocks[b];

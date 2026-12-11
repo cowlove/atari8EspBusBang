@@ -110,9 +110,11 @@ static const DRAM_ATTR struct BusPins {
    static const Pin<46>    mpd;
    static const Pin<47>    extSel;
    static const Pin<37>    irq_;     // active low 
-   // No pads: their GPIO_ENABLE1 bits stand for extSel_ and mpd_ in the
-   // MMU's ctrl[] words (see below), which core 1 also writes to its
-   // dedicated outputs.
+   // Stand-ins, not pins we use: their GPIO_ENABLE1 bits stand for extSel_
+   // and mpd_ in the MMU's ctrl[] words (see below), which core 1 also
+   // writes to its dedicated outputs. GPIO33/34 are real pads on the chip,
+   // unconnected on main's quad-PSRAM modules (N8R2); with octal PSRAM they
+   // are PSRAM data lines (#error below).
    static const Pin<33>    ctrlExtSel;
    static const Pin<34>    ctrlMpd;
 } bus;
@@ -195,10 +197,28 @@ static const int sidecarTxPin = 0, sidecarRxPin = 18;
 //
 // In an L1Block::ctrl[] word (the pin-enable mask core 1 writes to
 // GPIO_ENABLE1_W1TS each cycle) they are bus.ctrlExtSel and bus.ctrlMpd:
-// GPIO33's and GPIO34's enable bits, not the pins' own. Those pins have no
-// pads on the ESP32-S3 (and the QSPI PSRAM doesn't use them), so enabling
-// them does nothing, and their ENABLE1 bits 1 and 2 are exactly the two
-// channels. Core 1 asserts both lines with one ee.wr_mask_gpio_out of the
+// GPIO33's and GPIO34's enable bits, not the pins' own. Those pads exist on
+// the ESP32-S3 chip but go nowhere on main's modules (quad PSRAM, N8R2:
+// octal PSRAM would use GPIO33-37 for its data, #error below), so enabling
+// them drives an unconnected pad, and their ENABLE1 bits 1 and 2 are
+// exactly the two channels.
+//
+// The invariants this double use rests on, and what checks each:
+//  - Ctrl words carry only data, extSel_/mpd_ (bits 1/2), halt_, irq_:
+//    never bit 0 (GPIO32, a flash/PSRAM bus pad; channel 0, the profile
+//    pin), bit 4 (GPIO36), nor the extSel_/mpd_ pads' own enable bits.
+//    mmuCheckCtrlWords() (mmu.cpp), before core 1 starts: an MMU ERROR and
+//    abort().
+//  - Only extSel_, mpd_, halt_ (HALT_DEDIC) and the profile pin (PIN mode)
+//    are routed to core 1's channels: irq_ and D0/D1 write junk to channels
+//    5/6/7 every cycle. checkCore1ChannelRoutes() (main.cpp), before core 1
+//    starts: an error and abort().
+//  - GPIO33-35's enables reach no live pad: quad PSRAM (#error below).
+//  - &core1Hot's low byte is 0 (HALT_DEDIC's release): static_assert in
+//    core1.cpp.
+#if !defined(CSIM) && defined(CONFIG_SPIRAM_MODE_OCT)
+#error "main needs quad PSRAM: with octal PSRAM GPIO33-37 are PSRAM data lines, and the ctrl words enable GPIO33/34(/35) as stand-ins"
+#endif Core 1 asserts both lines with one ee.wr_mask_gpio_out of the
 // ctrl word as value and mask: it sets the channels whose bits are set and
 // leaves the rest. The word's other bits only reach channels routed to no
 // pin (halt_: 3, D0/D1: 6/7); bit 0 (channel 0, the profile pin) is

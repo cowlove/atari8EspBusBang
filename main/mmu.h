@@ -150,8 +150,10 @@ struct MmuState {
     // l32r of a separate global's address. Not one of the L1Block tables:
     // safeCopy() leaves it alone, so swapping in a saved or disabled MMU
     // state never changes it.
-    // extSel_ and mpd_ aren't in it: core 1 releases them through its
-    // dedicated outputs (pinDefs.h), and their output enables stay on.
+    // extSel_ and mpd_ aren't in it (but HALT_DEDIC, whose head releases the
+    // channels with it, puts their stand-in bits in: pinDefs.h): core 1
+    // releases them through its dedicated outputs, and the pads' own output
+    // enables stay on.
     // No initializer, so mmuState can live in .bss: mmu.cpp's static
     // initializer sets it (kPinReleaseMaskInit).
     BUSCTL_VOLATILE uint32_t pinReleaseMask;
@@ -182,6 +184,9 @@ struct MmuState {
     }
 };
 void mmuDebugPrintMmuState(MmuState &);
+// Every ctrl word reachable from ms carries only the bits core 1 may write
+// (pinDefs.h's invariants): else an MMU ERROR per bad block, and the count.
+int mmuCheckCtrlWords(MmuState &ms, const char *which);
 
 // Core 1's hot struct: the MMU state, then the two bmon rings (bmon.h),
 // one object, so core 1 reaches the rings off the &mmuState register it
