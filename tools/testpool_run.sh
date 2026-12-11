@@ -40,9 +40,11 @@ DMAOFF="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DHALT_HOLD_DM
 # Result (.8, 49 runs): flips with playfield DMA off too (11 in 1,293 holds,
 # 0.85%, vs 21 in 1,845, 1.14%; the held address's share of the hold's reads
 # 99% vs 70%: DMA really off). Playfield DMA isn't the cause; refresh remains.
-# 2026-12-11: .3 (600XL) reproduces the flips under the analog sampler (A15,
+# 2026-12-11: the flip test on .3 (600XL) under the analog sampler (A15,
 # tools/ascope_esp32, looping on the analyzers' chain trigger) and the
-# analyzers (LA_TRIGGER), capture loops in screens la.3 / ascope.3.
+# analyzers (LA_TRIGGER): 0 flips in 133k holds. .1 (800XL): 38 in 1,144.
+# So the sampler and both analyzers moved to .1 (capture loops in screens
+# la.1 / ascope.1); .3 stays on FLIP as the 600XL control, no analyzers.
 FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256"
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
 case "${HW_TYPE}" in
@@ -58,7 +60,7 @@ case "${HW_TYPE}" in
 # again whatever the CONFIG or QUICK PICK pages chose since.
 "1") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${FLIP} -DLA_TRIGGER=1 ;; #800XL; 2026-12-11: the flip test (.1: 38 flips in 1,144 holds; .3 600XL: 0 in 133k); analyzers moved here from .3
 "2") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL
-"3") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${FLIP} -DLA_TRIGGER=1 ;;   # board v2; 600XL
+"3") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${FLIP} ;;   # board v2; 600XL; the flip test control (0 flips); analyzers moved to .1 2026-12-11
 "4") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE
