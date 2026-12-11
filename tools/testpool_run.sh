@@ -56,7 +56,7 @@ case "${HW_TYPE}" in
 # 2026-11-29, later: no -DBOOT_CONFIG: -bc SDX_AUTO writes config/current
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
-"1") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${FLIP} ;; #800XL; 2026-12-11: the flip test (.3 600XL: 0 flips in 9,498 holds; .8 800XL: ~1%)
+"1") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${FLIP} -DLA_TRIGGER=1 ;; #800XL; 2026-12-11: the flip test (.1: 38 flips in 1,144 holds; .3 600XL: 0 in 133k); analyzers moved here from .3
 "2") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL
 "3") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${FLIP} -DLA_TRIGGER=1 ;;   # board v2; 600XL
 "4") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
