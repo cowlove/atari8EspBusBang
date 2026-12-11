@@ -4638,6 +4638,20 @@ static void bootPinsReport() {
 // 0, ready for core 1 (which drives it with the enable bit, as for halt_
 // and irq_). On the pool (2026-11-26) a parked 6502 lived through main's
 // reset and died ~150 ms into its boot.
+#ifndef CSIM
+// Core 1's dedicated output channel n's GPIO matrix signal. Not
+// CORE1_GPIO_OUT0_IDX + n: the S3's are 129-131 for channels 0-2, then
+// 252-255, then 54 (soc/gpio_sig_map.h). HALT_DEDIC's first boot routed
+// halt_ to 129 + 3 = 132, another peripheral's signal, which held RDY low
+// from power-on (.1, 2026-12-11).
+static constexpr int core1DedicOutSignal(int ch) {
+    constexpr int sig[8] = {CORE1_GPIO_OUT0_IDX, CORE1_GPIO_OUT1_IDX, CORE1_GPIO_OUT2_IDX, CORE1_GPIO_OUT3_IDX,
+                            CORE1_GPIO_OUT4_IDX, CORE1_GPIO_OUT5_IDX, CORE1_GPIO_OUT6_IDX, CORE1_GPIO_OUT7_IDX};
+    return sig[ch];
+}
+static_assert(core1DedicOutSignal(1) == CORE1_GPIO_OUT1_IDX && core1DedicOutSignal(2) == CORE1_GPIO_OUT2_IDX &&
+              core1DedicOutSignal(3) == CORE1_GPIO_OUT3_IDX, "dedicated channel signals");
+#endif
 static void pinOpenDrainIdle(int pin, uint32_t mask1) {
     digitalWrite(pin, 1);
     pinMode(pin, OUTPUT_OPEN_DRAIN);
@@ -4996,9 +5010,9 @@ void setup() {
     REG_SET_BIT(SYSTEM_CPU_PERI_RST_EN_REG, SYSTEM_RST_EN_DEDICATED_GPIO);
 #endif
     REG_CLR_BIT(SYSTEM_CPU_PERI_RST_EN_REG, SYSTEM_RST_EN_DEDICATED_GPIO);
-    esp_rom_gpio_connect_out_signal(bus.extSel.pin, CORE1_GPIO_OUT0_IDX + bus.ctrlExtSel.shift, true, false);
+    esp_rom_gpio_connect_out_signal(bus.extSel.pin, core1DedicOutSignal(bus.ctrlExtSel.shift), true, false);
     REG_SET_BIT(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * bus.extSel.pin, GPIO_FUNC0_OEN_SEL);
-    esp_rom_gpio_connect_out_signal(bus.mpd.pin, CORE1_GPIO_OUT0_IDX + bus.ctrlMpd.shift, true, false);
+    esp_rom_gpio_connect_out_signal(bus.mpd.pin, core1DedicOutSignal(bus.ctrlMpd.shift), true, false);
     REG_SET_BIT(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * bus.mpd.pin, GPIO_FUNC0_OEN_SEL);
 #endif
     REG_WRITE(GPIO_ENABLE1_W1TS_REG, bus.extSel.mask | bus.mpd.mask);
@@ -5007,16 +5021,18 @@ void setup() {
 
     pinOpenDrainIdle(bus.halt_.pin, bus.halt_.mask);   // no startup halt (above)
 #if A8BB_HALT_DEDIC && !defined(CSIM)
-    // -DHALT_DEDIC=1: halt_ from core 1's dedicated channel 3 (pinDefs.h),
-    // inverted (1 pulls RDY low), the pad still open drain. OEN_SEL stays 0:
-    // the pad's output enable is the channel signal's own, so halt_'s
-    // GPIO_ENABLE1 bit (set by halting ctrl words, cleared by pinReleaseMask
-    // every cycle) no longer reaches it. The channel is 0 (released, reset
-    // above) until core 1's first halting write. Undone by pinMode(INPUT)
-    // (core1StopForRestart(), the bus probe): IDF's output disable sets
-    // OEN_SEL and clears the enable bit.
-    REG_WRITE(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * bus.halt_.pin,
-              ((CORE1_GPIO_OUT0_IDX + bus.halt_.shift) << GPIO_FUNC0_OUT_SEL_S) | GPIO_FUNC0_OUT_INV_SEL);
+    // -DHALT_DEDIC=1: halt_ from core 1's dedicated channel 3 (pinDefs.h).
+    // Set up as extSel_ and mpd_ are (above): the pad open drain
+    // (pinOpenDrainIdle()), then routed to its channel, inverted (1 pulls RDY
+    // low). One difference, on purpose: OEN_SEL stays 0, as the routing call
+    // leaves it, so the pad's output enable is the channel signal's own, and
+    // halt_'s GPIO_ENABLE1 bit (set by halting ctrl words, cleared by
+    // pinReleaseMask every cycle) no longer reaches it; extSel_'s and mpd_'s
+    // enable bits are never toggled, so theirs can be OEN_SEL=1. The channel
+    // is 0 (released, reset above) until core 1's first halting write.
+    // Undone by pinMode(INPUT) (core1StopForRestart(), the bus probe): IDF's
+    // output disable sets OEN_SEL and clears the enable bit.
+    esp_rom_gpio_connect_out_signal(bus.halt_.pin, core1DedicOutSignal(bus.halt_.shift), true, false);
     for (const uint32_t t0 = XTHAL_GET_CCOUNT(); XTHAL_GET_CCOUNT() - t0 < 240U * 10U;) {}   // 10 us: the pad settles
     LOG("halt_ on core 1 dedicated channel %d (HALT_DEDIC); the pad reads %s\n", bus.halt_.shift,
         (REG_READ(GPIO_IN1_REG) & bus.halt_.mask) ? "high (released)" : "LOW");
