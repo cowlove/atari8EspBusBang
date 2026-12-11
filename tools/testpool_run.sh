@@ -45,7 +45,7 @@ DMAOFF="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DHALT_HOLD_DM
 # analyzers (LA_TRIGGER): 0 flips in 133k holds. .1 (800XL): 38 in 1,144.
 # So the sampler and both analyzers moved to .1 (capture loops in screens
 # la.1 / ascope.1); .3 stays on FLIP as the 600XL control, no analyzers.
-FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256"
+FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=0"   # no cores: these fail on purpose (2026-12-11)
 # 2026-12-11: the flipped holds weren't all mid-instruction: $C031/$C97A
 # follow a PHA (the hold at the next opcode fetch). What every flip had in
 # common: the cycle before the held read had A15=0 (a stack write) and the
@@ -55,7 +55,7 @@ FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256"
 # pull-up (~45k to 3.3 V) on or off at random each boot (A15_PULLUP=2):
 # do PORTB holds lose A15 if held long enough, on the 800XL .1 and the
 # 600XL .3, and does a pull-up change it?
-LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DA15_PULLUP=2"
+LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DA15_PULLUP=2 -DEXIT_COREDUMP=0"
 # 2026-12-11 (the user): do all 600XLs never flip and all 800XLs always?
 # FLIP on .2 (800XL) and .4 (600XL), LONG on .1 (800XL) and .3 (600XL); later
 # swap, so each machine runs both. (The 130XEs can't be held: ECI HALT isn't RDY.)

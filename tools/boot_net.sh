@@ -239,7 +239,8 @@ while ((SECONDS < deadline)); do
 		boot_power_off_now
 	fi
 	if ((done_at)); then
-		if grep -aE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${net_log}" | grep -aqv ' Sidecar: '; then
+		if grep -aE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${net_log}" | grep -aqv ' Sidecar: ' \
+			&& ! grep -aq 'EXIT_COREDUMP: off' "${net_log}"; then   # -DEXIT_COREDUMP=0: no core to fetch
 			grep -aqE '^DONE [0-9.]+ +-?[0-9]+ Sidecar:|COREFILE_FETCH_FAILED|COREFILE_CORRUPT|ERASE_CORE: erased' "${net_log}" && break
 		elif grep -aq '^SAMPLER_PERIOD_END .* stop' "${net_log}" || ((SECONDS - done_at >= 10)); then
 			break

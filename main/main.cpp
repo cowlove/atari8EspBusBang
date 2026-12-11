@@ -3810,11 +3810,20 @@ void IFLASH_ATTR threadFunc(void *) {
     // to the panic's "Rebooting", for crash_bundle.sh; -sc: to the
     // Sidecar's fetch of the core). The pause lets the capture reopen the
     // port. Test: -DTEST_FAIL_EXIT=<n>.
+    // -DEXIT_COREDUMP=0 (2026-12-11): no panic and no core, main idles after
+    // DONE: the boot scripts see "EXIT_COREDUMP: off" and don't wait for a
+    // core fetch, so a test that fails every run on purpose (the A15 flip
+    // tests) runs faster and fills nothing with cores.
+#ifndef EXIT_COREDUMP
+#define EXIT_COREDUMP 1
+#endif
     const bool failExit = exitReason.size() > 1 && exitReason[0] == '-'
-                          && isdigit((unsigned char)exitReason[1]);
+                          && isdigit((unsigned char)exitReason[1]) && EXIT_COREDUMP;
 #ifndef CSIM
     if (failExit)
         LOG("EXIT_COREDUMP: a failure exit; panicking after DONE, for a core dump\n");
+    else if (!EXIT_COREDUMP && exitReason.size() > 1 && exitReason[0] == '-')
+        LOG("EXIT_COREDUMP: off (-DEXIT_COREDUMP=0): a failure exit, no core dump\n");
 #endif
     LOG("die temperature: %s C (main's, at the exit)\n", dieTempText().c);
     LOG("DONE %-10.2f %s\n", millis() / 1000.0, exitReason.c_str());

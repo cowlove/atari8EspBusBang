@@ -226,7 +226,8 @@ fi
 # fetches the core at its boot report: read on to its "DONE <sec> -11
 # Sidecar: main crashed", so the crash check below bundles it. (The
 # Sidecar's own DONE lines say "Sidecar:"; main's never do.)
-if grep -aE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${sc_log}" | grep -aqv ' Sidecar: '; then
+if grep -aE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${sc_log}" | grep -aqv ' Sidecar: ' \
+	&& ! grep -aq 'EXIT_COREDUMP: off' "${sc_log}"; then   # -DEXIT_COREDUMP=0: no core to fetch
 	(while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then timeout 10 stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
 		| tee -a "${sc_log}" \
 		| timeout 900 ./tools/cat_until.sh -t 600 "^DONE [0-9.]+ +-?[0-9]+ Sidecar:|COREFILE_FETCH_FAILED|COREFILE_CORRUPT|Backtrace:|ERASE_CORE: erased" \

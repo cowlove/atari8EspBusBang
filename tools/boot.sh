@@ -343,7 +343,8 @@ boot_power_off_now
 # core dump (main.cpp, EXIT_COREDUMP): read on to the panic's "Rebooting"
 # (writing a full core takes a while), so crash_bundle.sh sees the Backtrace.
 run_out="${RUN_CAPTURE_PREFIX:-}.output"
-if [[ -n "${RUN_CAPTURE_PREFIX:-}" && -f "${run_out}" ]] && grep -aqE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${run_out}"; then
+if [[ -n "${RUN_CAPTURE_PREFIX:-}" && -f "${run_out}" ]] && grep -aqE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${run_out}" \
+	&& ! grep -aq 'EXIT_COREDUMP: off' "${run_out}"; then   # -DEXIT_COREDUMP=0: no panic to wait for
 	(while sleep .1; do if [[ -c "${PORT}" ]]; then stty -F "${PORT}" -echo raw || exit; cat "${PORT}" || exit; fi; done) \
 		| timeout 300 ./tools/cat_until.sh -t 180 "Rebooting" "${PORT}" || true
 fi
