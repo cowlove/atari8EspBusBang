@@ -77,12 +77,14 @@ def main():
         if st is None or st < since:
             continue
         marks = []
-        for l in open(fn, errors='replace'):
+        text = open(fn, errors='replace').read()
+        dedic = 'dedicated channel 3 (HALT_DEDIC)' in text
+        for l in text.splitlines():
             m = re.search(r'LEADIN_LA: mark (\d+) at (\d+) s: shot (\d+) held \$([0-9a-f]+), result (\d+), onset (\d+) us, '
                           r'ctrl mode (\d+), dma (\d+)', l)
             if m:
                 marks.append(dict(n=int(m.group(1)), sec=int(m.group(2)), id=int(m.group(3)), held=int(m.group(4), 16),
-                                  result=int(m.group(5)), onset=int(m.group(6)), mode=int(m.group(7)), dmaoff=int(m.group(8))))
+                                  result=int(m.group(5)), onset=int(m.group(6)), mode=int(m.group(7)), dmaoff=int(m.group(8)), dedic=dedic))
         if marks:
             runs.append((st, fn, marks))
     caps = sorted(c for c in glob.glob(os.path.join(a.slot, 'traces', 'la.*.csv')) if stamp(c) and stamp(c) >= since)
@@ -109,15 +111,15 @@ def main():
     for c, margin, mk in pairs:
         res = {0: 'clean', 1: 'recovered', 2: 'ENDED FLIPPED', 3: 'wrong halt', 4: 'unseen'}.get(mk['result'], '?')
         print(f"  {os.path.basename(c)}: RDY {margin:3d} ns before PHI2 rise; shot {mk['id']:2d} held ${mk['held']:04x} "
-              f"dma {'off' if mk['dmaoff'] else 'on '} mode {mk['mode']}: {res}" + (f" at {mk['onset']} us" if mk['result'] in (1, 2) else ''))
+              f"{'DEDIC' if mk['dedic'] else 'apb  '} dma {'off' if mk['dmaoff'] else 'on '} mode {mk['mode']}: {res}" + (f" at {mk['onset']} us" if mk['result'] in (1, 2) else ''))
     by = collections.defaultdict(lambda: ([], []))
     for c, margin, mk in pairs:
-        by[mk['id']][0 if mk['result'] in (1, 2) else 1].append(margin)
-    print('\nper shot: RDY margins (ns) of flipped / clean holds')
-    for sid in sorted(by):
-        f, cl = by[sid]
+        by[(mk['dedic'], mk['id'])][0 if mk['result'] in (1, 2) else 1].append(margin)
+    print('\nper halt_ path and shot: RDY margins (ns) of flipped / clean holds (DEDIC: -DHALT_DEDIC=1)')
+    for key in sorted(by):
+        f, cl = by[key]
         fmt = lambda v: (f'n={len(v)} median {sorted(v)[len(v) // 2]} range {min(v)}-{max(v)}' if v else 'n=0')
-        print(f'  shot {sid:2d}: flipped {fmt(f)}; clean {fmt(cl)}')
+        print(f"  {'DEDIC' if key[0] else 'apb  '} shot {key[1]:2d}: flipped {fmt(f)}; clean {fmt(cl)}")
 
 
 if __name__ == '__main__':
