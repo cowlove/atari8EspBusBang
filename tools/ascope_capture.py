@@ -62,12 +62,19 @@ def capture(s, a, names, out_prefix):
         cmd(s, "trig")
     while True:
         l = read_line(s)
-        if l.startswith("CAPTURED"):
+        if "CAPTURED" in l:
+            l = l[l.index("CAPTURED"):]
             break
         if l.startswith("TRIG"):
             continue
+        if l.endswith("END"):
+            # A capture whose CAPTURED header was garbled on the serial line
+            # (seen on .1, 2026-12-11: bytes lost at its start): its data
+            # went by as text; re-arm, or this waits forever.
+            print("ascope: lost a capture's header; re-arming", flush=True)
+            return
         if l:
-            print("ascope:", l, flush=True)
+            print("ascope:", l[:200], flush=True)
     meta = dict(kv.split("=", 1) for kv in l.split()[1:])
     n, trig, first, nch = int(meta["n"]), int(meta["trig"]), int(meta["first_ch"]), int(meta["nch"])
     rate = int(meta.get("rate", RATE_DEFAULT))
