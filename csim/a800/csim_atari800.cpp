@@ -281,7 +281,20 @@ static int csimIrqPin(void) {
 static uint64_t csimHaltedCycles = 0, csimHaltStalls = 0;
 static bool csimWasHalted = false;
 
+// main's exit paths (the run's end, a failure's freeze) detach the bus
+// under a running 6502, which then ran on atari800's own memory: cartridge
+// or bank code read junk and atari800 stopped at the first CIM before main's
+// report and DONE (AGENTS.md's end-of-run CIM). From csim_board_exit_hold()
+// on, the 6502 is held, whatever CSIM_HALT_LINE says: idle bus cycles while
+// core 0 finishes its report. A csim main reboot lets it go again.
+static bool csimExitHold = false;
+void csim_board_exit_hold(void) {
+	csimExitHold = true;
+}
+
 int csim_board_halted(void) {
+	if (csimExitHold)
+		return 1;
 	if (csimHaltLine < 0) {
 		const char *e = getenv("CSIM_HALT_LINE");
 		csimHaltLine = (e == nullptr || atoi(e) != 0) ? 1 : 0;
@@ -303,6 +316,8 @@ int csim_board_halted(void) {
 }
 
 int csim_board_halted_peek(void) {
+	if (csimExitHold)
+		return 1;
 	return csimHaltLine != 0 && (csimEnable1 & bus.halt_.mask) != 0;
 }
 
@@ -352,6 +367,7 @@ void csim_core0_resume() {
 // over (threadFunc() from the top once setup() is done), and setup() runs
 // again over main's state as it is.
 static void csimMainReboot() {
+	csimExitHold = false;
 	csimCore0.restart();
 	csim_app_reboot();
 }

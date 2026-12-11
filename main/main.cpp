@@ -650,8 +650,14 @@ static IRAM_ATTR __attribute__((noinline)) void laTriggerForExit() {
     REG_WRITE(cfg, saved);                                    // core 1's channel again: released
 #endif
 }
+#if defined(CSIM) && defined(CSIM_BUS_CYCLE)
+extern "C" void csim_board_exit_hold(void);   // csim/a800/csim_atari800.cpp
+#endif
 IRAM_ATTR __attribute__((noinline)) void core1FreezeForExit() {
     if (core1Frozen) return;
+#if defined(CSIM) && defined(CSIM_BUS_CYCLE)
+    csim_board_exit_hold();   // no 6502 running on into the detach (csim only)
+#endif
     core1FrozenWrHead = bmonHead;
     core1FrozenRdHead = bmonRdHead;
     core1SamplePinsForExit();
@@ -3690,6 +3696,9 @@ void IFLASH_ATTR threadFunc(void *) {
     // failure exit did it already, at the decision (core1FreezeForExit()):
     // a second disableBus() would save the transparent tables over the real.
     if (!core1Frozen) {
+#if defined(CSIM) && defined(CSIM_BUS_CYCLE)
+        csim_board_exit_hold();   // no 6502 running on into the detach (csim only)
+#endif
         disableBus();
         busyWait6502Ticks(20);
         REG_SET_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
