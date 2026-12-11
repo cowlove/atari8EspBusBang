@@ -1651,7 +1651,11 @@ static constexpr int kHaltHoldSlots = 512;
 DRAM_ATTR static HaltHoldSlot haltHoldTab[kHaltHoldSlots];
 static IRAM_ATTR inline HaltHoldSlot *haltHoldFind(uint16_t a, bool insert) {
     unsigned int i = (a * 2654435761u) >> 23;   // 9 bits
-    for (int n = 0; n < kHaltHoldSlots; n++, i = (i + 1) & (kHaltHoldSlots - 1)) {
+    // At most 32 probes: a 10 ms hold's ~16,000 reads (mostly ANTIC's) fill
+    // the table, and 512 probes a read then lapped the read ring (.3,
+    // 2026-12-11: 450 laps in 352 holds). An address that finds no slot goes
+    // uncounted (the held one is in by then).
+    for (int n = 0; n < 32; n++, i = (i + 1) & (kHaltHoldSlots - 1)) {
         HaltHoldSlot &e = haltHoldTab[i];
         if (e.cnt == 0) {
             if (!insert) return nullptr;
@@ -1706,7 +1710,7 @@ DRAM_ATTR uint32_t haltHoldLastFlip[6] = {};   // hold, held address, flipped ad
 // hundred reads after a hold that ended flipped is that flip; one long
 // after a clean hold is something else.
 static constexpr uint16_t kHaltHoldFlipMin = 4;
-DRAM_ATTR uint32_t haltHoldEndFlips = 0, haltHoldRecovered = 0;
+DRAM_ATTR uint32_t haltHoldEndFlips = 0, haltHoldRecovered = 0, haltHoldHeldA15 = 0;
 struct HaltHoldLastRec {
     uint32_t hold, endIdx;          // haltHolds then; the read index at the hold's end (bmonRdHead's count)
     uint16_t held, other;           // the held address; the one bit from it with the most reads (or 0)
@@ -1793,9 +1797,12 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
                 nb[k].addr = k == 16 ? trackAddr : trackAddr ^ (1U << k);
             }
         }
-        if (!decided && (scan - start >= 64 || done)) {
-            // The held address: the commonest of the first 64 reads (the
-            // held 6502's are about half, ANTIC's DMA the rest).
+        if (!decided && (scan - start >= 512 || done)) {
+            // The held address: the commonest of the first 512 reads (the
+            // held 6502's are about half, ANTIC's DMA the rest; the first 64
+            // were sometimes ANTIC's charset fetches at $E00x, .1/.3
+            // 2026-12-11, so holds at A15=0 addresses were taken as A15
+            // holds; a skipped halt now lasts ~300 us, not ~36).
             decided = true;
             const HaltHoldSlot *best = haltHoldTop();
             const bool found = best != nullptr && best->cnt >= 16;
@@ -1833,6 +1840,7 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
         }
         const HaltHoldSlot *h = t;
         if (o != nullptr && o->first < t->first) { h = o; o = t; }
+        if (h->addr & 0x8000) haltHoldHeldA15++;
         HaltHoldLastRec &L = haltHoldLast;
         L.hold = haltHolds; L.endIdx = scan; L.held = h->addr;
         L.heldCnt = h->cnt; L.total = total < 65535U ? total : 65535U;
@@ -3732,8 +3740,9 @@ void IFLASH_ATTR threadFunc(void *) {
             (unsigned)haltHoldRunOnLast.hold, (unsigned)haltHoldRunOnLast.n, haltHoldRunOnLast.haltAddr,
             haltHoldRunOnLast.heldAddr, haltHoldRunOnLast.firstWrite, (unsigned)haltHoldRunOnLast.us,
             haltHoldRunOnLast.readBefore);
-    LOG("HALT_HOLD: by the held address: %u holds ended flipped, %u recovered (an address one bit away, %u+ reads); the strict rule: %u\n",
-        (unsigned)haltHoldEndFlips, (unsigned)haltHoldRecovered, (unsigned)kHaltHoldFlipMin, (unsigned)haltHoldFlips);
+    LOG("HALT_HOLD: by the held address: %u holds ended flipped, %u recovered (an address one bit away, %u+ reads); the strict rule: %u; %u holds held at an A15=1 address (the whole hold's)\n",
+        (unsigned)haltHoldEndFlips, (unsigned)haltHoldRecovered, (unsigned)kHaltHoldFlipMin, (unsigned)haltHoldFlips,
+        (unsigned)haltHoldHeldA15);
     if (haltHoldLast.hold != 0) {
         const HaltHoldLastRec &L = haltHoldLast;
         static const char *const kCls[] = {"clean", "recovered", "ENDED FLIPPED"};
