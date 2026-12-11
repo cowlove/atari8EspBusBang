@@ -513,6 +513,14 @@ void mmuInit() {
         //l1Blocks[page2L1Block(pageNr(0xd1ff))].ctrl[(pageNr(0xd1ff) & pageInL1BlockMask) | PAGESEL_CPU | PAGESEL_WR] |= bus.halt_.mask;
         l1Blocks[page2L1Block(pageNr(0xd301))].ctrl[(pageNr(0xd301) & pageInL1BlockMask) | PAGESEL_CPU | PAGESEL_WR] |= bus.halt_.mask;
         //l1Blocks[page2L1Block(pageNr(0xd500))].ctrl[(pageNr(0xd500) & pageInL1BlockMask) | PAGESEL_CPU | PAGESEL_WR] |= bus.halt_.mask;
+#if defined(HALT_STRESS) && HALT_STRESS
+        // -DHALT_STRESS=1's stack-page halt, as mmuSetPortbHalt() sets it
+        // (AUTO_MEM's path). Without it a configuration without AUTO_MEM
+        // never halted a stack write while core 0 resumed each one as if
+        // it had (found 2026-12-11, csim: the lead-in suite under LEADIN64,
+        // the 6502 running on through its "held" reads).
+        l1Blocks[page2L1Block(pageNr(0x0100))].ctrl[(pageNr(0x0100) & pageInL1BlockMask) | PAGESEL_CPU | PAGESEL_WR] |= bus.halt_.mask;
+#endif
     }
 
     // Intialize register shadow write memory to the default hardware reset values

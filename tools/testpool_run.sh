@@ -58,6 +58,9 @@ FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=
 # LEADIN: the A15 lead-in suite (TODO.md; spiffs/stress.c -DSTRESS_LEADIN=1,
 # boot configuration LEADIN, main.cpp leadinHold()): ten lead-ins into a held
 # read at $90xx, each shot held 12 ms, mirrored at $10xx so a flip doesn't crash.
+# (v5: also the OS ROM, main's cartridge and PBI ROM, the held byte, ANTIC's
+# DMA off on a random half of boots; LEADIN or LEADIN64 at random per boot:
+# RAM the Atari's own or main's.)
 LEADIN="-DHALT_STRESS=1 -DHALT_LEADIN=1 -DEXIT_COREDUMP=0"
 LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=0"
 # 2026-12-11 (the user): do all 600XLs never flip and all 800XLs always?
@@ -76,7 +79,7 @@ case "${HW_TYPE}" in
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
 "1") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${LONG} -DA15_PULLUP=0 -DLA_TRIGGER=1 ;; #800XL; A15_PULLUP=0 baseline before an external pull-up on A15 (2026-12-11); analyzers here since 2026-12-11; LONG (FLIP before: 38 flips in 1,144 holds)
-"2") tools/boot.sh -sc  -p -t 600 -bc LEADIN -DBOARD_VERSION=2 ${SOAK} ${LEADIN} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; the lead-in suite since 2026-12-11 (FLIP before)
+"2") tools/boot.sh -sc  -p -t 600 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) -DBOARD_VERSION=2 ${SOAK} ${LEADIN} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; the lead-in suite since 2026-12-11 (FLIP before)
 "3") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${LONG} -DA15_PULLUP=2 ;;   # board v2; 600XL; LONG (FLIP before: 0 flips in 133k holds)
 "4") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${FLIP} ;;   # board v2; 600XL; FLIP since 2026-12-11 (800XL vs 600XL)
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE

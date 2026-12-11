@@ -1908,12 +1908,19 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
 // in this suite is then something else. Needs -DHALT_STRESS=1 (the stack
 // page halts). The mailbox (the 6502's side: stress.c, LD_*):
 //   +0 arm: 0x80 | pattern; core 0 clears it   +1 the suite's version
-//   (v4: pattern = page * 16 + lead-in, pages $90xx RAM and RAM under the
-//   OS at $C1xx/$E1xx/$F1xx; 60 a BRK, held at its vector fetch $FFFE in
-//   the OS ROM; 61 a POKEY timer IRQ through the OS's handler, held at
-//   $C031 after its PHA. 0x40 in the arm byte: target mode, for a held
-//   read inside the OS's code: hold the first halt whose held read is the
-//   expected address, pass the others, keep armed until then.)
+//   (v5: pattern = page * 10 + lead-in, pages $90xx RAM, RAM under the OS
+//   at $C1xx/$E1xx/$F1xx, and (page 4) the cartridge's ROM, which main
+//   serves; 60 a BRK, held at its vector fetch $FFFE in the OS ROM; 61 a
+//   POKEY timer IRQ through the OS's handler, held at $C031 after its PHA;
+//   page 5 (50-59): held-byte variants in the cartridge's ROM: STA $D301
+//   (50-54) and PHA (55-59), each held at a NOP, LDA abs, LDX abs,Y (as at
+//   $DA0A), LDA #, and RTS (STA) or PLA (PHA): the data bus during the hold (D7 is A15's
+//   neighbour on the 6502);
+//   62 main's own PBI ROM, RESTORE_REGS_AND_RETURN's PHA, held at $DA0A
+//   (FLIP's commonest flip: .2's 572 all there). 0x40 in the arm byte:
+//   target mode, for a held read inside code the stub calls: hold the first
+//   halt whose held read is the expected address, pass the others, keep
+//   armed until then.)
 //   +2/+3 the held address the stub expects    +4 result (core 0): 0 clean,
 //   1 flipped and recovered, 2 ended flipped, 3 a halt at the wrong page,
 //   4 the expected held address never read     +5/+6 onset us ($FFFF none)
@@ -1928,23 +1935,24 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
 #endif
 static constexpr uint16_t kLdBox = 0x06e0;
 static constexpr int kLdPatterns = 64, kLdBins = 26;   // 500 us bins; the last: none seen
-// The tallies, packed: page * 10 + lead-in for pages 0-3, then 60 and 61.
-static constexpr int kLdSlots = 42;
-static constexpr int ldSlot(unsigned id) { return id >= 60 ? 40 + (int)(id - 60) % 2 : (int)(id >> 4) * 10 + (int)(id & 15) % 10; }
+// The tallies, packed: page * 10 + lead-in for pages 0-4, then 60-62.
+static constexpr int kLdSlots = 63;
+static constexpr int ldSlot(unsigned id) { return id >= 60 ? 60 + (int)(id - 60) % 3 : (int)id; }
 static constexpr uint32_t kLdBinUs = 500;
 struct LeadinTally {
-    uint32_t shots, wrongHalt, notSeen, flipped, ended, onsetMin, onsetMax, onsetSum;
+    uint32_t shots, wrongHalt, notSeen, notHeld, flipped, ended, onsetMin, onsetMax, onsetSum;
     uint16_t held, otherBits;
     uint32_t bins[kLdBins];
 };
 DRAM_ATTR LeadinTally leadinTally[kLdSlots] = {};
 DRAM_ATTR uint32_t leadinShots = 0, leadinVersion = 0, leadinLaps = 0, leadinLastWrongHalt = 0, leadinPassed = 0;
+DRAM_ATTR uint32_t leadinDmaOff = 0, leadinDmaOn = 0;   // shots with ANTIC's DMA off (the 6502's per-boot choice) / on
 DRAM_ATTR static uint32_t leadinLogs = 0;
 DRAM_ATTR static const char kLdEnded[] = "ENDED FLIPPED", kLdRecov[] = "recovered";
 // Returns whether it took the shot (target mode passes other halts).
 static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t haltAddr) {
     volatile uint8_t *box = &atariRam[kLdBox];
-    const unsigned id = arm & (kLdPatterns - 1), k = id & 15;
+    const unsigned id = arm & (kLdPatterns - 1), k = id % 10;
     const uint16_t held = box[2] | box[3] << 8;
     const unsigned int start = bmonRdHead;
     const uint32_t t0 = XTHAL_GET_CCOUNT();
@@ -1966,10 +1974,13 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
     LeadinTally &T = leadinTally[ldSlot(id)];
     leadinShots++;
     leadinVersion = box[1];
+    if (box[12] & 1) leadinDmaOff++; else leadinDmaOn++;
     T.shots++;
     T.held = held;
-    // Lead-ins 0-3 write $D301; the rest, BRK and the IRQ, the stack page.
-    if ((haltAddr >> 8) != (id < 60 && k < 4 ? 0xd3 : 0x01)) {
+    // Lead-ins 0-3 write $D301; the rest, BRK, the IRQ and the PBI ROM's
+    // PHA, the stack page.
+    const bool d301 = id < 50 ? k < 4 : id < 55;
+    if ((haltAddr >> 8) != (d301 ? 0xd3 : 0x01)) {
         T.wrongHalt++;
         leadinLastWrongHalt = haltAddr;
         box[4] = 3;
@@ -2003,6 +2014,10 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
         loopNezDelay(240);   // ~1 us between passes (~2 reads)
     }
     T.otherBits |= other;
+    // Held at all? A held 6502's reads are about half the hold's (ANTIC's
+    // DMA the rest); one that ran on reads everything else (a configuration
+    // whose stack page didn't halt looked like clean holds, 2026-12-11).
+    if ((nHeld + nFlip) * 4 < scan - start) T.notHeld++;
     uint8_t result = 0;
     if (nHeld == 0) {
         T.notSeen++;
@@ -3916,10 +3931,18 @@ void IFLASH_ATTR threadFunc(void *) {
             "sta $d301", "sta $d301,x", "sta ($zp),y $d301", "sec; rol $d301",
             "sta $0100", "sta $0100,x", "sta ($zp),y $0100", "rol $0100",
             "pha", "jsr (operand held)"};
-        static const char *const kLdPages[4] = {"$90 RAM", "$C1 RAM, OS off", "$E1 RAM, OS off", "$F1 RAM, OS off"};
-        LOG("LEADIN: %u shots (suite version %u), holds of %u us, %u ring laps, %u halts passed in target mode\n",
+        static const char *const kLdPages[5] = {"$90 RAM", "$C1 RAM, OS off", "$E1 RAM, OS off", "$F1 RAM, OS off",
+                                                "cart ROM, main's"};
+        static const char *const kLdBytes[10] = {
+            "sta $d301; nop held", "sta $d301; lda abs held", "sta $d301; ldx abs,y held", "sta $d301; lda # held",
+            "sta $d301; rts held", "pha; nop held", "pha; lda abs held", "pha; ldx abs,y held", "pha; lda # held",
+            "pha; pla held"};
+        static const char *const kLdRom[3] = {"brk (vector fetch held, ROM)", "timer IRQ (OS handler, $C031 held)",
+                                              "PBI ROM PHA (main's, $DA0A held)"};
+        LOG("LEADIN: %u shots (suite version %u), holds of %u us, %u ring laps, %u halts passed in target mode;"
+            " ANTIC's DMA off for %u shots, on for %u\n",
             (unsigned)leadinShots, (unsigned)leadinVersion, (unsigned)HALT_LEADIN_US, (unsigned)leadinLaps,
-            (unsigned)leadinPassed);
+            (unsigned)leadinPassed, (unsigned)leadinDmaOff, (unsigned)leadinDmaOn);
         if (leadinShots == 0)
             LOG("LEADIN: NO SHOTS: the 6502 never armed one (not the lead-in cart? boot configuration LEADIN, "
                 "stress-leadin.car.gz from spiffs/stress.c -DSTRESS_LEADIN=1)\n");
@@ -3927,13 +3950,14 @@ void IFLASH_ATTR threadFunc(void *) {
             const LeadinTally &T = leadinTally[k];
             if (T.shots == 0) continue;
             char name[48];
-            if (k < 40) snprintf(name, sizeof name, "%s (%s)", kLdNames[k % 10], kLdPages[k / 10]);
-            else snprintf(name, sizeof name, "%s", k == 40 ? "brk (vector fetch held, ROM)" : "timer IRQ (OS handler, $C031 held)");
+            if (k < 50) snprintf(name, sizeof name, "%s (%s)", kLdNames[k % 10], kLdPages[k / 10]);
+            else if (k < 60) snprintf(name, sizeof name, "%s (cart)", kLdBytes[k - 50]);
+            else snprintf(name, sizeof name, "%s", kLdRom[k - 60]);
             LOG("LEADIN: %2d %-36s held $%04x: %u shots, %u flipped (%u ended flipped), onset us min %u mean %u max %u;"
-                " wrong halt %u, held address unseen %u, other one-bit neighbours $%04x\n",
+                " wrong halt %u, held address unseen %u, NOT HELD %u, other one-bit neighbours $%04x\n",
                 k, name, T.held, (unsigned)T.shots, (unsigned)T.flipped, (unsigned)T.ended,
                 (unsigned)T.onsetMin, T.flipped ? (unsigned)(T.onsetSum / T.flipped) : 0u, (unsigned)T.onsetMax,
-                (unsigned)T.wrongHalt, (unsigned)T.notSeen, T.otherBits);
+                (unsigned)T.wrongHalt, (unsigned)T.notSeen, (unsigned)T.notHeld, T.otherBits);
             if (T.flipped) {
                 char line[kLdBins * 7 + 1];
                 int n = 0;
