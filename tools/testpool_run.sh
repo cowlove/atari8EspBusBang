@@ -37,6 +37,13 @@ HOLD="-DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=64 -DHALT_HOLD_A15=0"
 # playfield DMA off on a random half of the boots (HALT_HOLD_DMA_OFF=2): do
 # ANTIC's DMA cycles during the hold take part? Short runs: a flip ends one.
 DMAOFF="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DHALT_HOLD_DMA_OFF=2"
+# Result (.8, 49 runs): flips with playfield DMA off too (11 in 1,293 holds,
+# 0.85%, vs 21 in 1,845, 1.14%; the held address's share of the hold's reads
+# 99% vs 70%: DMA really off). Playfield DMA isn't the cause; refresh remains.
+# 2026-12-11: .3 (600XL) reproduces the flips under the analog sampler (A15,
+# tools/ascope_esp32, looping on the analyzers' chain trigger) and the
+# analyzers (LA_TRIGGER), capture loops in screens la.3 / ascope.3.
+FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256"
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
@@ -51,11 +58,11 @@ case "${HW_TYPE}" in
 # again whatever the CONFIG or QUICK PICK pages chose since.
 "1") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ;; #800XL
 "2") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL
-"3") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
+"3") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${FLIP} -DLA_TRIGGER=1 ;;   # board v2; 600XL
 "4") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v2; 600XL
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
-"8") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${DMAOFF} -DLA_TRIGGER=1 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03)
+"8") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${HOLD} -DLA_TRIGGER=1 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03)
 "9") echo hardware validation slot, no attached Atari ;;  
 esac
