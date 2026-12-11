@@ -78,6 +78,6 @@ case "${HW_TYPE}" in
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
-"8") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${HOLD} -DLA_TRIGGER=1 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03)
+"8") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} -DLA_TRIGGER=1 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03); plain soak since 2026-12-11 (HOLD off)
 "9") echo hardware validation slot, no attached Atari ;;  
 esac
