@@ -85,6 +85,6 @@ case "${HW_TYPE}" in
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
-"8") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} -DLA_TRIGGER=1 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03); plain soak since 2026-12-11 (HOLD off)
+"8") tools/boot.sh -sc  -p -t 1200 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) ${SOAK} -DBOARD_VERSION=2 ${LEADIN} -DHALT_LEADIN_US=1000000 -DLA_TRIGGER=1 -DHALT_LEADIN_LA_MARK_US=3000 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03); analyzers: the lead-in suite with 1 s holds, each marked hold captured whole at ~90 kHz (screen la.8), for other address bits decaying, since 2026-12-11 ~20:00 UTC; before: plain soak
 "9") echo hardware validation slot, no attached Atari ;;  
 esac

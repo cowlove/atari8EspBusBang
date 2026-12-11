@@ -1985,6 +1985,13 @@ static constexpr uint8_t kLdCtrlNoMpd = 0x01, kLdCtrlNoExtSel = 0x02, kLdCtrlNoD
 #ifndef HALT_LEADIN_LA_SEC
 #define HALT_LEADIN_LA_SEC 10
 #endif
+// How long the mark lasts: 150 us at the analyzer's 100 MHz; at the low
+// rates a whole 1 s hold needs (~90 kHz, a sample every ~11 us) a refresh
+// cycle's 280 ns of PHI2-high is caught only now and then, so longer
+// (.8, 2026-12-11: 3000 us, ~400 refresh cycles).
+#ifndef HALT_LEADIN_LA_MARK_US
+#define HALT_LEADIN_LA_MARK_US 150
+#endif
 DRAM_ATTR static int leadinLaLastSec = -1000;
 DRAM_ATTR uint32_t leadinLaMarks = 0;
 #endif
@@ -2069,7 +2076,7 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
         const uint32_t now = XTHAL_GET_CCOUNT() - t0;
         const bool done = now >= 240U * HALT_LEADIN_US;
 #if defined(LA_TRIGGER) && LA_TRIGGER
-        if (laCtrl != nullptr && now >= 240U * 150U) {
+        if (laCtrl != nullptr && now >= 240U * HALT_LEADIN_LA_MARK_US) {
             *laCtrl = laWas;   // page $FF the Atari's again
             laCtrl = nullptr;
         }
