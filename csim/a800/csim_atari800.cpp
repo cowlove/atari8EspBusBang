@@ -171,13 +171,29 @@ static int csimHaltLine = -1;       // CSIM_HALT_LINE, read once
 static uint16_t csimLastHaltAddr = 0;   // the access that last asserted halt_
 static bool csimLastHaltRead = false;
 
+#if A8BB_HALT_DEDIC
+extern "C" int csim_dedic_halt_held(void);   // main/core1.cpp
+#endif
 static int csimTrackedCycle(uint16_t addr, bool read, uint8_t *data) {
 	const int took = csim_bus_cycle(addr, read, data);
+#if A8BB_HALT_DEDIC
+	// -DHALT_DEDIC=1: halt_ is core 1's channel 3 (pinDefs.h), not its
+	// GPIO_ENABLE1 bit: held through the next cycle when the channel is set
+	// and the next cycle's head won't clear it (core1.cpp's csim mirror).
+	const bool held = csim_dedic_halt_held() != 0;
+	if (held && !(csimEnable1 & bus.halt_.mask)) {
+		csimLastHaltAddr = addr;
+		csimLastHaltRead = read;
+	}
+	csimEnable1 = (csimEnable1 & ~GPIO_ENABLE1_W1TC_REG) | GPIO_ENABLE1_W1TS_REG;
+	csimEnable1 = held ? (csimEnable1 | bus.halt_.mask) : (csimEnable1 & ~bus.halt_.mask);
+#else
 	if ((GPIO_ENABLE1_W1TS_REG & bus.halt_.mask) && !(csimEnable1 & bus.halt_.mask)) {
 		csimLastHaltAddr = addr;
 		csimLastHaltRead = read;
 	}
 	csimEnable1 = (csimEnable1 & ~GPIO_ENABLE1_W1TC_REG) | GPIO_ENABLE1_W1TS_REG;
+#endif
 	return took;
 }
 

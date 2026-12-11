@@ -137,7 +137,12 @@ extern uint8_t cartBankLatch;   // core1.cpp: the D500_ADDR cart bank
 // breaking as code and data moved (moving ~10 KB of cold code out of IRAM
 // left it 1.5 KB short of the next bank in standalone builds).
 // tools/verify_core1_hot_data.py checks this after every build.
-static constexpr uint32_t kPinReleaseMaskInit = bus.irq_.mask | bus.data.mask | bus.halt_.mask;
+static constexpr uint32_t kPinReleaseMaskInit = bus.irq_.mask | bus.data.mask | bus.halt_.mask
+#if A8BB_HALT_DEDIC
+    // core 1's channel release takes extSel_ and mpd_ from it (pinDefs.h)
+    | bus.ctrlExtSel.mask | bus.ctrlMpd.mask
+#endif
+    ;
 struct MmuState {
     // The bus pins core 1 releases at the end of a cycle (core 0 sets and
     // clears the halt_ and irq_ bits in it). First, so core 1 reaches it at

@@ -7,6 +7,9 @@ cd `dirname $0`/..
 #   -u          make this run's timings the new baseline
 #   --noflash   build only (in build-bench/): no flash, no capture, no
 #               timing comparison, and no PORT needed
+# BENCH_DEFINES (environment): more -D options for this build, e.g.
+#   BENCH_DEFINES="-DHALT_DEDIC=1"; they're also in the timing file's name
+#   (its baseline is per name too: -u with the same defines).
 UPDATE_REF=false
 NO_FLASH=false
 while [ $# -gt 0 ]; do
@@ -50,7 +53,7 @@ mkdir -p "$BENCH_BUILD"
 ./tools/updateGitH.sh
 idf.py --ccache -B "$BENCH_BUILD" -DSDKCONFIG="$BENCH_SDKCONFIG" \
     -DSDKCONFIG_DEFAULTS="$PWD/sdkconfig;$PWD/sdkconfig.bench" \
-    "${PROFILE_ARGS[@]}" -DFAKE_CLOCK=1 -DRUN_SEC=${RUN_SEC} \
+    "${PROFILE_ARGS[@]}" -DFAKE_CLOCK=1 -DRUN_SEC=${RUN_SEC} -DHALT_DEDIC=0 ${BENCH_DEFINES:-} \
     $($NO_FLASH && echo build || echo "-p ${PORT} app flash")
 echo "$BENCH_SRC_SUM" > "$BENCH_BUILD/sdkconfig.src.md5"
 if $NO_FLASH; then
@@ -61,7 +64,8 @@ GIT="$(git describe --abbrev=6 --dirty --always)"
 BRANCH="$(git branch --show-current)"
 BRANCH_TAG="${BRANCH//\//_}"
 
-BASE=./out/timing${PROFILE_MODE}_${PROFILE_POINT}
+DEFTAG="$(echo ${BENCH_DEFINES:-} | tr -cd 'A-Za-z0-9_=' | tr '=' '-')"
+BASE=./out/timing${PROFILE_MODE}_${PROFILE_POINT}${DEFTAG:+_$DEFTAG}
 git diff HEAD > ${BASE}.git_diff
 GIT="$(git describe --abbrev=6 --dirty --always)"
 FNAME=${BASE}.${BRANCH_TAG}.${GIT}.$(md5sum ${BASE}.git_diff | cut -c 1-6)

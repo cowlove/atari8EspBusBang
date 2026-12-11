@@ -55,6 +55,11 @@ static_assert(bus.addrHi.bits == l1BlockBits && bus.addrLo.bits == 16 - l1BlockB
 // (head scheduling) and P3/P5 4 earlier, untested timing.
 #if A8BB_PINMAP_V2   // versions 2 and 3
 static constexpr int boardHeadNops = 1, boardRdDataNops = 3, boardWrSampleNops = 3;
+#elif A8BB_HALT_DEDIC
+// HALT_DEDIC's head (no constants: the OS select and R/W extracted, below)
+// is a cycle shorter on board v1: one delay cycle keeps P1-P6 where they
+// were tuned (static counts as master's).
+static constexpr int boardHeadNops = 1, boardRdDataNops = 0, boardWrSampleNops = 0;
 #else
 static constexpr int boardHeadNops = 0, boardRdDataNops = 0, boardWrSampleNops = 0;
 #endif
@@ -177,6 +182,15 @@ static inline __attribute__((always_inline)) uint32_t cartBankLatchUpdate(uint32
 // effect, ANTIC's DMA, and all bus timing.
 uint32_t GPIO_IN_REG, GPIO_IN1_REG, GPIO_OUT_REG, GPIO_OUT1_REG,
     GPIO_ENABLE_REG, GPIO_ENABLE1_REG, GPIO_ENABLE1_W1TS_REG, GPIO_ENABLE1_W1TC_REG;
+#if A8BB_HALT_DEDIC
+// The loop's chanRelease: the previous cycle's pinReleaseMask.
+static uint32_t csimChanRelease = kPinReleaseMaskInit;
+// halt_ as the pin will be through the next cycle's phi2 (csim_atari800.cpp's
+// tracking): channel 3 set, and not cleared by the next head's release.
+extern "C" int csim_dedic_halt_held(void) {
+    return (dedic_gpio_cpu_ll_read_out() & bus.halt_.mask) != 0 && (csimChanRelease & bus.halt_.mask) == 0;
+}
+#endif
 
 bool csim_bus_cycle(uint16_t busAddr, bool busRead, uint8_t *data) {
     // The bus for this access: the address and R/W lines (read at P1) and,
@@ -191,8 +205,13 @@ bool csim_bus_cycle(uint16_t busAddr, bool busRead, uint8_t *data) {
 
     // ---- one pass of iloop_pbi(), starting at the clock's falling edge ----
 
-    // Release last cycle's extSel_ and mpd_.
+    // Release last cycle's extSel_ and mpd_ (HALT_DEDIC: and halt_, if core
+    // 0 released it: last cycle's pinReleaseMask as the channels' mask).
+#if A8BB_HALT_DEDIC
+    dedic_gpio_cpu_ll_write_mask(csimChanRelease, 0);
+#else
     dedic_gpio_cpu_ll_write_mask(bus.ctrlExtSel.mask | bus.ctrlMpd.mask, 0);
+#endif
 
     // Head: map the ext bank ($4000) and the OS/PBI ROM ($C000) from the
     // PORTB and $D1FF values the last write cycles left, so a switch written
@@ -209,6 +228,9 @@ bool csim_bus_cycle(uint16_t busAddr, bool busRead, uint8_t *data) {
     // Release last cycle's data bus (and halt_/irq_ when core 0 has lifted
     // them): after the fall, and after P1 so the store doesn't delay it.
     REG_WRITE(GPIO_ENABLE1_W1TC_REG, mmuState.pinReleaseMask);
+#if A8BB_HALT_DEDIC
+    csimChanRelease = mmuState.pinReleaseMask;   // the next cycle's channel release
+#endif
 
     // Decode: the 16 KB block, and the page's entry in it (each page has
     // separate read and write entries).
@@ -408,6 +430,35 @@ void iloop_pbi() {
     // mmuState (an addmi), not an l32r of core1Hot+offset each cycle.
     Core1Hot *hot = &core1Hot;
     __asm__ ("" : "+r" (hot));
+#if A8BB_HALT_DEDIC
+    // The channels' release (pinDefs.h): the previous cycle's pinReleaseMask,
+    // loaded after P1 for the W1TC anyway, kept for the next head.
+    //
+    // HALT_DEDIC's register economies (2026-12-11). chanRelease is one more
+    // register live across the loop, and the loop had none spare: GCC
+    // spilled GPIO_IN's address to the stack (P1 became a stack load, then
+    // the GPIO read) and rematerialized a constant before P1 every cycle.
+    // So, each checked by the static counts matching master's
+    // (tools/core1_cycle_count.py) and by a loop dump with no stack access:
+    //  1. The release's value 0 is `hot`, the &core1Hot register the loop
+    //     holds anyway: ee.wr_mask_gpio_out uses only the value's low 8 bits
+    //     (the 8 channels), and Core1Hot is 256-aligned (static_assert
+    //     below), so they are 0. A register of its own for the 0 is what
+    //     spilled GPIO_IN's address.
+    //  2. The OS select's index takes $D1FF's device bit with extui and adds
+    //     it in doubled (addx2), not `& pbiDeviceNumMask`: no register for
+    //     the constant 2 (else a movi before P1, every cycle).
+    //  3. Board v1: R/W reaches the page index by extui and a shift, not a
+    //     shift and `& 64`: likewise no register for the 64.
+    //  4. Board v1: 2 and 3 left its head a cycle shorter than master's;
+    //     boardHeadNops gives it back, so P1-P6 stay where they were tuned.
+    // And the pinDefs.h ones: halt_'s ctrl bit doubles as channel 3, and
+    // pinReleaseMask doubles as the channels' release mask (extSel_'s and
+    // mpd_'s bits always in it).
+    static_assert(alignof(Core1Hot) >= 256, "the channel release uses &core1Hot's low byte as its 0");
+    uint32_t chanRelease = hot->mmu.pinReleaseMask;
+    __asm__ ("" : "+r" (chanRelease));
+#endif
 #define mmuState (hot->mmu)
     goto waitFall;
 cycleTop:
@@ -415,7 +466,13 @@ cycleTop:
         // One 6502 bus cycle, from the clock's falling edge.
         uint8_t data;
         uint8_t *ramAddr;
+#if A8BB_HALT_DEDIC
+        // Last cycle's extSel_/mpd_, and halt_ if core 0 released it then:
+        // one instruction, no APB access (pinDefs.h).
+        __asm__ volatile ("ee.wr_mask_gpio_out %0, %1" :: "r" (hot), "r" (chanRelease));
+#else
         extSelRelease();   // last cycle's extSel_/mpd_: one instruction, no APB access
+#endif
 
         PROFILE_LOOP_START();
 
@@ -431,7 +488,20 @@ cycleTop:
         const uint32_t portb = *portbShadow;
         uint32_t d1ff = *d1ffShadow;
         __asm__ ("" : "+r" (d1ff));   // else GCC ORs in bytes and zero-extends again
+#if A8BB_HALT_DEDIC
+        // The same index without the mask's constant: with chanRelease live
+        // across the loop GCC had no register left for it (a movi before P1
+        // every cycle; on board v1 GPIO_IN's address spilled to the stack).
+        // $D1FF's device bit is bit 1: extract it and add it in doubled.
+        static_assert(pbiDeviceNumMask == 0x2, "the OS select's device bit is $D1FF's bit 1");
+        uint32_t d1ffBit, portbBit;
+        __asm__ ("extui %0, %1, 1, 1" : "=r" (d1ffBit) : "r" (d1ff));
+        __asm__ ("extui %0, %1, 0, 1" : "=r" (portbBit) : "r" (portb));
+        uint32_t osSel;
+        __asm__ ("addx2 %0, %1, %2" : "=r" (osSel) : "r" (d1ffBit), "r" (portbBit));
+#else
         const uint32_t osSel = (portb & 0x1) | (d1ff & pbiDeviceNumMask);
+#endif
         // Load the remapped $4000 and $C000 blocks into registers; the decode
         // below picks them by index. Storing them into mmuState.l1Blocks[] here
         // and loading back from it after the address read stalled ~5 cycles
@@ -459,16 +529,31 @@ cycleTop:
         // 4 and 6 (the read and write releases) both mark it.
         PROFILE4();
         PROFILE6();
+#if A8BB_HALT_DEDIC
+        chanRelease = mmuState.pinReleaseMask;
+        REG_WRITE(gpioEnableClrReg, chanRelease);
+#else
         REG_WRITE(gpioEnableClrReg, mmuState.pinReleaseMask);
+#endif
         __asm__ volatile ("" ::: "memory");   // keep the decode loads after it
 
         const int l1BlockIndex = (r0 & bus.addrHi.mask) >> bus.addrHi.shift;
         int pageInL1Block;
         if constexpr (rwAbovePage)   // board v2: page in block and R/W, one extui
             pageInL1Block = (r0 >> pageSelShift) & (2 * PAGESEL_RD - 1);
+#if A8BB_HALT_DEDIC
+        else {                       // board v1: R/W shifted down to PAGESEL_RD
+            // R/W extracted and shifted into place, not shifted and masked
+            // with a constant: no register left for it with chanRelease live.
+            uint32_t rwBit;
+            __asm__ ("extui %0, %1, %2, 1" : "=r" (rwBit) : "r" (r0), "i" (bus.rw.shift));
+            pageInL1Block = ((r0 >> pageSelShift) & pageInL1BlockMask) | (rwBit << (pageBits - l1BlockBits));
+        }
+#else
         else                         // board v1: R/W shifted down to PAGESEL_RD
             pageInL1Block = ((r0 >> pageSelShift) & pageInL1BlockMask)
                   | ((r0 & bus.rw.mask) >> (bus.rw.shift - (pageBits - l1BlockBits)));
+#endif
 
         L1Block *block = mmuState.l1Blocks[l1BlockIndex];
         // Branchless (GCC emits beqi branches for the ternaries).

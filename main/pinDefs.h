@@ -203,6 +203,40 @@ static const int sidecarTxPin = 0, sidecarRxPin = 18;
 // leaves the rest. The word's other bits only reach channels routed to no
 // pin (halt_: 3, D0/D1: 6/7); bit 0 (channel 0, the profile pin) is
 // GPIO32's, never used.
+//
+// -DHALT_DEDIC=1 (2026-12-11, off by default): halt_ from core 1's dedicated
+// channel 3 too. halt_'s own GPIO_ENABLE1 bit (GPIO35: bit 3) already is
+// channel 3's position, so extSelAssert()'s write of a halting page's ctrl
+// word sets it at P2, with extSel_: RDY then falls ~100 ns before PHI2's
+// rise instead of 0-39 ns (the APB store's late edge, inside the NMOS
+// 6502's RDY setup time). The pad is routed to the channel, inverted, with
+// OEN_SEL=0: its output enable comes from the channel's signal, not from
+// its GPIO_ENABLE1 bit, which the ctrl words (W1TS) and pinReleaseMask
+// (W1TC) keep toggling and which then does nothing (as the pad's
+// GPIO_OUT1 bit). The release is core 1's too: each cycle's head writes
+// the previous cycle's pinReleaseMask to the channels as a mask with value
+// 0 (in place of extSelRelease()'s fixed clear of channels 1 and 2), so
+// pinReleaseMask carries extSel_'s and mpd_'s ctrl bits always (their W1TC
+// clears the enables of padless GPIO33/34: nothing) and halt_'s when core
+// 0 releases it. The rest of it reaches unrouted channels (irq_: 5, D0/D1:
+// 6/7) or none. Core 0 still never drives the pin while core 1 runs.
+// The bits doing double duty, all of them (static_asserts below):
+//  - ctrl word bits 1/2/3: GPIO33/34/35's ENABLE1 bits (written by W1TS)
+//    and channels 1/2/3, extSel_/mpd_/halt_ (written by ee.wr_mask_gpio_out);
+//    33 and 34 have no pads, 35 is halt_'s own pad but OEN_SEL=0 cuts its
+//    enable bit off.
+//  - pinReleaseMask: the W1TC mask (data, irq_) and the channels' release
+//    mask (bits 1-3), a cycle later; bits 5-7 reach unrouted channels.
+//  - &core1Hot's low byte as the release's 0 (core1.cpp, with the loop's
+//    other register economies).
+#if defined(HALT_DEDIC) && HALT_DEDIC
+#define A8BB_HALT_DEDIC 1
+static_assert(bus.halt_.shift == 3, "halt_'s ctrl bit must be dedicated channel 3");
+static_assert(((bus.data.mask | bus.irq_.mask) & (1 | bus.ctrlExtSel.mask | bus.ctrlMpd.mask | bus.halt_.mask)) == 0,
+              "pinReleaseMask's other bits would reach a routed channel");
+#else
+#define A8BB_HALT_DEDIC 0
+#endif
 static_assert(bus.ctrlExtSel.shift == 1 && bus.ctrlMpd.shift == 2,
               "extSel_'s and mpd_'s ctrl bits must be dedicated channels 1 and 2");
 static_assert(((bus.data.mask | bus.halt_.mask | bus.irq_.mask)

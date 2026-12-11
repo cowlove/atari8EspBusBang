@@ -4989,6 +4989,12 @@ void setup() {
     if (!(REG_READ(SYSTEM_CPU_PERI_CLK_EN_REG) & SYSTEM_CLK_EN_DEDICATED_GPIO))
         LOG("dedicated GPIO clock was off\n");
     REG_SET_BIT(SYSTEM_CPU_PERI_CLK_EN_REG, SYSTEM_CLK_EN_DEDICATED_GPIO);
+#if A8BB_HALT_DEDIC
+    // Reset it first: every channel 0, released (halt_'s channel 3 included,
+    // which master's loop sets and never clears), whatever an earlier boot
+    // (a CPU-0-only restart) left there.
+    REG_SET_BIT(SYSTEM_CPU_PERI_RST_EN_REG, SYSTEM_RST_EN_DEDICATED_GPIO);
+#endif
     REG_CLR_BIT(SYSTEM_CPU_PERI_RST_EN_REG, SYSTEM_RST_EN_DEDICATED_GPIO);
     esp_rom_gpio_connect_out_signal(bus.extSel.pin, CORE1_GPIO_OUT0_IDX + bus.ctrlExtSel.shift, true, false);
     REG_SET_BIT(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * bus.extSel.pin, GPIO_FUNC0_OEN_SEL);
@@ -5000,6 +5006,21 @@ void setup() {
            bus.ctrlExtSel.shift, bus.ctrlMpd.shift);
 
     pinOpenDrainIdle(bus.halt_.pin, bus.halt_.mask);   // no startup halt (above)
+#if A8BB_HALT_DEDIC && !defined(CSIM)
+    // -DHALT_DEDIC=1: halt_ from core 1's dedicated channel 3 (pinDefs.h),
+    // inverted (1 pulls RDY low), the pad still open drain. OEN_SEL stays 0:
+    // the pad's output enable is the channel signal's own, so halt_'s
+    // GPIO_ENABLE1 bit (set by halting ctrl words, cleared by pinReleaseMask
+    // every cycle) no longer reaches it. The channel is 0 (released, reset
+    // above) until core 1's first halting write. Undone by pinMode(INPUT)
+    // (core1StopForRestart(), the bus probe): IDF's output disable sets
+    // OEN_SEL and clears the enable bit.
+    REG_WRITE(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * bus.halt_.pin,
+              ((CORE1_GPIO_OUT0_IDX + bus.halt_.shift) << GPIO_FUNC0_OUT_SEL_S) | GPIO_FUNC0_OUT_INV_SEL);
+    for (const uint32_t t0 = XTHAL_GET_CCOUNT(); XTHAL_GET_CCOUNT() - t0 < 240U * 10U;) {}   // 10 us: the pad settles
+    LOG("halt_ on core 1 dedicated channel %d (HALT_DEDIC); the pad reads %s\n", bus.halt_.shift,
+        (REG_READ(GPIO_IN1_REG) & bus.halt_.mask) ? "high (released)" : "LOW");
+#endif
     //REG_WRITE(GPIO_ENABLE1_W1TC_REG, bus.halt_.mask);
     //digitalWrite(bus.halt_.pin, 0);
 
