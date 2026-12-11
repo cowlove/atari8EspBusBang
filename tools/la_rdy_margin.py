@@ -8,7 +8,7 @@ Each capture (tools/la_capture.py's CSV) then holds that hold's start: the
 halting write's RDY fall, which on .1 lands 0-39 ns before PHI2 rises. This
 pairs captures with marks, in order within each run (a capture's held address
 must match its mark's), and prints each pair's RDY margin (ns from RDY's fall
-to the next PHI2 rise) and outcome, then the margins of flipped and clean
+to the next PHI2 rise; negative: it fell just after the rise) and outcome, then the margins of flipped and clean
 holds side by side, per shot.
 
 Usage: la_rdy_margin.py SLOT_DIR [--since YYYYMMDD.HHMMSS]
@@ -45,6 +45,9 @@ def capture_hold(fn):
         if R[rises[i + 2] + 5]:
             continue
         margin = (rises[i] - k) * 10
+        if i > 0 and k - rises[i - 1] < 15:   # fell just after PHI2 rose: a negative margin
+            margin = (rises[i - 1] - k) * 10
+            i -= 1
         # the held read: the commonest address of the held cycles (ANTIC's
         # DMA takes some of them: its character fetches can come first)
         cnt = collections.Counter()
@@ -79,7 +82,7 @@ def main():
                           r'ctrl mode (\d+), dma (\d+)', l)
             if m:
                 marks.append(dict(n=int(m.group(1)), sec=int(m.group(2)), id=int(m.group(3)), held=int(m.group(4), 16),
-                                  result=int(m.group(5)), onset=int(m.group(6)), mode=int(m.group(7)), dma=int(m.group(8))))
+                                  result=int(m.group(5)), onset=int(m.group(6)), mode=int(m.group(7)), dmaoff=int(m.group(8))))
         if marks:
             runs.append((st, fn, marks))
     caps = sorted(c for c in glob.glob(os.path.join(a.slot, 'traces', 'la.*.csv')) if stamp(c) and stamp(c) >= since)
@@ -106,7 +109,7 @@ def main():
     for c, margin, mk in pairs:
         res = {0: 'clean', 1: 'recovered', 2: 'ENDED FLIPPED', 3: 'wrong halt', 4: 'unseen'}.get(mk['result'], '?')
         print(f"  {os.path.basename(c)}: RDY {margin:3d} ns before PHI2 rise; shot {mk['id']:2d} held ${mk['held']:04x} "
-              f"dma {mk['dma']} mode {mk['mode']}: {res}" + (f" at {mk['onset']} us" if mk['result'] in (1, 2) else ''))
+              f"dma {'off' if mk['dmaoff'] else 'on '} mode {mk['mode']}: {res}" + (f" at {mk['onset']} us" if mk['result'] in (1, 2) else ''))
     by = collections.defaultdict(lambda: ([], []))
     for c, margin, mk in pairs:
         by[mk['id']][0 if mk['result'] in (1, 2) else 1].append(margin)
