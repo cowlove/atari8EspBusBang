@@ -1689,6 +1689,30 @@ DRAM_ATTR uint32_t haltHoldDmaOff = 0, haltHoldDmaOffWrites = 0;
 #endif
 DRAM_ATTR uint32_t haltHoldReadSum = 0, haltHoldTopSum = 0;
 DRAM_ATTR uint32_t haltHoldLastFlip[6] = {};   // hold, held address, flipped address, reads before, counts
+// The flip rule above (the "strict" one) missed .1's flips (2026-12-11, the
+// analyzers): A15 sags over ~250 us late in the hold, the address dithers
+// between the two, and the flipped one lasts only the hold's last ~40 reads
+// (main, whose threshold differs from the analyzer's, saw fewer). So, from
+// the held address (decided from the first 64 reads), each hold is also
+// classed by the address one bit from it with the most reads, if it has
+// kHaltHoldFlipMin or more: "ended flipped" if its last read came after
+// the held address's last (the 6502 latched the wrong byte at the release:
+// a crash to expect), else "recovered" (a dip mid-hold). The last hold's
+// class and its end's read index stay for the exit report, which says how
+// many reads before the exit that hold ended: a BRK or a wedge a few
+// hundred reads after a hold that ended flipped is that flip; one long
+// after a clean hold is something else.
+static constexpr uint16_t kHaltHoldFlipMin = 4;
+DRAM_ATTR uint32_t haltHoldEndFlips = 0, haltHoldRecovered = 0;
+struct HaltHoldLastRec {
+    uint32_t hold, endIdx;          // haltHolds then; the read index at the hold's end (bmonRdHead's count)
+    uint16_t held, other;           // the held address; the one bit from it with the most reads (or 0)
+    uint16_t heldCnt, otherCnt, otherFirst, total;
+    uint8_t cls;                    // 0 clean, 1 recovered, 2 ended flipped
+};
+DRAM_ATTR HaltHoldLastRec haltHoldLast = {};
+DRAM_ATTR static uint32_t haltHoldFlipLogs = 0;
+DRAM_ATTR static const char kHaltHoldEnded[] = "ENDED FLIPPED", kHaltHoldRecov[] = "recovered";   // hot %s args: DRAM
 // A hold that saw writes: the halting write, the held address, the first
 // write's address and when it was seen (us into the hold), the last read
 // before it was seen, the writes in all. The first kHaltRunOnLogs logged
@@ -1764,12 +1788,31 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
                                              bmonHead - wrStart, haltHolds};
         if (haltHoldRunOn <= kHaltRunOnLogs) haltHoldRunOnPending = true;
     }
+    const uint32_t total = scan - start;
+    if (heldAddr != 0) {
+        const HaltHoldSlot *h = haltHoldFind(heldAddr, false);
+        const HaltHoldSlot *o = nullptr;
+        for (int k = 0; k < 16; k++) {
+            const HaltHoldSlot *c = haltHoldFind(heldAddr ^ (1U << k), false);
+            if (c != nullptr && c->cnt >= kHaltHoldFlipMin && (o == nullptr || c->cnt > o->cnt)) o = c;
+        }
+        HaltHoldLastRec &L = haltHoldLast;
+        L.hold = haltHolds; L.endIdx = scan; L.held = heldAddr;
+        L.heldCnt = h ? h->cnt : 0; L.total = total < 65535U ? total : 65535U;
+        L.other = o ? o->addr : 0; L.otherCnt = o ? o->cnt : 0; L.otherFirst = o ? o->first : 0;
+        L.cls = o == nullptr ? 0 : (h == nullptr || o->last > h->last) ? 2 : 1;
+        if (L.cls == 2) haltHoldEndFlips++;
+        else if (L.cls == 1) haltHoldRecovered++;
+        if (L.cls != 0 && ++haltHoldFlipLogs <= 8)
+            LOGHOT("HALT_HOLD: hold %u %s: held $%04x (%u reads) / $%04x (%u reads, from read %u to %u) of %u\n",
+                   (unsigned)L.hold, L.cls == 2 ? kHaltHoldEnded : kHaltHoldRecov, L.held, (unsigned)L.heldCnt,
+                   L.other, (unsigned)L.otherCnt, (unsigned)L.otherFirst, (unsigned)o->last, (unsigned)L.total);
+    }
     // A flip: the commonest address and another one bit apart (any of
     // A0-A15), each 64+ reads, together a quarter or more of the hold's
     // reads (ANTIC's blank-character fetches repeat one address a scanline,
     // the next row's one bit apart, but never that many), all of one's
     // before the first of the other.
-    const uint32_t total = scan - start;
     const HaltHoldSlot *top = haltHoldTop();
     haltHoldReadSum += total;
     if (top != nullptr) haltHoldTopSum += top->cnt;
@@ -3649,6 +3692,18 @@ void IFLASH_ATTR threadFunc(void *) {
             (unsigned)haltHoldRunOnLast.hold, (unsigned)haltHoldRunOnLast.n, haltHoldRunOnLast.haltAddr,
             haltHoldRunOnLast.heldAddr, haltHoldRunOnLast.firstWrite, (unsigned)haltHoldRunOnLast.us,
             haltHoldRunOnLast.readBefore);
+    LOG("HALT_HOLD: by the held address: %u holds ended flipped, %u recovered (an address one bit away, %u+ reads); the strict rule: %u\n",
+        (unsigned)haltHoldEndFlips, (unsigned)haltHoldRecovered, (unsigned)kHaltHoldFlipMin, (unsigned)haltHoldFlips);
+    if (haltHoldLast.hold != 0) {
+        const HaltHoldLastRec &L = haltHoldLast;
+        static const char *const kCls[] = {"clean", "recovered", "ENDED FLIPPED"};
+        // bmonRdHead stopped at the failure decision (core 1 frozen); the
+        // BRK trap's and the wedge's own read index when they fired.
+        const unsigned int exitIdx = wedgeFired ? wedgeRdHead : bmonRdHead;
+        LOG("HALT_HOLD_LAST: hold %u %s, held $%04x (%u reads) / $%04x (%u reads from read %u) of %u; ended %u reads before the exit\n",
+            (unsigned)L.hold, kCls[L.cls], L.held, (unsigned)L.heldCnt, L.other, (unsigned)L.otherCnt,
+            (unsigned)L.otherFirst, (unsigned)L.total, (unsigned)(exitIdx - L.endIdx));
+    }
     if (haltHoldFlips)
         LOG("HALT_HOLD: the last flip: hold %u, held $%04x -> $%04x after %u reads (%u + %u reads)\n",
             (unsigned)haltHoldLastFlip[0], (unsigned)haltHoldLastFlip[1], (unsigned)haltHoldLastFlip[2],
