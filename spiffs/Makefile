@@ -62,6 +62,7 @@ all: spiffs.bin
 
 $(ROM_BUILD): Makefile stress.c read.s cartridge.h atari_memory.h $(STRESS_CFLAGS_STAMP) | $(BUILD_DIR)
 	$(ATARIMAX_CC) $(STRESS_CFLAGS) stress.c read.s -Oz -Wl,--defsym=__cart_rom_size=128 -o $@
+	$(call check_banked_bit,$@)
 
 $(BUILD_DIR)/hello.rom: Makefile hello.c read.s cartridge.h atari_memory.h | $(BUILD_DIR)
 	$(HELLO_CC) hello.c read.s -Oz -o $@
@@ -75,8 +76,18 @@ simplemem.rom: $(SIMPLEMEM_BUILD)
 $(MEGACART_ROM_BUILD): Makefile stress.c read.s cartridge.h atari_memory.h $(STRESS_CFLAGS_STAMP) | $(BUILD_DIR)
 	$(MEGACART_CC) $(STRESS_CFLAGS) -DSTRESS_MEGACART=1 stress.c read.s -Oz -Wl,--defsym=__cart_rom_size=128 -o $@
 
+# AtariMax: llvm-mos sets V with BIT __set_v, a byte in bank 0 ($B387): from
+# code in banks 1-15 (all at $A000-$BFFF) that reads another bank's byte.
+# Fail the build on any BIT of $A000-$BFFF outside bank 0 (stress.c's
+# lead-in suite, 2026-12-11: a condition that was never true).
+define check_banked_bit
+	@if $(LLVM_MOS_BIN)/llvm-objdump -d --no-show-raw-insn $(1).elf | grep -E '^ *10[1-9a-f][ab][0-9a-f]{3}:' | grep -E 'bit[[:space:]]+\$$[ab][0-9a-f]{3}' ; then \
+		echo "$(1): BIT of the cartridge window outside bank 0 (__set_v is in bank 0): rewrite that condition" >&2; mv -f $(1) $(1).bad; exit 1; fi
+endef
+
 $(LEADIN_ROM_BUILD): Makefile stress.c read.s cartridge.h atari_memory.h | $(BUILD_DIR)
 	$(ATARIMAX_CC) -DSTRESS_LEADIN=1 stress.c read.s -Oz -Wl,--defsym=__cart_rom_size=128 -o $@
+	$(call check_banked_bit,$@)
 
 $(LEADIN_CART_BUILD): $(LEADIN_ROM_BUILD) ../tools/make_cart.py
 	python3 ../tools/make_cart.py $(LEADIN_ROM_BUILD) $@ --type 41 --enable-dos

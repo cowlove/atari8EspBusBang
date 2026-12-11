@@ -1632,7 +1632,7 @@ int mainNO() {
 #ifdef STRESS_MEGACART
 #error "STRESS_LEADIN: the AtariMax build only (MegaCart's cartridge covers $8000-$BFFF)"
 #endif
-#define LD_VERSION 2
+#define LD_VERSION 3
 #define LD_CODE CART_BANK(6)
 #define LD_RODATA __attribute__((section(".bank6.rodata")))
 #define LD_CALL(function) CART_CALL(6, (function))
@@ -1718,10 +1718,17 @@ LD_CODE static void ldShot(uint8_t k) {
 
 // One round: every pattern once; the RMW on PORTB only while it reads $FF.
 // Then the copies are checked against each other.
+// (A plain "k != 3 || portbFF" compiled to BIT __set_v, a byte in bank 0
+// at $B387: from bank 6 that reads bank 6's byte there, so pattern 3 never
+// ran (v1-v2). Tested as a byte instead; the Makefile rejects BIT $A000-
+// $BFFF in the cartridge's code.)
+static volatile uint8_t ldRmwOk;
 LD_CODE void ldRound(void) {
-    const uint8_t portbFF = *(volatile uint8_t *)0xd301 == 0xff;
-    for (uint8_t k = 0; k < LD_PATTERNS; k++)
-        if (k != 3 || portbFF) ldShot(k);
+    ldRmwOk = *(volatile uint8_t *)0xd301;
+    for (uint8_t k = 0; k < LD_PATTERNS; k++) {
+        if (k == 3 && ldRmwOk != 0xff) continue;
+        ldShot(k);
+    }
     volatile uint8_t *a = (volatile uint8_t *)LD_STUBS, *b = (volatile uint8_t *)LD_MIRROR;
     for (uint16_t i = 0; i < 256; i++)
         if (a[i] != b[i]) { ldMirrorBad++; b[i] = a[i]; }
