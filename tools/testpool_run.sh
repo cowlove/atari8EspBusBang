@@ -32,6 +32,11 @@ HSTRESS="-DHALT_STRESS=1"
 # Evening: the detector watches all of A0-A15 now; hold SDX's PORTB halts
 # at $0C9x (A11/A10/A7 set: the old post-PORTB-write failures?), every 64th.
 HOLD="-DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=64 -DHALT_HOLD_A15=0"
+# 2026-12-11: the A15 flips came only with HALT_STRESS (holds after stack
+# writes: mid-instruction), ~1 per 40 s run (2026-12-07). Reproduce them, with
+# playfield DMA off on a random half of the boots (HALT_HOLD_DMA_OFF=2): do
+# ANTIC's DMA cycles during the hold take part? Short runs: a flip ends one.
+DMAOFF="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DHALT_HOLD_DMA_OFF=2"
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
@@ -51,6 +56,6 @@ case "${HW_TYPE}" in
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
-"8") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${HOLD} -DLA_TRIGGER=1 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03)
+"8") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${DMAOFF} -DLA_TRIGGER=1 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03)
 "9") echo hardware validation slot, no attached Atari ;;  
 esac

@@ -43,6 +43,7 @@
 #include "heap_memory_layout.h"   // SOC_RESERVE_MEMORY_REGION
 #include "esp_heap_caps_init.h"   // heap_caps_add_region
 #include "esp_system.h"   // esp_reset_reason(), for ROM_BOOT_PROBE=2
+#include "esp_random.h"   // esp_random(): HALT_HOLD_DMA_OFF=2
 #include "esp_memory_utils.h"   // esp_ptr_internal(), for structLogs
 #endif
 #include "esp_partition.h"
@@ -1674,6 +1675,19 @@ static IRAM_ATTR inline HaltHoldSlot *haltHoldTop() {
 DRAM_ATTR uint32_t haltHolds = 0, haltHoldFlips = 0, haltHoldLaps = 0, haltHoldSkips = 0, haltHoldRunOn = 0;
 DRAM_ATTR uint32_t haltHoldByNibble[17] = {};   // held address's top hex digit; [16] none found
 DRAM_ATTR static uint32_t haltHoldCountdown = HALT_HOLD_EVERY;
+// -DHALT_HOLD_DMA_OFF=1|2 (2026-12-11): playfield DMA off, to see whether
+// ANTIC's DMA cycles during a hold take part in the A15 flips (they came
+// only from holds after stack writes, mid-instruction: docs/DIAGNOSTICS.md).
+// From 5 s on, core 0 writes 0 to SDMCTL ($022F, main's page 2 with
+// AUTO_MIN_BASE_RAM=2K) whenever it isn't; the OS's VBI copies it to DMACTL.
+// Refresh DMA (9 cycles a line) can't be turned off. =2: each boot picks
+// on or off at random (logged), an interleaved A/B on one build. The hold
+// reads' totals (all, and the held address's) show the difference: with
+// DMA off the held 6502's share of a hold's reads rises.
+#if defined(HALT_HOLD_DMA_OFF) && HALT_HOLD_DMA_OFF
+DRAM_ATTR uint32_t haltHoldDmaOff = 0, haltHoldDmaOffWrites = 0;
+#endif
+DRAM_ATTR uint32_t haltHoldReadSum = 0, haltHoldTopSum = 0;
 DRAM_ATTR uint32_t haltHoldLastFlip[6] = {};   // hold, held address, flipped address, reads before, counts
 // A hold that saw writes: the halting write, the held address, the first
 // write's address and when it was seen (us into the hold), the last read
@@ -1757,6 +1771,8 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
     // before the first of the other.
     const uint32_t total = scan - start;
     const HaltHoldSlot *top = haltHoldTop();
+    haltHoldReadSum += total;
+    if (top != nullptr) haltHoldTopSum += top->cnt;
     if (top == nullptr || top->cnt < 64)
         return;
     for (int k = 0; k < 16; k++) {
@@ -2668,6 +2684,12 @@ static inline __attribute__((always_inline)) IRAM_ATTR bool core0_utilityTasks()
     EVERYN_TICKS(240 * 1000010) { // XXSECOND
         CORE0_PHASE(PH_SEC, 0);
         elapsedSec++;
+#if defined(HALT_HOLD_US) && HALT_HOLD_US > 0 && defined(HALT_HOLD_DMA_OFF) && HALT_HOLD_DMA_OFF
+        if (haltHoldDmaOff && elapsedSec >= 5 && atariRam[0x022f] != 0) {
+            atariRam[0x022f] = 0;   // SDMCTL
+            haltHoldDmaOffWrites++;
+        }
+#endif
 #if defined(RESET_AFTER) && RESET_AFTER > 0
         if (resetAfterArmed && elapsedSec == RESET_AFTER) {
             resetAfterArmed = false;
@@ -3609,6 +3631,11 @@ void IFLASH_ATTR threadFunc(void *) {
         (unsigned)haltHolds, (unsigned)HALT_HOLD_US, (unsigned)HALT_HOLD_EVERY, (unsigned)HALT_HOLD_AFTER,
         (unsigned)haltHoldFlips, (unsigned)haltHoldLaps);
     LOG("HALT_HOLD: %u holds saw writes (6502 not held: expected 0 but in csim)\n", (unsigned)haltHoldRunOn);
+    LOG("HALT_HOLD: reads in holds %u, at the held address %u (%u%%)\n", (unsigned)haltHoldReadSum,
+        (unsigned)haltHoldTopSum, haltHoldReadSum ? (unsigned)(100ULL * haltHoldTopSum / haltHoldReadSum) : 0u);
+#if defined(HALT_HOLD_DMA_OFF) && HALT_HOLD_DMA_OFF
+    LOG("HALT_HOLD: DMA_OFF %u (SDMCTL zeroed %u times)\n", (unsigned)haltHoldDmaOff, (unsigned)haltHoldDmaOffWrites);
+#endif
     LOG("HALT_HOLD: A15-only %d, %u skipped; held addresses by top digit 0-F, none:"
         " %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n", HALT_HOLD_A15, (unsigned)haltHoldSkips,
         (unsigned)haltHoldByNibble[0], (unsigned)haltHoldByNibble[1], (unsigned)haltHoldByNibble[2],
@@ -4385,6 +4412,10 @@ void setup() {
     // (tools/power_on_when_up.sh), which otherwise comes after the sled has
     // waited for a 6502 still off and timed out.
     LOG("boot config: %s\n", bootConfigSummary.c_str());
+#if defined(HALT_HOLD_US) && HALT_HOLD_US > 0 && defined(HALT_HOLD_DMA_OFF) && HALT_HOLD_DMA_OFF
+    haltHoldDmaOff = HALT_HOLD_DMA_OFF == 2 ? (esp_random() & 1) : 1;
+    LOG("HALT_HOLD: DMA_OFF %u this boot (knob %d)\n", (unsigned)haltHoldDmaOff, (int)HALT_HOLD_DMA_OFF);
+#endif
     LOG("BOOT COMPLETE\n");
     sidecarSystemFlags(static_cast<uint32_t>(SidecarSystemFlag::BootComplete), 0);
     if (config.haltAvailable == false) {
