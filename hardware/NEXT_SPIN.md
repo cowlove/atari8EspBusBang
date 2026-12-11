@@ -177,7 +177,9 @@ The header approach is new; prove these before spinning.
   - **IO3–RESET (a machine with the RESET mod):** the real reset, as R22 gives today.
   - **No jumper:** a stock XE. **Never IO3–RDY on an unmodded XE:** its header pin 36 is ANTIC's buffered HALT output (silkscreen).
   - One jumper, one use: RESET and RDY are never tied together.
-- **No diode** (the user, 2026-12-11): the firmware keeps IO3 open drain (pull low only), as it does R22's and main's R1 drive today. A diode would only have guarded against a firmware bug driving IO3 high into ANTIC's RDY or the 74LS14's input. **A series resistor in place of R22's 0 Ω** (~100-220 Ω) limits such a fight to a few tens of mA at no cost in the low level (RDY's pull-up is kilohms: still well under 0.8 V). Value to check against the XL's RDY pull-up.
+- **No diode** (the user, 2026-12-11): the firmware keeps IO3 open drain (pull low only), as it does main's RESET drive (R1); main and the Sidecar both drive RDY open drain, and we trust the firmware not to fight.
+- **A protection resistor in series, replacing R22's 0 Ω** (decided, the user, 2026-12-11): **~220 Ω**. It protects against the drive being enabled on the wrong machine: IO3 pulling low against a stock machine's RESET (the 74LS14's totem-pole output) or a stock XE's pin 36 (ANTIC's HALT output) is then ~23 mA from 5 V, which neither side minds. It costs nothing in the low level: RDY's pull-up is kilohms (with 4.7 kΩ, ~0.3 V at the pin, well under 0.8 V); confirm against the XL's actual RDY pull-up.
+- **Main's RESET drive** (GPIO19 = USB D−, through R1 to RESET) stays jumper-configured, now at main's USB breakout header (its D− pin jumpered to the `RESET_DRV` pin beside it; J3 goes). **R1 gets the same ~220 Ω**: its value is unset in the schematics (a bare `R`), and the same wrong-machine fight applies.
 - **The assert's timing:** the Sidecar's assert is asynchronous to PHI2; the Sidecar sees PHI2 (IO4), so its firmware can time the assert as main does if the phase matters.
 
 ### Supply monitoring
