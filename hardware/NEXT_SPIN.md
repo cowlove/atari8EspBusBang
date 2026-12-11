@@ -66,7 +66,7 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 ### The analyzer interposer
 - **Mechanics: the two analyzer boards inline, chained end to end** (the user, 2026-12-11). Orient the two analyzer headers so the boards sit in a line, end to end, so the 3-pin daisy-chain connectors on the analyzer boards' end edges meet directly, as the analyzer's design intends (no jumper wires between them). The header spacing comes from the user's caliper measurements of the V2 boards (pending: header-to-header pitch along the line, and where each board's chain connector sits relative to its input header).
 - **The digital channel map:** `docs/LOGIC_ANALYZER.md`, "Proposed channel map". Board A carries A0-A15 on its trigger channels. Board B carries the control lines and `MAIN_TRIG` in its fast-trigger group, plus D0-D7. Both boards carry PHI2, RW, RDY, EXTSEL, REFRESH and IRQ.
-- **An analog header for the analog sampler** (`tools/ascope_esp32/`: a classic ESP32, a D1 Mini clone; not the Pico 2 version in `tools/ascope/`).
+- **An analog header for the analog sampler** (`tools/ascope_esp32/`: a classic ESP32, a D1 Mini clone; not the Pico 2 version in `tools/ascope/`). **Raw signals only on the interposer** (the user, 2026-12-11): the sampler is disconnected most of the time, so the interposer carries no dividers or capacitors, just the bus lines to the header, and nothing loads the bus when the sampler is off. The dividers live on the sampler's own carrier board (below).
   - The classic ESP32's ADC1 runs continuously through I2S DMA at up to 2 MS/s, shared round-robin over the channels in use. The S3's ADC tops out at 83 kS/s, which is why it's a classic ESP32.
   - It has 6 ADC1 inputs: GPIO36, 39, 32, 33, 34, 35. Rate per channel: 2 MS/s with one channel (500 ns a sample, about one bus cycle), 1 MS/s with two, ~333 kS/s with all six.
   - Status: built and run once on a24's board with a software trigger (77,824 samples at 2 MS/s, 2026-12-08). Nothing wired yet.
@@ -86,7 +86,8 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 | 5 | RESET | The power-on reset ramp; on a modded Atari, the shared reset line |
 | 6 | jumper: MPD or D7 | MPD (GPIO46) and D7 (GPIO45) are the other two strap pins on the bus, worth the same look as D5 during main's reset |
 
-- **A15's divider loads the line it measures.** 130 kΩ to ground on the held 6502's A15, the very node that decays. A 10 kΩ pull-up on A15 (to 5 V, 2026-12-11) changed nothing, so a weaker pull-down probably doesn't either, but check: compare the suite's onsets with the divider fitted and not (a jumper or a DNP link in series), or use ~10x higher values for A15 (1.3 MΩ, with the capacitor sized for the resulting RC).
+- **The sampler carrier board** (new, the user, 2026-12-11; not yet designed): super-simple, female headers for the D1 Mini ESP32 and the dividers with their ADC-pin capacitors (below); a cable or header to the interposer's analog header. Put each divider's top resistor right at the carrier's input connector, so the cable is the only stub on the bus line, and keep the cable short.
+- **A15's divider loads the line it measures** (only while the sampler is connected). 130 kΩ to ground on the held 6502's A15, the very node that decays. A 10 kΩ pull-up on A15 (to 5 V, 2026-12-11) changed nothing, so a weaker pull-down probably doesn't either, but check: compare the suite's onsets with the divider fitted and not (a jumper or a DNP link in series), or use ~10x higher values for A15 (1.3 MΩ, with the capacitor sized for the resulting RC).
 - **Dividers only, no followers** (the user, 2026-12-09). The sampler is for gradual changes over tens of microseconds and more (drain-down, sag, ramps). Fast analog edges get a real scope.
   - **Scale 5 V to ~2.4 V.** The classic ESP32's ADC is nonlinear above ~2.45 V even at its widest attenuation, and its pins aren't 5 V tolerant. Use a ratio of ~0.47:
     - bus lines: 68 kΩ over 62 kΩ (130 kΩ load on the line; 5.0 V → 2.38 V, 5.25 V → 2.50 V);
@@ -96,7 +97,7 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
     - bus lines: ~32 kΩ × 220 pF ≈ 7 us;
     - the 5 V rail: ~3.2 kΩ × 1 nF ≈ 3 us.
   - Fewer channels in a capture means less switching and cleaner readings.
-  - No 3V3 needed from the sampler: the header carries the divided signals, the triggers and GND.
+  - No 3V3 needed from the interposer: its header carries the raw signals, the triggers and GND; the carrier divides them.
 
 ## 1. Vet on the boards that are coming
 
