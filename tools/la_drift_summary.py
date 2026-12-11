@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Per-address-bit drift across a slot's long-hold analyzer captures
+(2026-12-11), from tools/la_hold_drift.py's analysis of each: how many holds
+each bit drifted in, its onsets (min / median / max), and the same split by
+held-address class. A bit's onset is its first window with half or more of
+the held 6502's samples flipped.
+
+Usage: la_drift_summary.py SLOT_DIR|CAPTURE.csv... [--since YYYYMMDD.HHMMSS]
+                           [--freq HZ] [--win-ms MS] [--trigger-row N] [--holds]
+  SLOT_DIR: a test-pool checkout (its traces/la.*.csv)
+  --holds: one line per hold too (held address, length, onsets)"""
+import argparse, collections, glob, os, re, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import la_hold_drift  # noqa: E402
+
+
+def held_class(a):
+    if a == 0xda0a:
+        return '$DA0A (PBI ROM, MPD)'
+    if 0xa000 <= a < 0xc000:
+        return 'cartridge'
+    if 0xd600 <= a < 0xd800:
+        return '$D6-$D7xx'
+    if a >= 0xc000:
+        return 'OS ROM / high'
+    return 'RAM'
+
+
+def stats(v):
+    v = sorted(v)
+    return f'min {v[0]:7.1f} median {v[len(v) // 2]:7.1f} max {v[-1]:7.1f} ms'
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('paths', nargs='+')
+    ap.add_argument('--since', default='00000000.000000')
+    ap.add_argument('--freq', type=float, default=90000)
+    ap.add_argument('--win-ms', type=float, default=2)
+    ap.add_argument('--trigger-row', type=int, default=2000)
+    ap.add_argument('--holds', action='store_true')
+    a = ap.parse_args()
+    files = []
+    for p in a.paths:
+        files += sorted(glob.glob(os.path.join(p, 'traces', 'la.*.csv'))) if os.path.isdir(p) else [p]
+    files = [f for f in files if (re.search(r'(\d{8}\.\d{6})', os.path.basename(f)) or [None, '9'])[1] >= a.since]
+    bits = collections.defaultdict(list)
+    cls_bits = collections.defaultdict(lambda: collections.defaultdict(list))
+    cls_n = collections.Counter()
+    lengths, skipped = [], 0
+    for f in files:
+        try:
+            r = la_hold_drift.analyze(f, a.trigger_row, a.freq, a.win_ms)
+        except (la_hold_drift.NoHold, KeyError, ValueError, IndexError):
+            skipped += 1
+            continue
+        c = held_class(r['held'])
+        cls_n[c] += 1
+        lengths.append(r['hold_ms'])
+        for b, ms in r['onsets'].items():
+            bits[b].append(ms)
+            cls_bits[c][b].append(ms)
+        if a.holds:
+            o = r['onsets']
+            print(f"{os.path.basename(f)}: ${r['held']:04x} {r['hold_ms']:7.1f} ms | "
+                  + (', '.join(f'A{b} {o[b]:.1f}' for b in sorted(o, key=o.get)) or 'no drift'))
+    n = sum(cls_n.values())
+    if n == 0:
+        sys.exit(f'no holds in {len(files)} captures ({skipped} without one)')
+    print(f'{n} holds ({skipped} captures without one), {stats(lengths).replace(" ms", "")} ms long; '
+          f'by held address: ' + ', '.join(f'{k} {v}' for k, v in cls_n.most_common()))
+    print('per bit (all holds):')
+    for b in sorted(bits, key=lambda b: (-len(bits[b]), b)):
+        print(f'  A{b:<2} drifted in {len(bits[b]):4} of {n} holds ({100 * len(bits[b]) // n:3d}%); onset {stats(bits[b])}')
+    for c, cb in sorted(cls_bits.items(), key=lambda kv: -cls_n[kv[0]]):
+        print(f'{c} ({cls_n[c]} holds):')
+        for b in sorted(cb, key=lambda b: (-len(cb[b]), b)):
+            if len(cb[b]) * 20 >= cls_n[c]:   # 5% of the class's holds or more
+                print(f'  A{b:<2} {len(cb[b]):4} ({100 * len(cb[b]) // cls_n[c]:3d}%); onset {stats(cb[b])}')
+
+
+if __name__ == '__main__':
+    main()
