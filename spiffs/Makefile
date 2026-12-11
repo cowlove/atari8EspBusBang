@@ -17,6 +17,10 @@ HELLO_EXE_BUILD := $(BUILD_DIR)/hello.exe
 SIMPLEMEM_BUILD := $(BUILD_DIR)/simplemem.rom
 MEGACART_ROM_BUILD := $(BUILD_DIR)/stress-megacart.rom
 MEGACART_CART_BUILD := $(BUILD_DIR)/stress-megacart.car
+# The A15 lead-in suite (stress.c -DSTRESS_LEADIN=1; main -DHALT_LEADIN=1,
+# boot configuration LEADIN): its own cartridge, so it never shadows stress.
+LEADIN_ROM_BUILD := $(BUILD_DIR)/stress-leadin.rom
+LEADIN_CART_BUILD := $(BUILD_DIR)/stress-leadin.car
 CMPHALT_EXE := $(BUILD_DIR)/cmphalt.EXE
 # The spiffs partition size, from ../partitions.csv (spiffs.bin depends on it).
 IMAGE_SIZE := $(shell ../tools/partinfo.sh spiffs size)
@@ -71,6 +75,16 @@ simplemem.rom: $(SIMPLEMEM_BUILD)
 $(MEGACART_ROM_BUILD): Makefile stress.c read.s cartridge.h atari_memory.h $(STRESS_CFLAGS_STAMP) | $(BUILD_DIR)
 	$(MEGACART_CC) $(STRESS_CFLAGS) -DSTRESS_MEGACART=1 stress.c read.s -Oz -Wl,--defsym=__cart_rom_size=128 -o $@
 
+$(LEADIN_ROM_BUILD): Makefile stress.c read.s cartridge.h atari_memory.h | $(BUILD_DIR)
+	$(ATARIMAX_CC) -DSTRESS_LEADIN=1 stress.c read.s -Oz -Wl,--defsym=__cart_rom_size=128 -o $@
+
+$(LEADIN_CART_BUILD): $(LEADIN_ROM_BUILD) ../tools/make_cart.py
+	python3 ../tools/make_cart.py $(LEADIN_ROM_BUILD) $@ --type 41 --enable-dos
+
+stress-leadin.car.gz: $(LEADIN_CART_BUILD) Makefile
+	gzip -n -c $< > $@.tmp
+	mv $@.tmp $@
+
 $(CART_BUILD): $(ROM_BUILD) ../tools/make_cart.py
 	python3 ../tools/make_cart.py $(ROM_BUILD) $@ --type 41 --enable-dos
 
@@ -104,7 +118,7 @@ llvm_d1.atr.gz: $(HELLO_EXE_BUILD) ../tools/prepare_spiffs_disk.sh
 $(BUILD_DIR):
 	mkdir -p $@
 
-spiffs.bin: hello.rom.gz simplemem.rom Makefile ../partitions.csv stress.car.gz stress-megacart.car.gz d1.atr.gz d2.atr.gz llvm_d1.atr.gz $(IMAGE_FILES) $(CONFIG_FILE) $(BOOT_CONFIG_FILES)
+spiffs.bin: hello.rom.gz simplemem.rom Makefile ../partitions.csv stress.car.gz stress-megacart.car.gz stress-leadin.car.gz d1.atr.gz d2.atr.gz llvm_d1.atr.gz $(IMAGE_FILES) $(CONFIG_FILE) $(BOOT_CONFIG_FILES)
 	@set -eu; \
 	stage="$$(mktemp -d ./.spiffs-stage.XXXXXX)"; \
 	trap 'rm -rf "$$stage"' EXIT; \

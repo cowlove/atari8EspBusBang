@@ -1609,10 +1609,149 @@ int mainNO() {
 }
 #endif
 
+
+#if defined(STRESS_LEADIN) && STRESS_LEADIN
+// -DSTRESS_LEADIN=1 (stress-leadin.car.gz, boot configuration LEADIN; main
+// built -DHALT_STRESS=1 -DHALT_LEADIN=1, main.cpp leadinHold()): the lead-in
+// suite for the A15 flip (TODO.md, "A held 6502 loses A15"). Instead of the
+// stress rounds, stubs at $9000 in RAM, one per lead-in into a halt, run
+// round-robin, each held by main for HALT_LEADIN_US. Each stub writes
+// 0x80 | its number to the mailbox at $06E0 just before its halting write;
+// main holds only those halts. The held read is the next byte after the
+// stub's lead-in (an RTS, PLA, or JSR's operand), always at $90xx, A15=1;
+// the stubs are copied to $1000 too ($90xx ^ $8000), so a read that lost A15
+// latches the same byte and the 6502 carries on. Interrupts are off from
+// before the arming to after the hold (SEI, NMIEN 0): an interrupt's pushes
+// would halt on the stack page and take the shot. The patterns (main's
+// kLdNames; 0-3 halt on $D301, 4-9 on the stack page):
+//   0 STA $D301        1 STA $D301,X     2 STA ($CB),Y = $D301
+//   3 SEC; ROL $D301 (PORTB $FF only: an identity write)
+//   4 STA $0100        5 STA $0100,X     6 STA ($CD),Y = $0100
+//   7 ROL $0100        8 PHA (then PLA)  9 JSR (the operand fetch held)
+// $D301 patterns write PORTB's current value back.
+#ifdef STRESS_MEGACART
+#error "STRESS_LEADIN: the AtariMax build only (MegaCart's cartridge covers $8000-$BFFF)"
+#endif
+#define LD_VERSION 1
+#define LD_CODE CART_BANK(6)
+#define LD_RODATA __attribute__((section(".bank6.rodata")))
+#define LD_CALL(function) CART_CALL(6, (function))
+#define LD_STUBS 0x9000
+#define LD_MIRROR 0x1000
+#define LD_PATTERNS 10
+#define LD_STUB(k) (LD_STUBS + 0x10 + 0x10 * (k))
+static volatile uint8_t * const ldBox = (volatile uint8_t *)0x06e0;
+#define LD_ARM 0
+#define LD_VER 1
+#define LD_HELD 2
+#define LD_RESULT 4
+#define LD_ONSET 5
+#define LD_PORTB 7
+#define LD_JMP 8
+// Each stub: LDA #$80|k; STA $06E0 (arm); LDA $06E7 (PORTB's value); the
+// lead-in; the held byte. $9000: JMP ($06E8), the dispatcher.
+#define LD_PRE(k) 0xa9, 0x80 | (k), 0x8d, 0xe0, 0x06, 0xad, 0xe7, 0x06
+LD_RODATA static const uint8_t ldStubBytes[LD_PATTERNS][16] = {
+    {LD_PRE(0), 0x8d, 0x01, 0xd3, 0x60},          // sta $d301; rts
+    {LD_PRE(1), 0x9d, 0x01, 0xd3, 0x60},          // sta $d301,x; rts
+    {LD_PRE(2), 0x91, 0xcb, 0x60},                // sta ($cb),y; rts
+    {LD_PRE(3), 0x2e, 0x01, 0xd3, 0x60},          // rol $d301; rts (C set)
+    {LD_PRE(4), 0x8d, 0x00, 0x01, 0x60},          // sta $0100; rts
+    {LD_PRE(5), 0x9d, 0x00, 0x01, 0x60},          // sta $0100,x; rts
+    {LD_PRE(6), 0x91, 0xcd, 0x60},                // sta ($cd),y; rts
+    {LD_PRE(7), 0x2e, 0x00, 0x01, 0x60},          // rol $0100; rts
+    {LD_PRE(8), 0x48, 0x68, 0x60},                // pha; pla; rts
+    {LD_PRE(9), 0x20, 0xac, 0x90, 0x60, 0x60},    // jsr $90ac (its rts); rts
+};
+// The held byte's offset in each stub.
+LD_RODATA static const uint8_t ldHeldOfs[LD_PATTERNS] = {11, 11, 10, 11, 11, 11, 10, 11, 9, 10};
+
+uint16_t ldShots[LD_PATTERNS], ldFlips[LD_PATTERNS], ldEnded[LD_PATTERNS];
+uint16_t ldBad = 0, ldMirrorBad = 0;
+uint8_t ldLastBad = 0;
+long ldRounds = 0;
+
+// Copy the stubs to $9000 and $1000 (byte loops through volatile pointers:
+// no memcpy call out of this bank) and set the (zp),Y pointers.
+LD_CODE void ldSetup(void) {
+    volatile uint8_t *a = (volatile uint8_t *)LD_STUBS, *b = (volatile uint8_t *)LD_MIRROR;
+    for (uint16_t i = 0; i < 256; i++) a[i] = b[i] = 0xea;   // NOP
+    a[0] = b[0] = 0x6c; a[1] = b[1] = 0xe8; a[2] = b[2] = 0x06;   // jmp ($06e8)
+    for (uint8_t k = 0; k < LD_PATTERNS; k++)
+        for (uint8_t i = 0; i < 16; i++)
+            a[0x10 + 0x10 * k + i] = b[0x10 + 0x10 * k + i] = ldStubBytes[k][i];
+    volatile uint8_t *zp = (volatile uint8_t *)0;
+    zp[0xcb] = 0x01; zp[0xcc] = 0xd3;            // ($cb) = $d301
+    zp[0xcd] = 0x00; zp[0xce] = 0x01;            // ($cd) = $0100
+    ldBox[LD_ARM] = 0;
+    ldBox[LD_VER] = LD_VERSION;
+}
+
+LD_CODE static void ldShot(uint8_t k) {
+    const uint16_t entry = LD_STUB(k), held = entry + ldHeldOfs[k];
+    ldBox[LD_HELD] = (uint8_t)held; ldBox[LD_HELD + 1] = (uint8_t)(held >> 8);
+    ldBox[LD_JMP] = (uint8_t)entry; ldBox[LD_JMP + 1] = (uint8_t)(entry >> 8);
+    ldBox[LD_RESULT] = 0xff;
+    ldBox[LD_PORTB] = *(volatile uint8_t *)0xd301;
+    __asm__ volatile(
+        "sei\n\t"
+        "lda #0\n\t"
+        "sta 0xd40e\n\t"        // NMIEN off: no VBI pushes
+        "ldx #0\n\t"
+        "ldy #0\n\t"
+        "sec\n\t"
+        "jsr 0x9000\n\t"
+        "lda #0x40\n\t"
+        "sta 0xd40e\n\t"        // the OS's NMIEN (VBI)
+        "cli\n\t"
+        : : : "a", "x", "y", "p", "memory");
+    const uint8_t r = ldBox[LD_RESULT];
+    ldShots[k]++;
+    if (r == 1 || r == 2) ldFlips[k]++;
+    if (r == 2) ldEnded[k]++;
+    // 3 a wrong-page halt, 4 held address unseen, $ff main never saw it
+    if (r > 2) { ldBad++; ldLastBad = (uint8_t)(k << 4 | (r & 0x0f)); }
+    ldBox[LD_ARM] = 0;   // a shot main never saw stays unarmed
+}
+
+// One round: every pattern once; the RMW on PORTB only while it reads $FF.
+// Then the copies are checked against each other.
+LD_CODE void ldRound(void) {
+    const uint8_t portbFF = *(volatile uint8_t *)0xd301 == 0xff;
+    for (uint8_t k = 0; k < LD_PATTERNS; k++)
+        if (k != 3 || portbFF) ldShot(k);
+    volatile uint8_t *a = (volatile uint8_t *)LD_STUBS, *b = (volatile uint8_t *)LD_MIRROR;
+    for (uint16_t i = 0; i < 256; i++)
+        if (a[i] != b[i]) { ldMirrorBad++; b[i] = a[i]; }
+    ldRounds++;
+    *watchdog = 0xde;
+}
+
+static void ldMain(void) {
+    printf("\n\nLEADIN v%d: stubs $9000/$1000\nramtop $%02x portb $%02x\n", LD_VERSION, OS.ramtop,
+           *(volatile uint8_t *)0xd301);
+    LD_CALL(ldSetup);
+    printf("patterns 0-9: flips per pattern\n");
+    while (1) {
+        LD_CALL(ldRound);
+        if ((ldRounds & 63) == 0) {
+            printf("%ld", ldRounds);
+            for (uint8_t k = 0; k < LD_PATTERNS; k++) printf(" %u", ldFlips[k]);
+            if (ldBad) printf(" B%u/%02x", ldBad, ldLastBad);
+            if (ldMirrorBad) printf(" M%u", ldMirrorBad);
+            printf("\n");
+        }
+    }
+}
+#endif
+
 // The report has to fit the 40-column screen with LMARGN 0 (no wrap):
 //   <round> E<ext map> S<swap> O<os> K<cart calls> M<ram test> T<rtime8 errors/timeouts>
 //    x<ext> c<cart> p<pbi> b<basic> [l<late>] k<cal>   (next-cycle misses)
 int main() { 
+#if defined(STRESS_LEADIN) && STRESS_LEADIN
+    ldMain();
+#endif
     printf("\n\n\nS T R E S S\n\n");
     copyCharMap();      // the screen keeps its font while the OS ROM is off
     ST_CALL(probeExtMem);

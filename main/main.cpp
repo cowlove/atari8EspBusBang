@@ -1884,6 +1884,117 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
 }
 #endif
 
+#if defined(HALT_LEADIN) && HALT_LEADIN
+// -DHALT_LEADIN=1 (2026-12-11): the lead-in suite. spiffs/stress.c built
+// -DSTRESS_LEADIN=1 (stress-leadin.car.gz, boot configuration LEADIN) runs
+// small stubs at $9000 in RAM, each a different lead-in to a halt: a write
+// to $D301 or to the stack page by STA abs, abs,X, (zp),Y, an RMW, PHA, JSR
+// (the held read an opcode fetch, or JSR's operand fetch). Each stub writes
+// 0x80 | its pattern number to kLdBox just before its halting write; at the
+// halt core 0 finds it there, clears it (one shot), holds the 6502
+// HALT_LEADIN_US and counts the held address's reads against its A15
+// neighbour's (held ^ $8000): the onset (the first flipped read, us into the
+// hold), and whether the hold ended flipped. The stubs are copied to $1000
+// too, so a flipped read latches the same byte and the 6502 carries on:
+// one run gives a flip count and onset distribution per pattern. A crash
+// in this suite is then something else. Needs -DHALT_STRESS=1 (the stack
+// page halts). The mailbox (the 6502's side: stress.c, LD_*):
+//   +0 arm: 0x80 | pattern; core 0 clears it   +1 the suite's version
+//   +2/+3 the held address the stub expects    +4 result (core 0): 0 clean,
+//   1 flipped and recovered, 2 ended flipped, 3 a halt at the wrong page,
+//   4 the expected held address never read     +5/+6 onset us ($FFFF none)
+#if !defined(HALT_STRESS) || !HALT_STRESS
+#error "-DHALT_LEADIN=1 needs -DHALT_STRESS=1 (its stack-page patterns)"
+#endif
+#if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
+#error "-DHALT_LEADIN=1 and -DHALT_HOLD_US: one hold scheme at a time"
+#endif
+#ifndef HALT_LEADIN_US
+#define HALT_LEADIN_US 12000
+#endif
+static constexpr uint16_t kLdBox = 0x06e0;
+static constexpr int kLdPatterns = 16, kLdBins = 26;   // 500 us bins; the last: none seen
+static constexpr uint32_t kLdBinUs = 500;
+struct LeadinTally {
+    uint32_t shots, wrongHalt, notSeen, flipped, ended, onsetMin, onsetMax, onsetSum;
+    uint16_t held, otherBits;
+    uint32_t bins[kLdBins];
+};
+DRAM_ATTR LeadinTally leadinTally[kLdPatterns] = {};
+DRAM_ATTR uint32_t leadinShots = 0, leadinVersion = 0, leadinLaps = 0, leadinLastWrongHalt = 0;
+DRAM_ATTR static uint32_t leadinLogs = 0;
+DRAM_ATTR static const char kLdEnded[] = "ENDED FLIPPED", kLdRecov[] = "recovered";
+static IRAM_ATTR __attribute__((noinline)) void leadinHold(uint8_t arm, uint16_t haltAddr) {
+    volatile uint8_t *box = &atariRam[kLdBox];
+    const unsigned k = arm & (kLdPatterns - 1);
+    LeadinTally &T = leadinTally[k];
+    leadinShots++;
+    leadinVersion = box[1];
+    T.shots++;
+    const uint16_t held = box[2] | box[3] << 8;
+    T.held = held;
+    // Patterns 0-3 write $D301, the rest the stack page.
+    if ((haltAddr >> 8) != (k < 4 ? 0xd3 : 0x01)) {
+        T.wrongHalt++;
+        leadinLastWrongHalt = haltAddr;
+        box[4] = 3;
+        return;
+    }
+    const unsigned int start = bmonRdHead;
+    unsigned int scan = start, lastHeld = start, lastFlip = start;
+    uint32_t nHeld = 0, nFlip = 0, onset = UINT32_MAX;
+    uint16_t other = 0;
+    const uint32_t t0 = XTHAL_GET_CCOUNT();
+    for (;;) {
+        const uint32_t now = XTHAL_GET_CCOUNT() - t0;
+        const bool done = now >= 240U * HALT_LEADIN_US;
+        const unsigned int head = bmonRdHead;
+        if (head - scan > bmonRdArraySz - 64) {   // lapped: keep the newest
+            scan = head - (bmonRdArraySz - 64);
+            leadinLaps++;
+        }
+        for (; scan != head; scan++) {
+            const uint16_t a = r0ToAddr(bmonRdArray[scan & bmonRdArraySzMask].r0 >> bmonR0Shift);
+            const uint32_t d = a ^ held;
+            if (d == 0) {
+                nHeld++;
+                lastHeld = scan;
+            } else if (d == 0x8000) {
+                if (nFlip++ == 0) onset = now / 240U;
+                lastFlip = scan;
+            } else if ((d & (d - 1)) == 0) {
+                other |= d;
+            }
+        }
+        if (done) break;
+        loopNezDelay(240);   // ~1 us between passes (~2 reads)
+    }
+    T.otherBits |= other;
+    uint8_t result = 0;
+    if (nHeld == 0) {
+        T.notSeen++;
+        result = 4;
+    } else if (nFlip != 0) {
+        const bool ended = lastFlip - start > lastHeld - start;
+        result = ended ? 2 : 1;
+        T.flipped++;
+        if (ended) T.ended++;
+        if (onset < T.onsetMin || T.flipped == 1) T.onsetMin = onset;
+        if (onset > T.onsetMax) T.onsetMax = onset;
+        T.onsetSum += onset;
+        T.bins[onset / kLdBinUs < kLdBins - 1 ? onset / kLdBinUs : kLdBins - 2]++;
+        if (++leadinLogs <= 12)
+            LOGHOT("LEADIN: pattern %u held $%04x flipped at %u us, %s (%u held / %u flipped reads)\n",
+                   k, held, (unsigned)onset, ended ? kLdEnded : kLdRecov, (unsigned)nHeld, (unsigned)nFlip);
+    } else {
+        T.bins[kLdBins - 1]++;
+    }
+    box[4] = result;
+    box[5] = onset == UINT32_MAX ? 0xff : onset & 0xff;
+    box[6] = onset == UINT32_MAX ? 0xff : (onset >> 8) & 0xff;
+}
+#endif
+
 static DRAM_ATTR uint8_t savedCartBank = 0;
 static constexpr DRAM_ATTR int page01 = pageNr(0x100);
 static constexpr DRAM_ATTR int l1Block01 = page2L1Block(page01);
@@ -2369,6 +2480,13 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
 #endif
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
                 haltHold(addr);
+#endif
+#if defined(HALT_LEADIN) && HALT_LEADIN
+                if (atariRam[kLdBox] & 0x80) {
+                    const uint8_t arm = atariRam[kLdBox];
+                    atariRam[kLdBox] = 0;   // one shot
+                    leadinHold(arm, addr);
+                }
 #endif
                 resume6502();
                 if (haltRunOnPending) haltRunOnReport();
@@ -3757,6 +3875,36 @@ void IFLASH_ATTR threadFunc(void *) {
         LOG("HALT_HOLD: the last flip: hold %u, held $%04x -> $%04x after %u reads (%u + %u reads)\n",
             (unsigned)haltHoldLastFlip[0], (unsigned)haltHoldLastFlip[1], (unsigned)haltHoldLastFlip[2],
             (unsigned)haltHoldLastFlip[3], (unsigned)haltHoldLastFlip[4], (unsigned)haltHoldLastFlip[5]);
+#endif
+#if defined(HALT_LEADIN) && HALT_LEADIN
+    {
+        static const char *const kLdNames[kLdPatterns] = {
+            "sta $d301", "sta $d301,x", "sta ($zp),y $d301", "sec; rol $d301",
+            "sta $0100", "sta $0100,x", "sta ($zp),y $0100", "rol $0100",
+            "pha", "jsr (operand held)", "?", "?", "?", "?", "?", "?"};
+        LOG("LEADIN: %u shots (suite version %u), holds of %u us, %u ring laps\n", (unsigned)leadinShots,
+            (unsigned)leadinVersion, (unsigned)HALT_LEADIN_US, (unsigned)leadinLaps);
+        if (leadinShots == 0)
+            LOG("LEADIN: NO SHOTS: the 6502 never armed one (not the lead-in cart? boot configuration LEADIN, "
+                "stress-leadin.car.gz from spiffs/stress.c -DSTRESS_LEADIN=1)\n");
+        for (int k = 0; k < kLdPatterns; k++) {
+            const LeadinTally &T = leadinTally[k];
+            if (T.shots == 0) continue;
+            LOG("LEADIN: %2d %-18s held $%04x: %u shots, %u flipped (%u ended flipped), onset us min %u mean %u max %u;"
+                " wrong halt %u, held address unseen %u, other one-bit neighbours $%04x\n",
+                k, kLdNames[k], T.held, (unsigned)T.shots, (unsigned)T.flipped, (unsigned)T.ended,
+                (unsigned)T.onsetMin, T.flipped ? (unsigned)(T.onsetSum / T.flipped) : 0u, (unsigned)T.onsetMax,
+                (unsigned)T.wrongHalt, (unsigned)T.notSeen, T.otherBits);
+            if (T.flipped) {
+                char line[kLdBins * 7 + 1];
+                int n = 0;
+                for (int b = 0; b < kLdBins - 1; b++) n += snprintf(line + n, sizeof line - n, " %u", (unsigned)T.bins[b]);
+                LOG("LEADIN: %2d onsets by %u us:%s\n", k, (unsigned)kLdBinUs, line);
+            }
+        }
+        if (leadinLastWrongHalt)
+            LOG("LEADIN: the last wrong-page halt: $%04x\n", (unsigned)leadinLastWrongHalt);
+    }
 #endif
 #ifdef HAVE_REFRESH
     LOG("writes with refresh_ low: %u of %u%s\n", writesRefreshLow, bmonHead,
