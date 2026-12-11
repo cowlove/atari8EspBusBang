@@ -147,8 +147,14 @@ The header approach is new; prove these before spinning.
       - On an 800XL, the old failing park: `boot.sh -t 600 -DBOARD_VERSION=4 -DSLED_LOOP=5 -DSLED_LOOP_RESTART=20 -DSLED_PARK_JMP=1`. Versions 1-3 lost the `JMP $3000` park within ~10 ms of each restart; version 4 should pass all 20. Run it once on the old wiring for the before/after, then an SDX soak.
     - **It may not be needed** (the user, 2026-12-09). The hazard exists only when main boots or reboots under a 6502 that is already running.
       - **Deployed power-on:** both boards come up together on the PBI's 5 V. Main's D5-high window should then be over before the 6502 runs at all, hidden by the 6502's power-on and the Atari's reset delay (the 74LS14's RC). To test: power-on timing on each machine class, e.g. the analog sampler on D5 and RESET from a cold power-on.
+        - **The Sidecar delays main** (2026-12-11): it holds main's EN until it is up itself, so main's ROM boot, and its D5 window, start only then. Measure the deployed sequence, not main alone.
+        - **What's at stake at power-on:** no park exists yet; the 6502 runs the OS ROM natively. A corrupted boot that merely crashes is caught by main's sled anyway; one that hits a KIL (jam) opcode isn't (nothing resets the 6502). The capture shows whether the window and the 6502's run overlap at all.
       - **Reboots under a running Atari:** main resetting the Atari, or main handling a detected reset by rebooting itself (also a safe reboot, an OTA's restart). Every park main sets up already tolerates D5 high (`BCS *`, bit 5 set), so today it costs a design rule, not failures.
       - **A soft restart could remove the second case:** main re-initializes in place instead of resetting the chip, with no ROM boot and so no D5 window. It's also quicker and more visually seamless for the user.
+        - **No reset skips the ROM** (brainstorm, 2026-12-11): every reset kind (chip, system, core, CPU) starts at the ROM's reset vector, and the ROM sets up UART0's pins whatever it then prints. So "skipping the first stage" means a software jump with no reset at all. Two ways:
+          - **A warm restart in the app:** for the reboots that don't change the firmware (Boot now, a configuration change, a safe reboot), tear main's own state down and run its setup path again: tasks, the link, the MMU tables, core 1, statics, the heap. No ROM, no bootloader, the pads never change. All the work is in our own code; csim's coarse in-process reboot (globals and heap carried over) is a start, not the answer. A firmware change (OTA) still needs a real reset, but its 6502 is parked in `BCS *`, which tolerates D5 high.
+          - **Load the 2nd-stage bootloader ourselves** (the user's idea): from RTC fast memory (where the sled runs, so the loads can't overwrite it), stop core 1, mask interrupts, return the caches, MMU, clocks and peripherals to the state the ROM leaves (but not the GPIO and IO_MUX registers: the Atari-facing pads stay as they are), read the bootloader from flash with the ROM's SPI routines into its own load addresses and jump to its entry. It then loads whichever app is current, OTA included. The fragile part is that "state the ROM leaves": IDF has no API for it, and each IDF or chip revision could change what the bootloader assumes.
+        - **First experiment, cheap:** watch D5 on the sampler through each reset kind (`esp_restart()`, a CPU-only reset, a watchdog reset): whether any skips the UART0 setup, and how long the window lasts in each.
       - Keep version 4 as a ready option; decide before layout whether these hold for deployed use.
   - **Fallbacks** if the move hits a snag:
     - **A series resistor**: big enough that the RAM cleanly wins a conflict during reset, small enough that core 1 still drives D5 in time. Rough numbers, to be measured:
@@ -156,10 +162,7 @@ The header approach is new; prove these before spinning.
       - **To drive in time:** 1 kΩ into ~50-100 pF of bus is an RC of 50-100 ns, so D5 reaches 2.0 V ~50-90 ns later. Core 1's margins are a few tens of ns.
       - **A smaller resistor** (~220 Ω) keeps the timing, but the RAM would need to sink >10 mA to win.
       - The window may not exist. It depends on what drives the 800XL's data bus (the DRAMs directly, or a buffer) and how hard.
-    - **A FET bus switch on D5 only** (74CBT/CB3T-type single bit: ~5 Ω, <1 ns, bidirectional). Open through main's boot, closed once main is up: D5 is cleanly disconnected during the reset, at essentially no cost in timing.
-      - **Control:** main has no free pin. The Sidecar sequences main's boot anyway (it holds EN, then releases it), so a spare Sidecar pin can hold the switch open until main reports BOOT COMPLETE.
-      - **A standalone main** gets a jumper or pull that leaves the switch closed: no protection, as today.
-      - Its other cost is one small part.
+    - **A FET bus switch on D5 only: dropped** (the user, 2026-12-11). Needing it would mean reconsidering the whole approach; and no Sidecar pin is free to control it now.
     - **Decide by measuring:**
       - the analog sampler on D5 during a main reset on an 800XL (the conflict's level shows how hard the RAM drives);
       - the analyzer's view of D5's timing margin with a trial resistor;
@@ -204,7 +207,7 @@ The header approach is new; prove these before spinning.
 
 ### The link
 - Keep TX, RX and BCLK short and ground-guarded, away from the bus lines. RX next to R/W relocked at 312,500 on the carrier.
-- Consider series termination pads (22-33 Ω, 0 Ω by default) at each source: the Sidecar's slave TX timing, as seen by main's RX, decided the clean rates (`docs/LINK_TIMING.md`).
+- **Series termination pads on all three link lines** (adopted, the user, 2026-12-11; more so with 1,250,000 (`LINK_FAST`) under consideration): an 0805 in series at each line's driver, close to its pin: main's GPIO48 (BCLK; main is the I2S master), main's GPIO0 (TX) and the Sidecar's IO46 (TX). Fit 0 Ω by default; 22-33 Ω if a sweep shows ringing or a marginal edge. The Sidecar's slave TX timing, as seen by main's RX, decided the clean rates so far (`docs/LINK_TIMING.md`). **They're in series: unpopulated, the link is open** (the bring-up checklist, below).
 
 ### Loading on the address lines
 - The halted 6502 lost A15 (1→0) late in halts of ~0.5 ms or more (2026-12-07, .1/.8). Firmware now keeps halts short. On the hardware side, keep the load on the address lines low: count the taps (main, the Sidecar's taps, an analyzer) and avoid stubs.
@@ -219,6 +222,17 @@ The header approach is new; prove these before spinning.
   - **No free Sidecar GPIO is left after this** (IO3 is the RESET drive, R22; IO0/IO46 are straps with jobs; IO35-37 are the octal PSRAM's). Header pin 59 ("spare, Sidecar side") then goes to a pad, for a wire to whatever pin a future use frees up.
 - AUDIO (pin 49) is driven by the Sidecar's IO47 through R7. Keep main's GPIO0 (link TX) away from it: on the version 1 board they shared a net and the link reached PBI audio.
 - Check the Sidecar module's pins against `sidecar/main/` (link TX 46, RX 9, BCLK 10, main EN 11, serial-flash TX/RX 12/13, RESET drive 3, SD 1/2/39-42, LED 48, audio 47).
+
+## Bring-up checklist (hand-soldered boards)
+
+Boards hand-soldered a few parts at a time get tested as they grow. In order, with what each step needs before it can work:
+
+1. **Power.** The Sidecar's USB breakout header and its Schottky, the Sidecar's regulator and its capacitors. Check `+5V` and the Sidecar's 3V3 with nothing else on (a card on the header powers the board; the Atari tie jumper off).
+2. **The Sidecar module**, its EN RC and boot-strap resistors. Its USB console comes up on the breakout card: flash it (`boot.sh -sc` with the card as `SIDECAR_PORT`).
+3. **Main's regulator, then the main module**, its EN RC and straps, and the Sidecar's lines to it: `MAIN_EN` and the serial-flash TX/RX. Then the Sidecar's `flash efuse` / `flash main yes` (`boot.sh -sc --bringup`), off the Atari.
+4. **The link's series termination pads: populate all three** (BCLK, main TX, Sidecar TX; 0 Ω unless a value was chosen). **They're in series: empty pads leave the link open**, and main never answers (`MAIN_NO_BOOT_REPORT`, exit 8, or `-12`). Then a `-sc` run to a normal boot report.
+5. **J1, the bus socket**, and the Atari tie jumper. A `BOARD_SELFTEST` run (`-DBOARD_SELFTEST=1`) before the first SDX boot.
+6. **Optional, any time after 2:** the microSD slot and card detect, the LEDs, the 5 V divider to IO8 (with its 100 nF), the trigger lines, the video header, J9.
 
 ## 3. Changes wanted on the adapters
 
