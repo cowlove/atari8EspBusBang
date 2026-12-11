@@ -1632,7 +1632,7 @@ int mainNO() {
 #ifdef STRESS_MEGACART
 #error "STRESS_LEADIN: the AtariMax build only (MegaCart's cartridge covers $8000-$BFFF)"
 #endif
-#define LD_VERSION 1
+#define LD_VERSION 2
 #define LD_CODE CART_BANK(6)
 #define LD_RODATA __attribute__((section(".bank6.rodata")))
 #define LD_CALL(function) CART_CALL(6, (function))
@@ -1680,9 +1680,6 @@ LD_CODE void ldSetup(void) {
     for (uint8_t k = 0; k < LD_PATTERNS; k++)
         for (uint8_t i = 0; i < 16; i++)
             a[0x10 + 0x10 * k + i] = b[0x10 + 0x10 * k + i] = ldStubBytes[k][i];
-    volatile uint8_t *zp = (volatile uint8_t *)0;
-    zp[0xcb] = 0x01; zp[0xcc] = 0xd3;            // ($cb) = $d301
-    zp[0xcd] = 0x00; zp[0xce] = 0x01;            // ($cd) = $0100
     ldBox[LD_ARM] = 0;
     ldBox[LD_VER] = LD_VERSION;
 }
@@ -1693,6 +1690,11 @@ LD_CODE static void ldShot(uint8_t k) {
     ldBox[LD_JMP] = (uint8_t)entry; ldBox[LD_JMP + 1] = (uint8_t)(entry >> 8);
     ldBox[LD_RESULT] = 0xff;
     ldBox[LD_PORTB] = *(volatile uint8_t *)0xd301;
+    // The (zp),Y pointers, every shot: printing (E:) uses $CD/$CE (v1 set
+    // them once; pattern 6 missed every shot after the first report).
+    volatile uint8_t *zp = (volatile uint8_t *)0;
+    zp[0xcb] = 0x01; zp[0xcc] = 0xd3;            // ($cb) = $d301
+    zp[0xcd] = 0x00; zp[0xce] = 0x01;            // ($cd) = $0100
     __asm__ volatile(
         "sei\n\t"
         "lda #0\n\t"
