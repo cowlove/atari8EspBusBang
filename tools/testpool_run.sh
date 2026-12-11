@@ -61,7 +61,7 @@ FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=
 # (v5: also the OS ROM, main's cartridge and PBI ROM, the held byte, ANTIC's
 # DMA off on a random half of boots; LEADIN or LEADIN64 at random per boot:
 # RAM the Atari's own or main's.)
-LEADIN="-DHALT_STRESS=1 -DHALT_LEADIN=1 -DEXIT_COREDUMP=0"
+LEADIN="-DHALT_STRESS=1 -DHALT_LEADIN=1 -DEXIT_COREDUMP=0"   # suite v10 soak on .1 .2 .3 .4 .8 from 2026-12-11 20:49 UTC (.4 from 21:20): leadin_ab_table.py / la_drift_summary.py --since 20261211.204900
 LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=0"
 # 2026-12-11 (the user): do all 600XLs never flip and all 800XLs always?
 # FLIP on .2 (800XL) and .4 (600XL), LONG on .1 (800XL) and .3 (600XL); later
@@ -81,7 +81,7 @@ case "${HW_TYPE}" in
 "1") tools/boot.sh -sc  -p -t 1200 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) ${SOAK} -DBOARD_VERSION=2 ${LEADIN} -DLA_TRIGGER=1 $( ((RANDOM % 2)) && echo -DHALT_DEDIC=1 ) ;; #800XL; analyzers + A15 sampler here since 2026-12-11; HALT_DEDIC A/B per boot since 18:30 UTC 2026-12-11 (forced on 18:07-18:30) 2026-12-11 (17:50 try: halt_ routed to the wrong matrix signal, RDY held low, -6); the lead-in suite with each hold's start marked for the analyzer (RDY edge vs flips) since 17:07 UTC 2026-12-11; before: LONG, the 10k A15 pull-up from 16:21:20 to the run of 17:05:48 UTC (the pull-up may still be fitted)
 "2") tools/boot.sh -sc  -p -t 600 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) -DBOARD_VERSION=2 ${SOAK} ${LEADIN} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; the lead-in suite since 2026-12-11 (FLIP before)
 "3") tools/boot.sh -sc  -p -t 1200 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) ${SOAK} -DBOARD_VERSION=2 ${LEADIN} $( ((RANDOM % 2)) && echo -DHALT_DEDIC=1 ) ;;   # board v2; 600XL; the lead-in suite sweep as .1 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 ~18:50 UTC; before: LONG with the A15_PULLUP coin flip (FLIP before that: 0 flips in 133k holds)
-"4") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} -DHALT_STRESS=1 -DEXIT_COREDUMP=0 $(h=("-DHALT_HOLD_US=50000 -DHALT_HOLD_EVERY=256" "-DHALT_HOLD_US=200000 -DHALT_HOLD_EVERY=512" "-DHALT_HOLD_US=1000000 -DHALT_HOLD_EVERY=1024"); echo ${h[RANDOM % 3]}) ;;   # board v2; 600XL; drawn-out holds (50 ms / 200 ms / 1 s, one per boot) since 2026-12-11 ~19:20 UTC: does a 600XL flip at all? (FLIP before, 2 ms: 0 A15 flips in 111 runs; .3 10 ms: 0 in 34)
+"4") tools/boot.sh -sc  -p -t 1200 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) ${SOAK} -DBOARD_VERSION=2 ${LEADIN} $( ((RANDOM % 2)) && echo -DHALT_DEDIC=1 ) ;;   # board v2; 600XL; the lead-in suite sweep as .3 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 21:20 UTC; before: drawn-out holds 50 ms / 200 ms / 1 s (1 s: A9 drifted at ~30 ms)
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
