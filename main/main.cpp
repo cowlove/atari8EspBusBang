@@ -1653,8 +1653,10 @@ IRAM_ATTR void resume6502() {
 #endif
 // The hold's reads by address: an open-addressed table (hashed, linear
 // probes), each address's count and its first and last read (from the
-// hold's start, saturating at 65535); full: later addresses go uncounted.
-struct HaltHoldSlot { uint16_t addr, cnt, first, last; };
+// hold's start); full: later addresses go uncounted. 32-bit counts and
+// positions (2026-12-11; were 16-bit, saturating at 65535 reads, ~37 ms):
+// holds of up to seconds (the 600XLs' drawn-out holds) order their reads.
+struct HaltHoldSlot { uint16_t addr; uint32_t cnt, first, last; };
 static constexpr int kHaltHoldSlots = 512;
 DRAM_ATTR static HaltHoldSlot haltHoldTab[kHaltHoldSlots];
 static IRAM_ATTR inline HaltHoldSlot *haltHoldFind(uint16_t a, bool insert) {
@@ -1722,7 +1724,7 @@ DRAM_ATTR uint32_t haltHoldEndFlips = 0, haltHoldRecovered = 0, haltHoldHeldA15 
 struct HaltHoldLastRec {
     uint32_t hold, endIdx;          // haltHolds then; the read index at the hold's end (bmonRdHead's count)
     uint16_t held, other;           // the held address; the one bit from it with the most reads (or 0)
-    uint16_t heldCnt, otherCnt, otherFirst, total;
+    uint32_t heldCnt, otherCnt, otherFirst, total;
     uint8_t cls;                    // 0 clean, 1 recovered, 2 ended flipped
 };
 DRAM_ATTR HaltHoldLastRec haltHoldLast = {};
@@ -1779,20 +1781,20 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
         for (; scan != head; scan++) {
             const uint32_t r0 = bmonRdArray[scan & bmonRdArraySzMask].r0 >> bmonR0Shift;
             const uint16_t a = r0ToAddr(r0);
-            const uint32_t at = scan - start < 65535U ? scan - start : 65535U;
+            const uint32_t at = scan - start;
             if (tracking) {
                 const uint32_t d = a ^ trackAddr;
                 if (d == 0 || (d & (d - 1)) == 0) {
                     HaltHoldSlot &n = nb[d == 0 ? 16 : __builtin_ctz(d)];
                     if (n.cnt == 0) n.first = at;
-                    if (n.cnt < 65535) n.cnt++;
+                    n.cnt++;
                     n.last = at;
                 }
             }
             HaltHoldSlot *e = haltHoldFind(a, true);
             if (e == nullptr) continue;
             if (e->cnt == 0) e->first = at;
-            if (e->cnt < 65535) e->cnt++;
+            e->cnt++;
             e->last = at;
         }
         if (!tracking && (scan - start >= 512 || done)) {
@@ -1851,7 +1853,7 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
         if (h->addr & 0x8000) haltHoldHeldA15++;
         HaltHoldLastRec &L = haltHoldLast;
         L.hold = haltHolds; L.endIdx = scan; L.held = h->addr;
-        L.heldCnt = h->cnt; L.total = total < 65535U ? total : 65535U;
+        L.heldCnt = h->cnt; L.total = total;
         L.other = o ? o->addr : 0; L.otherCnt = o ? o->cnt : 0; L.otherFirst = o ? o->first : 0;
         L.cls = o == nullptr ? 0 : o->last > h->last ? 2 : 1;
         if (L.cls == 2) haltHoldEndFlips++;
