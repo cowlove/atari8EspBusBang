@@ -6,9 +6,12 @@ held-address class. A bit's onset is its first window with half or more of
 the held 6502's samples flipped.
 
 Usage: la_drift_summary.py SLOT_DIR|CAPTURE.csv... [--since YYYYMMDD.HHMMSS]
-                           [--freq HZ] [--win-ms MS] [--trigger-row N] [--holds]
+                           [--freq HZ] [--win-ms MS] [--trigger-row N] [--holds] [--by-shot]
   SLOT_DIR: a test-pool checkout (its traces/la.*.csv)
-  --holds: one line per hold too (held address, length, onsets)"""
+  --holds: one line per hold too (held address, length, onsets)
+  --by-shot: pair each capture with its run's LEADIN_LA: mark (in order within
+             the run, by held address, as la_rdy_margin.py; SLOT_DIR's
+             stash/), and summarize per suite shot (its exit-report name)"""
 import argparse, collections, glob, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,6 +30,35 @@ def held_class(a):
     return 'RAM'
 
 
+def stamp(name):
+    import datetime
+    m = re.search(r'(\d{8}\.\d{6})', os.path.basename(name))
+    return datetime.datetime.strptime(m.group(1), '%Y%m%d.%H%M%S') if m else None
+
+
+def load_marks(slot, since):
+    """[(run start, [(shot id, held, result)])] per run, and {id: name}."""
+    import datetime
+    runs, names = [], {}
+    lim = datetime.datetime.strptime(since, '%Y%m%d.%H%M%S')
+    for fn in sorted(glob.glob(os.path.join(slot, 'stash', '*.mainapp.output'))):
+        st = stamp(fn)
+        if st is None or st < lim:
+            continue
+        marks = []
+        for line in open(fn, errors='replace'):
+            m = re.search(r'LEADIN_LA: mark \d+ at \d+ s: shot (\d+) held \$([0-9a-f]+), result (\d+)', line)
+            if m:
+                marks.append((int(m.group(1)), int(m.group(2), 16), int(m.group(3))))
+                continue
+            m = re.search(r'LEADIN:\s+(\d+) (.{36,44}?) held \$', line)
+            if m:
+                names[int(m.group(1))] = m.group(2).strip()
+        if marks:
+            runs.append((st, marks))
+    return runs, names
+
+
 def stats(v):
     v = sorted(v)
     return f'min {v[0]:7.1f} median {v[len(v) // 2]:7.1f} max {v[-1]:7.1f} ms'
@@ -35,11 +67,12 @@ def stats(v):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('paths', nargs='+')
-    ap.add_argument('--since', default='00000000.000000')
+    ap.add_argument('--since', default='19700101.000000')
     ap.add_argument('--freq', type=float, default=90000)
     ap.add_argument('--win-ms', type=float, default=2)
     ap.add_argument('--trigger-row', type=int, default=2000)
     ap.add_argument('--holds', action='store_true')
+    ap.add_argument('--by-shot', action='store_true')
     a = ap.parse_args()
     files = []
     for p in a.paths:
@@ -49,6 +82,16 @@ def main():
     cls_bits = collections.defaultdict(lambda: collections.defaultdict(list))
     cls_n = collections.Counter()
     lengths, skipped = [], 0
+    runs, names = ([], {})
+    if a.by_shot:
+        slots = [p for p in a.paths if os.path.isdir(p)]
+        if not slots:
+            sys.exit('--by-shot needs a SLOT_DIR (its stash/ holds the marks)')
+        runs, names = load_marks(slots[0], a.since)
+    run_next = {}   # run index -> next mark index
+    shot_bits = collections.defaultdict(lambda: collections.defaultdict(list))
+    shot_n = collections.Counter()
+    unpaired = 0
     for f in files:
         try:
             r = la_hold_drift.analyze(f, a.trigger_row, a.freq, a.win_ms)
@@ -57,6 +100,22 @@ def main():
             continue
         c = held_class(r['held'])
         cls_n[c] += 1
+        if a.by_shot:
+            ct = stamp(f)
+            ri = max((i for i, (st, _) in enumerate(runs) if st <= ct), default=None) if ct else None
+            sid = None
+            if ri is not None:
+                marks = runs[ri][1]
+                j = next((j for j in range(run_next.get(ri, 0), len(marks)) if marks[j][1] == r['held']), None)
+                if j is not None:
+                    run_next[ri] = j + 1
+                    sid = marks[j][0]
+            if sid is None:
+                unpaired += 1
+            else:
+                shot_n[sid] += 1
+                for b, ms in r['onsets'].items():
+                    shot_bits[sid][b].append(ms)
         lengths.append(r['hold_ms'])
         for b, ms in r['onsets'].items():
             bits[b].append(ms)
@@ -73,6 +132,16 @@ def main():
     print('per bit (all holds):')
     for b in sorted(bits, key=lambda b: (-len(bits[b]), b)):
         print(f'  A{b:<2} drifted in {len(bits[b]):4} of {n} holds ({100 * len(bits[b]) // n:3d}%); onset {stats(bits[b])}')
+    if a.by_shot:
+        print(f'by shot ({sum(shot_n.values())} holds paired with marks, {unpaired} not):')
+        for sid in sorted(shot_n):
+            cb = shot_bits[sid]
+            a15 = cb.get(15, [])
+            slow = sorted(b for b in cb if b != 15 and len(cb[b]) * 20 >= shot_n[sid])
+            print(f"  {sid:2} {names.get(sid, '?'):38} {shot_n[sid]:3} holds: A15 {len(a15):3}"
+                  + (f' ({stats(a15)})' if a15 else '')
+                  + (' | others: ' + ', '.join(f'A{b} {len(cb[b])}' for b in slow) if slow else ''))
+        return
     for c, cb in sorted(cls_bits.items(), key=lambda kv: -cls_n[kv[0]]):
         print(f'{c} ({cls_n[c]} holds):')
         for b in sorted(cb, key=lambda b: (-len(cb[b]), b)):
