@@ -1640,6 +1640,12 @@ int mainNO() {
 //     and main's PBI ROM itself at $DA0A (extSel_ and MPD driven); STA
 //     $D301 then $BE at $D7xx (off/on) and in the cartridge (on).
 //   ANTIC's DMA off during each shot on a random half of boots.
+//   v7: v6's DMA-off LEADIN64 boot flipped only at $DA0A (1569 of 1569, at
+//   1.2-1.9 ms), never at $D7xx (main's too, the device on or off) nor in
+//   the cartridge: of what main drives, only $DA0A gets MPD. So main edits
+//   the held page's control word for the hold (the ctrl mode, box +14):
+//   $DA0A without MPD, with MPD only, with nothing, without the data; and
+//   MPD added at the cartridge, $D7xx and $90xx (main.cpp: 40-46).
 //   Contention: main's cartridge is virtual (the MMU maps the Atari's DRAM
 //   at $A000-$BFFF and extSel_ takes each read), so if the DRAM answers a
 //   held read until extSel_ lands, the bits where its byte differs from
@@ -1651,7 +1657,7 @@ int mainNO() {
 #ifdef STRESS_MEGACART
 #error "STRESS_LEADIN: the AtariMax build only (MegaCart's cartridge covers $8000-$BFFF)"
 #endif
-#define LD_VERSION 6
+#define LD_VERSION 7
 #define LD_CODE CART_BANK(6)
 #define LD_RODATA __attribute__((section(".bank6.rodata")))
 #define LD_CALL(function) CART_CALL(6, (function))
@@ -1671,6 +1677,11 @@ static volatile uint8_t * const ldBox = (volatile uint8_t *)0x06e0;
 #define LD_SAVE_PORTB 11   // PORTB to go back to
 #define LD_FLAGS 12        // bit 0: ANTIC's DMA off for the shot (this boot)
 #define LD_ID 13           // 0x80 | the shot's id: the stubs arm with it
+#define LD_CTRL 14         // the ctrl mode: main's lines at the held read for the hold
+#define LD_NO_MPD 0x01
+#define LD_NO_EXTSEL 0x02
+#define LD_NO_DATA 0x04
+#define LD_ADD_MPD 0x08
 // $06F0-$06FD: the held instructions' scratch operand ($06FE/$06FF: the
 // sled's, at boot).
 //
@@ -1803,7 +1814,8 @@ LD_CODE static void ldUnder(uint8_t complement) {
 
 // One shot: arm with id (| 0x40 for target mode), run the stub at entry,
 // held at held, the PBI device selected or not. Interrupts on again after.
-LD_CODE static void ldFire(uint8_t id, uint16_t entry, uint16_t held, uint8_t pbi) {
+LD_CODE static void ldFireCtrl(uint8_t id, uint16_t entry, uint16_t held, uint8_t pbi, uint8_t ctrl) {
+    ldBox[LD_CTRL] = ctrl;
     ldBox[LD_HELD] = (uint8_t)held; ldBox[LD_HELD + 1] = (uint8_t)(held >> 8);
     ldBox[LD_JMP] = (uint8_t)entry; ldBox[LD_JMP + 1] = (uint8_t)(entry >> 8);
     ldBox[LD_RESULT] = 0xff;
@@ -1841,7 +1853,9 @@ LD_CODE static void ldFire(uint8_t id, uint16_t entry, uint16_t held, uint8_t pb
     // 3 a wrong-page halt, 4 held address unseen, $ff main never saw it
     if (r > 2) { ldBad++; ldLastBad = r; }
     ldBox[LD_ARM] = 0;   // a shot main never took stays unarmed
+    ldBox[LD_CTRL] = 0;
 }
+#define ldFire(id, entry, held, pbi) ldFireCtrl((id), (entry), (held), (pbi), 0)
 
 LD_CODE void ldRound(void) {
     const uint16_t cart = (uint16_t)(uintptr_t)ldCartStubs;
@@ -1863,6 +1877,17 @@ LD_CODE void ldRound(void) {
     ldFire(26, ds, ds + LD_HELD_STA, 0);
     ldFire(27, ds, ds + LD_HELD_STA, 1);
     ldFire(cx + 28, cs, cs + LD_HELD_STA, 1);
+    // v7: what main drives at the held read.
+    ldFireCtrl(0x40 | 40, LD_PBI_STUB, 0xda0a, 1, LD_NO_MPD);
+    ldFireCtrl(0x40 | 41, LD_PBI_STUB, 0xda0a, 1, LD_NO_EXTSEL | LD_NO_DATA);
+    ldFireCtrl(0x40 | 42, LD_PBI_STUB, 0xda0a, 1, LD_NO_MPD | LD_NO_EXTSEL | LD_NO_DATA);
+    ldFireCtrl(0x40 | 43, LD_PBI_STUB, 0xda0a, 1, LD_NO_DATA);
+    ldFireCtrl(44, cs, cs + LD_HELD_STA, 0, LD_ADD_MPD);
+    ldFireCtrl(45, ds, ds + LD_HELD_STA, 0, LD_ADD_MPD);
+    {
+        const uint16_t rs = LD_RAM_STUBS + LD_STUB_OFS(0);
+        ldFireCtrl(46, rs, rs + LD_HELD_STA, 0, LD_ADD_MPD);
+    }
     volatile uint8_t *a = (volatile uint8_t *)0x9000, *b = (volatile uint8_t *)0x1000;
     for (uint16_t i = 0; i < 256; i++)
         if (a[i] != b[i]) { ldMirrorBad++; b[i] = a[i]; }
@@ -1883,6 +1908,8 @@ static void ldMain(void) {
             for (uint8_t n = 0; n < LD_BYTES; n++) { c += ldFlips[n]; cn += ldFlips[30 + n]; r += ldFlips[10 + n]; }
             printf("%ld %u %u %u:", ldRounds, c, cn, r);
             for (uint8_t n = 20; n < 29; n++) printf(" %u", ldFlips[n]);
+            printf(" |");
+            for (uint8_t n = 40; n < 47; n++) printf(" %u", ldFlips[n]);
             if (ldBad) printf(" B%u/%02x", ldBad, ldLastBad);
             if (ldMirrorBad) printf(" M%u", ldMirrorBad);
             if (ldUnderBad) printf(" U%u", ldUnderBad);

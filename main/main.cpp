@@ -1927,6 +1927,14 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
 //   there, extSel_ takes each read) holds the complement of main's bytes;
 //   on the others it holds the same bytes. Contention: if the DRAM answers
 //   each held read until extSel_ lands, the bits that differ fight.
+//   v7, what main drives during the hold (+14, the ctrl mode: core 0 edits
+//   the held page's CPU-read control word for the hold and puts it back
+//   200 us before the release, so the 6502 still latches main's byte):
+//   40-43 $DA0A with: 40 MPD off (extSel_ and the data on: the FP ROM,
+//   enabled, fights main's $BE with its $65); 41 MPD only (no one drives
+//   the data); 42 none of them (the FP ROM answers alone); 43 extSel_ and
+//   MPD, the data off. 44-46 MPD added where it's never driven: the
+//   cartridge's STA $D301;$BE (44), $D7xx's (45), $90xx's (46).
 //   0x40 in the arm byte: target mode (25): hold the first halt whose held
 //   read is the expected address, pass the others, keep armed until then.)
 //   +2/+3 the held address the stub expects    +4 result (core 0): 0 clean,
@@ -1954,7 +1962,16 @@ struct LeadinTally {
 };
 DRAM_ATTR LeadinTally leadinTally[kLdSlots] = {};
 DRAM_ATTR uint32_t leadinShots = 0, leadinVersion = 0, leadinLaps = 0, leadinLastWrongHalt = 0, leadinPassed = 0;
-DRAM_ATTR uint32_t leadinDmaOff = 0, leadinDmaOn = 0;   // shots with ANTIC's DMA off (the 6502's per-boot choice) / on
+DRAM_ATTR uint32_t leadinDmaOff = 0, leadinDmaOn = 0;
+// The ctrl mode's bits (box +14): lines main stops or starts driving at the
+// held read for the hold.
+static constexpr uint8_t kLdCtrlNoMpd = 0x01, kLdCtrlNoExtSel = 0x02, kLdCtrlNoData = 0x04, kLdCtrlMpd = 0x08;
+// Which shots halt at a $D301 write (the rest push: PHA, JSR's target).
+static IRAM_ATTR inline bool ldHaltsAtD301(unsigned id) {
+    if (id >= 40 && id < 50) return id >= 44;
+    const unsigned b = id % 30;
+    return b < 20 || b >= 26;
+}   // shots with ANTIC's DMA off (the 6502's per-boot choice) / on
 DRAM_ATTR static uint32_t leadinLogs = 0;
 DRAM_ATTR static const char kLdEnded[] = "ENDED FLIPPED", kLdRecov[] = "recovered";
 // Returns whether it took the shot (target mode passes other halts).
@@ -1988,8 +2005,7 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
     // Lead-ins 0-3 write $D301; the rest, BRK, the IRQ and the PBI ROM's
     // PHA, the stack page.
     (void)k;
-    const unsigned base = id % 30;
-    const bool d301 = base < 20 || base >= 26;   // STA $D301 lead-ins; the rest push
+    const bool d301 = ldHaltsAtD301(id);
     if ((haltAddr >> 8) != (d301 ? 0xd3 : 0x01)) {
         T.wrongHalt++;
         leadinLastWrongHalt = haltAddr;
@@ -1999,9 +2015,28 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
     unsigned int scan = start, lastHeld = start, lastFlip = start;
     uint32_t nHeld = 0, nFlip = 0, onset = UINT32_MAX;
     uint16_t other = 0;
+    // The ctrl mode: the held page's control word as core 1 picks it.
+    const uint8_t mode = box[14];
+    volatile uint16_t *ctrl = nullptr;
+    uint16_t ctrlWas = 0;
+    if (mode) {
+        const int page = pageNr(held);
+        ctrl = &mmuBlock(mmuState, page2L1Block(page))->ctrl[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU];
+        ctrlWas = *ctrl;
+        uint16_t c = ctrlWas;
+        if (mode & kLdCtrlNoMpd) c &= ~(uint16_t)bus.ctrlMpd.mask;
+        if (mode & kLdCtrlNoExtSel) c &= ~(uint16_t)bus.ctrlExtSel.mask;
+        if (mode & kLdCtrlNoData) c &= ~(uint16_t)bus.data.mask;
+        if (mode & kLdCtrlMpd) c |= (uint16_t)bus.ctrlMpd.mask;
+        *ctrl = c;
+    }
     for (;;) {
         const uint32_t now = XTHAL_GET_CCOUNT() - t0;
         const bool done = now >= 240U * HALT_LEADIN_US;
+        if (ctrl != nullptr && now >= 240U * (HALT_LEADIN_US - 200)) {
+            *ctrl = ctrlWas;   // main's own lines again for the release
+            ctrl = nullptr;
+        }
         const unsigned int head = bmonRdHead;
         if (head - scan > bmonRdArraySz - 64) {   // lapped: keep the newest
             scan = head - (bmonRdArraySz - 64);
@@ -2023,6 +2058,7 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
         if (done) break;
         loopNezDelay(240);   // ~1 us between passes (~2 reads)
     }
+    if (ctrl != nullptr) *ctrl = ctrlWas;
     T.otherBits |= other;
     // Held at all? A held 6502's reads are about half the hold's (ANTIC's
     // DMA the rest); one that ran on reads everything else (a configuration
@@ -3944,6 +3980,9 @@ void IFLASH_ATTR threadFunc(void *) {
             "cart pha;$BE, pbi off", "cart pha;$BE, pbi on", "$D7 pha;$BE, pbi off", "$D7 pha;$BE, pbi on",
             "$90 pha;$BE", "PBI ROM $DA0A (extSel+MPD)", "$D7 sta;$BE, pbi off", "$D7 sta;$BE, pbi on",
             "cart sta;$BE, pbi on", "?"};
+        static const char *const kLdCtrl[7] = {
+            "$DA0A, MPD off (ROM fights main)", "$DA0A, MPD only (data floats)", "$DA0A, nothing (the ROM alone)",
+            "$DA0A, extSel+MPD, no data", "cart sta;$BE + MPD", "$D7 sta;$BE + MPD", "$90 sta;$BE + MPD"};
         LOG("LEADIN: %u shots (suite version %u), holds of %u us, %u ring laps, %u halts passed in target mode;"
             " ANTIC's DMA off for %u shots, on for %u\n",
             (unsigned)leadinShots, (unsigned)leadinVersion, (unsigned)HALT_LEADIN_US, (unsigned)leadinLaps,
@@ -3957,7 +3996,8 @@ void IFLASH_ATTR threadFunc(void *) {
             char name[48];
             const int b = k % 30;
             const char *under = k < 30 ? "" : ", under ~";
-            if (b < 9) snprintf(name, sizeof name, "cart sta;%s%s", kLdBytes[b], under);
+            if (k >= 40 && k < 47) snprintf(name, sizeof name, "%s", kLdCtrl[k - 40]);
+            else if (b < 9) snprintf(name, sizeof name, "cart sta;%s%s", kLdBytes[b], under);
             else if (b >= 10 && b < 19) snprintf(name, sizeof name, "$90 sta;%s", kLdBytes[b - 10]);
             else if (b >= 20) snprintf(name, sizeof name, "%s%s", kLdOther[b - 20], under);
             else snprintf(name, sizeof name, "?");
