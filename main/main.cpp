@@ -1789,18 +1789,24 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
         if (haltHoldRunOn <= kHaltRunOnLogs) haltHoldRunOnPending = true;
     }
     const uint32_t total = scan - start;
-    if (heldAddr != 0) {
-        const HaltHoldSlot *h = haltHoldFind(heldAddr, false);
+    if (const HaltHoldSlot *t = heldAddr != 0 ? haltHoldTop() : nullptr) {
+        // The commonest address of the whole hold (the first 64 reads can
+        // be mostly ANTIC's: blank-character fetches at $E000+row, one bit
+        // from the next row's, took the early choice on .1) and the address
+        // one bit from it with the most reads; of the two, the one read
+        // first is the held address (a flip can outnumber it).
         const HaltHoldSlot *o = nullptr;
         for (int k = 0; k < 16; k++) {
-            const HaltHoldSlot *c = haltHoldFind(heldAddr ^ (1U << k), false);
+            const HaltHoldSlot *c = haltHoldFind(t->addr ^ (1U << k), false);
             if (c != nullptr && c->cnt >= kHaltHoldFlipMin && (o == nullptr || c->cnt > o->cnt)) o = c;
         }
+        const HaltHoldSlot *h = t;
+        if (o != nullptr && o->first < t->first) { h = o; o = t; }
         HaltHoldLastRec &L = haltHoldLast;
-        L.hold = haltHolds; L.endIdx = scan; L.held = heldAddr;
-        L.heldCnt = h ? h->cnt : 0; L.total = total < 65535U ? total : 65535U;
+        L.hold = haltHolds; L.endIdx = scan; L.held = h->addr;
+        L.heldCnt = h->cnt; L.total = total < 65535U ? total : 65535U;
         L.other = o ? o->addr : 0; L.otherCnt = o ? o->cnt : 0; L.otherFirst = o ? o->first : 0;
-        L.cls = o == nullptr ? 0 : (h == nullptr || o->last > h->last) ? 2 : 1;
+        L.cls = o == nullptr ? 0 : o->last > h->last ? 2 : 1;
         if (L.cls == 2) haltHoldEndFlips++;
         else if (L.cls == 1) haltHoldRecovered++;
         if (L.cls != 0 && ++haltHoldFlipLogs <= 8)
