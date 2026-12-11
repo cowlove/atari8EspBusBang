@@ -3,13 +3,19 @@
 checkout's stash/, by halt_ path (APB, or -DHALT_DEDIC=1), boot configuration
 (LEADIN / LEADIN64) and ANTIC's DMA during the shots (the suite's per-boot
 coin flip). Per cell: runs, minutes, failures (DONE < 0, with their flags and
-seconds), and flipped/shots per target from each run's exit report.
+seconds), and flipped/shots per target from each run's exit report. The two
+ctl: columns (suite v8+) are controls that should never flip: ctl:$60 main
+serving a light byte (an RTS), ctl:ROM the Atari's own OS ROM ($FFFE).
 
 Usage: leadin_ab_table.py SLOT_DIR [--since YYYYMMDD.HHMMSS] [--runs]"""
 import argparse, collections, glob, os, re
 
 
-def target(held, name):
+def target(sid, held, name):
+    if sid == 47:
+        return 'ctl:$60'   # v8 control: main serves a light byte
+    if sid == 48:
+        return 'ctl:ROM'   # v8 control: the Atari's OS ROM ($FFFE, BRK)
     if held == 'da0a':
         return '$DA0A'
     if name.startswith('cart'):
@@ -50,13 +56,13 @@ def main():
         if int(done.group(2)) < 0:
             c['fails'].append(f'{done.group(2)}@{float(done.group(1)):.0f}s')
         for m in re.finditer(r'LEADIN:\s+(\d+) (.{36,44}?) held \$(\w+): (\d+) shots, (\d+) flipped', t):
-            tg = target(m.group(3), m.group(2).strip())
+            tg = target(int(m.group(1)), m.group(3), m.group(2).strip())
             c['shots'][tg] += int(m.group(4))
             c['flips'][tg] += int(m.group(5))
         if a.runs:
             print(f'{base[:15]} {key[0]:5} {key[1]:8} dma {key[2]:3} DONE {done.group(1):>8} {done.group(2):>3} '
                   f'{done.group(3)[:50]}')
-    targets = ['$DA0A', '$D7xx', '$90xx', 'cart']
+    targets = ['$DA0A', '$D7xx', '$90xx', 'cart', 'ctl:$60', 'ctl:ROM']
     print(f"{'path':5} {'config':8} {'dma':3} {'runs':>4} {'min':>6}  failures            "
           + ''.join(f'{t:>14}' for t in targets))
     for key in sorted(cells):

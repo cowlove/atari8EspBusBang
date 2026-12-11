@@ -1646,6 +1646,11 @@ int mainNO() {
 //   the held page's control word for the hold (the ctrl mode, box +14):
 //   $DA0A without MPD, with MPD only, with nothing, without the data; and
 //   MPD added at the cartridge, $D7xx and $90xx (main.cpp: 40-46).
+//   v8: two controls, in every configuration, for the A/B table: 47 the
+//   cartridge's STA $D301 held at an RTS ($60: main serves a "light" byte,
+//   0% in v5) and 48 BRK held at the IRQ vector's fetch, $FFFE (the Atari's
+//   own OS ROM serves it, 0 of ~3,500 in v4; mirror $7FFE; VIMIRQ points at
+//   an RTI; it halts on the stack page, HALT_STRESS).
 //   Contention: main's cartridge is virtual (the MMU maps the Atari's DRAM
 //   at $A000-$BFFF and extSel_ takes each read), so if the DRAM answers a
 //   held read until extSel_ lands, the bits where its byte differs from
@@ -1657,7 +1662,7 @@ int mainNO() {
 #ifdef STRESS_MEGACART
 #error "STRESS_LEADIN: the AtariMax build only (MegaCart's cartridge covers $8000-$BFFF)"
 #endif
-#define LD_VERSION 7
+#define LD_VERSION 8
 #define LD_CODE CART_BANK(6)
 #define LD_RODATA __attribute__((section(".bank6.rodata")))
 #define LD_CALL(function) CART_CALL(6, (function))
@@ -1724,12 +1729,24 @@ __asm__(
     LD_CART_STA("inc 0x06f0,x")
     LD_CART_STA("rol 0x06f0,x")
     ".balign 16, 0xea\n" LD_CART_PRE "pha\n\tldx 0x06f0,y\n\tpla\n\trts\n"
+    LD_CART_STA("")                            // v8: held at the RTS ($60)
     ".balign 256, 0xea\n"
     ".text\n");
 extern const uint8_t ldCartStubs[];
 #define LD_RAM_STUBS 0x9000   // $9000: JMP ($06E8), the dispatcher; stubs from $9010
 #define LD_D7_STUBS 0xd700    // main's PBI RAM ($D600-$D7FF), its shadow
 #define LD_PBI_STUB 0x90c0
+#define LD_BRK_STUB 0x90d0
+#define LD_BRK_HANDLER 0x90df   // RTI
+LD_RODATA static const uint8_t ldBrkStub[] = {
+    0xad, 0xed, 0x06, 0x8d, 0xe0, 0x06,          // arm
+    0x00, 0xea,                                   // brk (and its padding byte)
+    0x60};                                        // rts
+static volatile uint16_t * const ldVimirq = (volatile uint16_t *)0x0216;
+// VIMIRQ to put back before the shot's CLI (0: none): the BRK shot points it
+// at an RTI, and a real IRQ (main's PBI interrupt) after the CLI would find
+// that RTI, never be acknowledged, and fire again and again.
+static uint16_t ldVimirqRestore;
 LD_RODATA static const uint8_t ldPbiStub[] = {
     0xad, 0xed, 0x06, 0x8d, 0xe0, 0x06,          // arm (target mode: the id has 0x40)
     0xa0, 0x00,                                   // ldy #0
@@ -1781,6 +1798,10 @@ LD_CODE void ldSetup(void) {
     ldPutStubs(LD_RAM_STUBS);
     ldPutStubs(LD_D7_STUBS);
     for (uint8_t i = 0; i < sizeof ldPbiStub; i++) ldPut(LD_PBI_STUB + i, ldPbiStub[i]);
+    for (uint8_t i = 0; i < sizeof ldBrkStub; i++) ldPut(LD_BRK_STUB + i, ldBrkStub[i]);
+    ldPut(LD_BRK_HANDLER, 0x40);                                    // rti
+    // The OS ROM's IRQ vector at ^ $8000 ($7FFE), the BRK shot's mirror.
+    for (uint16_t a = 0xfffe; a != 0; a++) *(volatile uint8_t *)(a ^ 0x8000) = *(volatile uint8_t *)a;
     {
         const uint16_t cart = (uint16_t)(uintptr_t)ldCartStubs;
         for (uint16_t i = 0; i < 256; i++)
@@ -1845,6 +1866,7 @@ LD_CODE static void ldFireCtrl(uint8_t id, uint16_t entry, uint16_t held, uint8_
         "sta 0xd40e\n\t"        // the OS's NMIEN (VBI)
         : : : "a", "x", "y", "p", "memory");
     if (pbi) *(volatile uint8_t *)0xd1ff = 0x00;
+    if (ldVimirqRestore) { *ldVimirq = ldVimirqRestore; ldVimirqRestore = 0; }
     __asm__ volatile("cli" : : : "p", "memory");
     const uint8_t r = ldBox[LD_RESULT];
     const uint8_t slot = id & 0x3f;   // < LD_SLOTS
@@ -1888,6 +1910,15 @@ LD_CODE void ldRound(void) {
         const uint16_t rs = LD_RAM_STUBS + LD_STUB_OFS(0);
         ldFireCtrl(46, rs, rs + LD_HELD_STA, 0, LD_ADD_MPD);
     }
+    // v8's controls: main serving a light byte, and the Atari's own ROM.
+    {
+        const uint16_t ls = cart + LD_STUB_OFS(10);
+        ldFire(47, ls, ls + LD_HELD_STA, 0);
+        __asm__ volatile("sei" : : : "p", "memory");
+        ldVimirqRestore = *ldVimirq;   // ldFire() puts it back before its CLI
+        *ldVimirq = LD_BRK_HANDLER;
+        ldFire(48, LD_BRK_STUB, 0xfffe, 0);
+    }
     volatile uint8_t *a = (volatile uint8_t *)0x9000, *b = (volatile uint8_t *)0x1000;
     for (uint16_t i = 0; i < 256; i++)
         if (a[i] != b[i]) { ldMirrorBad++; b[i] = a[i]; }
@@ -1909,7 +1940,7 @@ static void ldMain(void) {
             printf("%ld %u %u %u:", ldRounds, c, cn, r);
             for (uint8_t n = 20; n < 29; n++) printf(" %u", ldFlips[n]);
             printf(" |");
-            for (uint8_t n = 40; n < 47; n++) printf(" %u", ldFlips[n]);
+            for (uint8_t n = 40; n < 49; n++) printf(" %u", ldFlips[n]);
             if (ldBad) printf(" B%u/%02x", ldBad, ldLastBad);
             if (ldMirrorBad) printf(" M%u", ldMirrorBad);
             if (ldUnderBad) printf(" U%u", ldUnderBad);

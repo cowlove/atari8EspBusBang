@@ -1990,7 +1990,7 @@ DRAM_ATTR uint32_t leadinLaMarks = 0;
 #endif
 // Which shots halt at a $D301 write (the rest push: PHA, JSR's target).
 static IRAM_ATTR inline bool ldHaltsAtD301(unsigned id) {
-    if (id >= 40 && id < 50) return id >= 44;
+    if (id >= 40 && id < 50) return id >= 44 && id != 48;   // 48: BRK, its pushes
     const unsigned b = id % 30;
     return b < 20 || b >= 26;
 }   // shots with ANTIC's DMA off (the 6502's per-boot choice) / on
@@ -4030,9 +4030,10 @@ void IFLASH_ATTR threadFunc(void *) {
             "cart pha;$BE, pbi off", "cart pha;$BE, pbi on", "$D7 pha;$BE, pbi off", "$D7 pha;$BE, pbi on",
             "$90 pha;$BE", "PBI ROM $DA0A (extSel+MPD)", "$D7 sta;$BE, pbi off", "$D7 sta;$BE, pbi on",
             "cart sta;$BE, pbi on", "?"};
-        static const char *const kLdCtrl[7] = {
+        static const char *const kLdCtrl[9] = {
             "$DA0A, MPD off (ROM fights main)", "$DA0A, MPD only (data floats)", "$DA0A, nothing (the ROM alone)",
-            "$DA0A, extSel+MPD, no data", "cart sta;$BE + MPD", "$D7 sta;$BE + MPD", "$90 sta;$BE + MPD"};
+            "$DA0A, extSel+MPD, no data", "cart sta;$BE + MPD", "$D7 sta;$BE + MPD", "$90 sta;$BE + MPD",
+            "CONTROL cart sta;$60 rts (light)", "CONTROL OS ROM $FFFE (BRK)"};
         LOG("LEADIN: %u shots (suite version %u), holds of %u us, %u ring laps, %u halts passed in target mode;"
             " ANTIC's DMA off for %u shots, on for %u\n",
             (unsigned)leadinShots, (unsigned)leadinVersion, (unsigned)HALT_LEADIN_US, (unsigned)leadinLaps,
@@ -4050,7 +4051,7 @@ void IFLASH_ATTR threadFunc(void *) {
             char name[48];
             const int b = k % 30;
             const char *under = k < 30 ? "" : ", under ~";
-            if (k >= 40 && k < 47) snprintf(name, sizeof name, "%s", kLdCtrl[k - 40]);
+            if (k >= 40 && k < 49) snprintf(name, sizeof name, "%s", kLdCtrl[k - 40]);
             else if (b < 9) snprintf(name, sizeof name, "cart sta;%s%s", kLdBytes[b], under);
             else if (b >= 10 && b < 19) snprintf(name, sizeof name, "$90 sta;%s", kLdBytes[b - 10]);
             else if (b >= 20) snprintf(name, sizeof name, "%s%s", kLdOther[b - 20], under);
