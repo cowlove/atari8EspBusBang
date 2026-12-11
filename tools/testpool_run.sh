@@ -55,7 +55,7 @@ FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=
 # pull-up (~45k to 3.3 V) on or off at random each boot (A15_PULLUP=2):
 # do PORTB holds lose A15 if held long enough, on the 800XL .1 and the
 # 600XL .3, and does a pull-up change it?
-LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DA15_PULLUP=2 -DEXIT_COREDUMP=0"
+LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=0"
 # 2026-12-11 (the user): do all 600XLs never flip and all 800XLs always?
 # FLIP on .2 (800XL) and .4 (600XL), LONG on .1 (800XL) and .3 (600XL); later
 # swap, so each machine runs both. (The 130XEs can't be held: ECI HALT isn't RDY.)
@@ -71,9 +71,9 @@ case "${HW_TYPE}" in
 # 2026-11-29, later: no -DBOOT_CONFIG: -bc SDX_AUTO writes config/current
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
-"1") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${LONG} -DLA_TRIGGER=1 ;; #800XL; analyzers here since 2026-12-11; LONG (FLIP before: 38 flips in 1,144 holds)
+"1") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${LONG} -DA15_PULLUP=0 -DLA_TRIGGER=1 ;; #800XL; A15_PULLUP=0 baseline before an external pull-up on A15 (2026-12-11); analyzers here since 2026-12-11; LONG (FLIP before: 38 flips in 1,144 holds)
 "2") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${FLIP} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; FLIP since 2026-12-11 (800XL vs 600XL: .2/.4 FLIP, .1/.3 LONG)
-"3") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${LONG} ;;   # board v2; 600XL; LONG (FLIP before: 0 flips in 133k holds)
+"3") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${LONG} -DA15_PULLUP=2 ;;   # board v2; 600XL; LONG (FLIP before: 0 flips in 133k holds)
 "4") tools/boot.sh -sc  -p -t 300 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${FLIP} ;;   # board v2; 600XL; FLIP since 2026-12-11 (800XL vs 600XL)
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE
