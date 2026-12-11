@@ -1658,6 +1658,13 @@ int mainNO() {
 //   53 the cartridge's STA $D301;$BE, 54 $D7xx's, 55 $90xx's (the Atari's
 //   own RAM under LEADIN: there the swap does nothing, a control).
 //   v9 also drops v6's DRAM-under toggling (ids 30-38, 50, 51, 58 no more).
+//   v10: v9's light byte helped the cartridge and $90xx (0 of 480 on .1)
+//   but not $D7xx (91%) nor $DA0A (MPD: 100%; there v7's 42, nothing
+//   driven, the FP ROM alone, slows it ~10x). $D7xx has no device behind
+//   it, so main may drive data without extSel_: 56 $D7xx $00 without
+//   extSel_, 57 $D7xx nothing driven (the bus floats), 30 $90xx with extSel_
+//   and data off (the Atari's DRAM answers, under LEADIN64 too). All get
+//   their lines back 200 us and the real byte 50 us before the release.
 //   Contention: main's cartridge is virtual (the MMU maps the Atari's DRAM
 //   at $A000-$BFFF and extSel_ takes each read), so if the DRAM answers a
 //   held read until extSel_ lands, the bits where its byte differs from
@@ -1669,7 +1676,7 @@ int mainNO() {
 #ifdef STRESS_MEGACART
 #error "STRESS_LEADIN: the AtariMax build only (MegaCart's cartridge covers $8000-$BFFF)"
 #endif
-#define LD_VERSION 9
+#define LD_VERSION 10
 #define LD_CODE CART_BANK(6)
 #define LD_RODATA __attribute__((section(".bank6.rodata")))
 #define LD_CALL(function) CART_CALL(6, (function))
@@ -1929,6 +1936,13 @@ LD_CODE void ldRound(void) {
         const uint16_t rs = LD_RAM_STUBS + LD_STUB_OFS(0);
         ldFireCtrl(55, rs, rs + LD_HELD_STA, 0, LD_LIGHT);
     }
+    // v10: $D7xx without extSel_; $90xx answered by the Atari's DRAM.
+    ldFireCtrl(56, ds, ds + LD_HELD_STA, 0, LD_LIGHT | LD_NO_EXTSEL);
+    ldFireCtrl(57, ds, ds + LD_HELD_STA, 0, LD_NO_EXTSEL | LD_NO_DATA);
+    {
+        const uint16_t rs = LD_RAM_STUBS + LD_STUB_OFS(0);
+        ldFireCtrl(30, rs, rs + LD_HELD_STA, 0, LD_NO_EXTSEL | LD_NO_DATA);
+    }
     // v8's controls: main serving a light byte, and the Atari's own ROM.
     {
         const uint16_t ls = cart + LD_STUB_OFS(10);
@@ -1962,6 +1976,7 @@ static void ldMain(void) {
             for (uint8_t n = 40; n < 49; n++) printf(" %u", ldFlips[n]);
             printf(" |");
             for (uint8_t n = 52; n < 56; n++) printf(" %u", ldFlips[n]);
+            printf(" | %u %u %u", ldFlips[56], ldFlips[57], ldFlips[30]);
             if (ldBad) printf(" B%u/%02x", ldBad, ldLastBad);
             if (ldMirrorBad) printf(" M%u", ldMirrorBad);
             if (ldUnderBad) printf(" U%u", ldUnderBad);

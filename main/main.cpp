@@ -4092,6 +4092,9 @@ void IFLASH_ATTR threadFunc(void *) {
             static const char *const kLdLight[4] = {"LIGHT $DA0A ($00 till 50 us)", "LIGHT cart sta;$BE ($00)",
                                                     "LIGHT $D7 sta;$BE ($00)", "LIGHT $90 sta;$BE ($00)"};
             if (k >= 40 && k < 49) snprintf(name, sizeof name, "%s", kLdCtrl[k - 40]);
+            else if (k == 56) snprintf(name, sizeof name, "%s", "V10 $D7 $00, no extSel");
+            else if (k == 57) snprintf(name, sizeof name, "%s", "V10 $D7 nothing driven");
+            else if (k == 30) snprintf(name, sizeof name, "%s", "V10 $90 the Atari's DRAM answers");
             else if (k >= 52 && k <= 55) snprintf(name, sizeof name, "%s", kLdLight[k - 52]);
             else if (b < 9) snprintf(name, sizeof name, "cart sta;%s%s", kLdBytes[b], under);
             else if (b >= 10 && b < 19) snprintf(name, sizeof name, "$90 sta;%s", kLdBytes[b - 10]);

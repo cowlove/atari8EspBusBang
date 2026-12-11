@@ -18,6 +18,8 @@ def target(sid, held, name):
         return 'ctl:$60'   # v8 control: main serves a light byte
     if sid == 48:
         return 'ctl:ROM'   # v8 control: the Atari's OS ROM ($FFFE, BRK)
+    if sid in (56, 57, 30):
+        return {56: 'v10:$D7 $00', 57: 'v10:$D7 none', 30: 'v10:$90 DRAM'}[sid]
     if 52 <= sid <= 55:
         return {52: 'L:$DA0A', 53: 'L:cart', 54: 'L:$D7xx', 55: 'L:$90xx'}[sid]   # v9: $00 through the hold
     if held == 'da0a':
@@ -66,7 +68,7 @@ def main():
         if a.runs:
             print(f'{base[:15]} {key[0]:5} {key[1]:8} dma {key[2]:3} DONE {done.group(1):>8} {done.group(2):>3} '
                   f'{done.group(3)[:50]}')
-    targets = ['$DA0A', '$D7xx', '$90xx', 'cart', 'ctl:$60', 'ctl:ROM', 'L:$DA0A', 'L:cart', 'L:$D7xx', 'L:$90xx']
+    targets = ['$DA0A', '$D7xx', '$90xx', 'cart', 'ctl:$60', 'ctl:ROM', 'L:$DA0A', 'L:cart', 'L:$D7xx', 'L:$90xx', 'v10:$D7 $00', 'v10:$D7 none', 'v10:$90 DRAM']
     print(f"{'path':5} {'config':8} {'dma':3} {'runs':>4} {'min':>6}  failures            "
           + ''.join(f'{t:>14}' for t in targets))
     for key in sorted(cells):
