@@ -1889,11 +1889,10 @@ LD_CODE static void ldFireCtrl(uint8_t id, uint16_t entry, uint16_t held, uint8_
 
 LD_CODE void ldRound(void) {
     const uint16_t cart = (uint16_t)(uintptr_t)ldCartStubs;
-    // v9: no more DRAM-under toggling (v6's contention test: no effect).
-    // Switching the cartridge off and on between rounds raced with the next
-    // $D301 hold: main sometimes stopped serving the cartridge during it
-    // (csim, v6-v8: the 6502 then latched the DRAM's complement; TODO.md),
-    // and may have caused .2's early LEADIN crashes. The ids stay put.
+    // v9: no more DRAM-under toggling (v6's contention test: no effect;
+    // the ids stay put). Not a race, as first suspected: csim's CIMs in
+    // cartridge code at a run's very end were its exit detaching the bus
+    // under a held shot (AGENTS.md's end-of-run CIM).
     const uint8_t cx = 0;
     for (uint8_t n = 0; n < LD_BYTES; n++) {
         const uint16_t c = cart + LD_STUB_OFS(n), r = LD_RAM_STUBS + LD_STUB_OFS(n);
