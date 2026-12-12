@@ -62,7 +62,9 @@ FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=
 # DMA off on a random half of boots; LEADIN or LEADIN64 at random per boot:
 # RAM the Atari's own or main's.)
 LEADIN="-DHALT_STRESS=1 -DHALT_LEADIN=1 -DEXIT_COREDUMP=0"   # suite v10 soak on .1 .2 .3 .4 .8 from 2026-12-11 20:49 UTC (.4 from 21:20): leadin_ab_table.py / la_drift_summary.py --since 20261211.204900
-LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=0"
+LONG="-DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=0"
+# 2 ms holds since 2026-12-12 ~23:59 UTC (the user: evictions hold ~1.2 ms at
+# most; 10 ms before: A15 drifted 3-10 ms in on the 800XLs, never under 2).
 # LIGHT (2026-12-12, the user): the light byte, the suite's most promising
 # knob, in real stretched holds: every XL runs LONG on SDX_AUTO with
 # -DHALT_LIGHT=2 (main serves $00 at the held address, the real byte 50 us
