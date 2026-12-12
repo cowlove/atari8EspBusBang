@@ -1665,6 +1665,10 @@ int mainNO() {
 //   extSel_, 57 $D7xx nothing driven (the bus floats), 30 $90xx with extSel_
 //   and data off (the Atari's DRAM answers, under LEADIN64 too). All get
 //   their lines back 200 us and the real byte 50 us before the release.
+//   v11 (2026-12-12): 56 dropped (main driving a byte without extSel_). .1's
+//   analyzer answered v10's question: with nothing driven, a held $D71C read
+//   $FF (the XL's pull-ups, not its DRAM), so 56 fought nothing; it isn't a
+//   candidate rule (the light byte, 52-55, is).
 //   Contention: main's cartridge is virtual (the MMU maps the Atari's DRAM
 //   at $A000-$BFFF and extSel_ takes each read), so if the DRAM answers a
 //   held read until extSel_ lands, the bits where its byte differs from
@@ -1676,7 +1680,7 @@ int mainNO() {
 #ifdef STRESS_MEGACART
 #error "STRESS_LEADIN: the AtariMax build only (MegaCart's cartridge covers $8000-$BFFF)"
 #endif
-#define LD_VERSION 10
+#define LD_VERSION 11
 #define LD_CODE CART_BANK(6)
 #define LD_RODATA __attribute__((section(".bank6.rodata")))
 #define LD_CALL(function) CART_CALL(6, (function))
@@ -1937,7 +1941,7 @@ LD_CODE void ldRound(void) {
         ldFireCtrl(55, rs, rs + LD_HELD_STA, 0, LD_LIGHT);
     }
     // v10: $D7xx without extSel_; $90xx answered by the Atari's DRAM.
-    ldFireCtrl(56, ds, ds + LD_HELD_STA, 0, LD_LIGHT | LD_NO_EXTSEL);
+    // (v11: 56, $D7xx $00 without extSel_, dropped: see the header.)
     ldFireCtrl(57, ds, ds + LD_HELD_STA, 0, LD_NO_EXTSEL | LD_NO_DATA);
     {
         const uint16_t rs = LD_RAM_STUBS + LD_STUB_OFS(0);
