@@ -72,6 +72,10 @@ Today's coarse csim reboot fails the same rotation at its second boot.
   data-byte bank select, is fixed when core 1 starts, so a configuration needing the other one
   falls back to a reset of main). Not in the list: HELLO (its 10 s WATCHDOG_SEC, never fed, ends
   every run of it) and DOSX (no I/O and no screen on a cold boot too: `-2 IO timeout`).
+  The rotations (`quickpick_stress.bat`, `quickpick_rotation_hw.sh`'s list) now leave STRESS_MC
+  out too (2026-12-12, the user: test only what a warm restart boots): its fallback reset goes
+  through the sled, which wedged once at `$0629` in its stub after that reset (.1); the sled is
+  to go with the GPIO43 board spin or a working reset line, so it isn't being chased.
   Open: main's LOG route to the Sidecar can still close under HELLO_CART's screen-text flood
   (a warm restart re-opens it; lines in between are lost).
 - Hardware risks csim can't show:

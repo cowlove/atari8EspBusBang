@@ -30,9 +30,10 @@ while getopts "p:a:" o; do
 done
 shift $((OPTIND - 1))
 CONFIGS=("$@")
-[ ${#CONFIGS[@]} -eq 0 ] && # (not HELLO: its configuration's 10 s watchdog, which it never feeds, ends
-# any run of it at ~12 s)
-CONFIGS=(SDX_AUTO BANKTEST BASIC SDX_AUTO HELLO_CART SDX_XL STRESS TBASIC STRESS_MC BASIC DOSX)
+[ ${#CONFIGS[@]} -eq 0 ] && # Configurations a warm restart boots (not STRESS_MC: its MegaCart needs a
+# reset of main and the sled; not HELLO: its 10 s watchdog, never fed, ends
+# any run; not DOSX: it doesn't boot); spiffs/config/quickpick_stress.bat's list.
+CONFIGS=(SDX_AUTO BANKTEST BASIC SDX_AUTO HELLO_CART SDX_XL STRESS TBASIC)
 D=~/src/atari8EspBusBang.$SLOT
 [ -d "$D" ] || { echo "no checkout $D"; exit 2; }
 HOST=$(grep -h '^NET_HOST=\|^SIDECAR_HOST=' "$D/tools/config" | head -1 | cut -d= -f2 | sed 's/#.*//' | tr -d '" ')

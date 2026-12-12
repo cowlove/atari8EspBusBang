@@ -2,9 +2,10 @@
 # configurations, 40 s each, then again from the top, forever. Started by
 # QUICKPICK_STRESS.cfg's BOOT_BATCH (at main's first BOOT COMPLETE), or typed:
 # "batch quickpick_stress.bat"; stop it with "batch -abort". A build with
-# -DWARM_RESTART=1 restarts main warm (STRESS_MC's cartridge, and the step
-# back from it, still reset main); without it each step is a safe reboot.
-# (Not HELLO: its 10 s watchdog ends any run; not DOSX: it doesn't boot.)
+# -DWARM_RESTART=1 restarts main warm at every step; without it each step is
+# a safe reboot. Only configurations a warm restart can boot: not STRESS_MC
+# (its MegaCart needs core 1's other loop: a reset of main and the sled), not
+# HELLO (its 10 s watchdog ends any run), not DOSX (it doesn't boot).
 sleep 40
 config current BANKTEST
 config reselect
@@ -31,14 +32,6 @@ config reselect
 reboot
 sleep 40
 config current TBASIC
-config reselect
-reboot
-sleep 40
-config current STRESS_MC
-config reselect
-reboot
-sleep 40
-config current BASIC
 config reselect
 reboot
 sleep 40
