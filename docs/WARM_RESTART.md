@@ -1,0 +1,114 @@
+# Warm restart of main (design, step 1)
+
+Status: a sketch for discussion (2026-12-12). The goal (the user, 2026-12-11):
+main resets and reinitializes with a new boot configuration (QUICK PICK, Boot
+now) without a chip reset: no ROM boot, no D5-high window, no link relock.
+The overall plan is in `TODO.md` ("Warm restart of main"); this file is step 1:
+the setup and teardown sequences, and the audit of per-boot state.
+
+## Shape
+
+- **Each class or module that owns per-boot state gets a `teardown()`** (or
+  uses an existing one: `ExtBankPool::release()`, `AtariCart::close()`,
+  `Sio::unmount()`). Its data stays its own: no consolidation into one struct.
+- **Two global sequence functions**, the only places that call them, in a fixed
+  order with nothing in between (so no small allocation sneaks between the
+  big ones, and the warm restart and a cold boot can't drift apart):
+  - `bootAtariSetup()`: setup()'s Atari half, moved out of setup() unchanged
+    in order. setup() calls it once; the warm restart calls it after
+    `bootAtariTeardown()`.
+  - `bootAtariTeardown()`: the reverse order.
+- **Loose per-boot globals** (counters, detector state, flags) get a reset
+  function next to their data (`wedgeResetForBoot()`, `haltStatsResetForBoot()`,
+  ...), called from the sequence functions. Some may become small classes.
+
+## The sequences
+
+```
+bootAtariSetup():                       bootAtariTeardown():  (reverse)
+  chooseBootConfig()                      mountsTeardown()       sio.unmount(0..7), the Sidecar's side
+  baseRamInit()          atariRam         cioFiles->teardown()   close every IOCB
+  extMem.init(...)                        atariCart.close()
+  (psram buffer: once, not here)          mmuTeardown()          tables; base-RAM pieces; bank L1Blocks
+  openCartImage(config.cartImage)         extMem.release()       + premap, counts
+  pbiROM[DISABLE_BASIC] = ...             baseRamTeardown()      atariRam
+  pinReleaseMask's halt bit (config)      sledTeardown()         sledLow/sledAll/sledEmptyLow
+  mmuInit()                               per-boot resets        (the audit, below)
+  mountDiskSpecs(config.diskSpec)
+  enableBus()
+  sledPrepare()
+```
+
+setup() keeps everything once-per-chip: pins, dedic routing, spiffs, USB, the
+link (`sidecarHost.begin()`), the psram buffer, sysMonitor, the telnet and
+screenshot streams, `startCpu1()`. Today some of those are interleaved with
+the Atari half (e.g. `extMem.init()` before the psram buffer, the pin setup
+between `openCartImage()` and `mmuInit()`); step 1 checks each reorder for a
+dependency before moving it.
+
+## The warm restart around them (step 3, for context)
+
+From `safeRebootParked()`: the 6502 is in the stack wait in its own page 1,
+the bus detached, core 0 cold, core 1 stalled (RUNSTALL) on the transparent
+map. Then:
+
+1. `bootAtariTeardown()`.
+2. `bootAtariSetup()` builds the new map into `mmuState`.
+3. Save it and put the transparent map back (a `disableBus()` that saves the
+   *new* tables; today's `disableBus()` would save whatever is in
+   `mmuState`). Check the tables (`mmuCheckCtrlWords()`) before core 1 runs.
+4. Release core 1; `sledRun()` cold-starts the parked 6502 as at a boot.
+
+## The audit: per-boot state
+
+From a scan of `main/` for non-const file-scope and function-static variables
+(233 candidates, heuristic: multi-line declarations can be missed; re-run
+before step 1 lands). Per-chip and constant ones are left out of this table.
+
+### Hazards found (would break or leak on a second `bootAtariSetup()`)
+
+| Where | What | Why it matters | Fix |
+|---|---|---|---|
+| `main.cpp` setup() | `setupComplete` returns early | the warm path can't call setup() | the sequence functions (above) |
+| `main.cpp` `disableBus()` | `static firstrun`: `dummyL1Block`'s halt ctrl set once if `config.haltAvailable` | a restart to another `HALT_LINE` keeps the old ctrl | set it in `mmuInit()` from the config, every time |
+| `main.cpp` `sledPrepare()` | `sledLow`, `sledAll`, `sledEmptyLow` malloc'd every call | leaks 3 L1Blocks per restart | `sledTeardown()` frees them |
+| `main.cpp` setup() | `atariRam` heap_caps_aligned_alloc | leak | `baseRamInit()`/`baseRamTeardown()` |
+| `main.cpp` setup() | `cioFiles = new CioDispatcher()`, `structLogsInit()`, `sysMonitor = new` | rerunning leaks; open IOCBs survive | `cioFiles` teardown (close); the other two stay once-per-chip |
+| `mmu.cpp` `mmuBuildBankBlocks()` | `static built[]` freed only at the next build | fine as is, but `mmuTeardown()` should free them (no stale pointers into freed banks) | free in `mmuTeardown()` |
+| `pbi.cpp` | `memProbeActive`, `memProbeTopKb`, `memProbeNativeBanks`, `haltLineDetected`, `memProbeSaved` | AUTO memory follows the probe; stale values size the next map | reset; the 6502's PBI_INIT reruns the probe |
+| `main.cpp`/`core1.cpp` | `cartBankLatch`, `savedCartBank` | `enableBus()` restores `savedCartBank`: the old cartridge's bank | reset with the cartridge |
+| `mmu.cpp` | `d000Write`, `d000Read` (PORTB, `$D1FF`, `$D500` shadows) | old PORTB/bank state on the new map | `mmuInit()` resets them (it fills `$D600-$D7FF` only today) |
+
+### Per-boot counters and detectors (reset, or the new boot's report and watchdogs inherit them)
+
+| Module | Variables | Reset in |
+|---|---|---|
+| run clock, watchdogs | `elapsedSec`, `lastIoSec`, `secondsWithoutWD`, `consecutiveBusIdle`, `lastScreenShot`, `resumeTimeouts`, `writesRefreshLow`, `refreshLowWarned` | `runStateResetForBoot()` |
+| exit | `exitReason`, `exitFlag`, `exitHotFormat`, `exitHotArg`, `core1Frozen` and its heads, `freeze*` | the same |
+| PBI | `rebootRequested`, `requestLeaveHalted`, `enableBusInTicks`, `lastPbiReq`, `deferredInterrupt`, `interruptRequested`, `diskRotatePending` | `pbiResetForBoot()` |
+| bmon (`bmon.cpp`) | tails, laps, maxima, hwm, depth histograms, last-drain stamps, `mmuChangeBmonMax*` | `bmonResetForBoot()` (heads: core 1's, zeroed on the re-attach) |
+| wedge detector | `wedgeHist`, `wedgeN`, `wedgeCand`, `wedgeVotes`, `wedgeSkipTo`, `wedgeFired`, `wedge*` records | `wedgeResetForBoot()` |
+| BRK trap | `brkArm`, `brkPending`, `brkSince0205`, `brkAt`, `wedgeBrk` | the same |
+| halt statistics | `haltLat*`, `haltObs*`, `haltLong*`, `haltDrop*`, `haltRunOn*`, `haltHold*`, `leadin*` | `haltStatsResetForBoot()` |
+| sled | `sledLoop*`, `sledCap*`, `sledSnap*`, `sledGo*`, `sledResult`, `sledParkUs`, `sledRestart*` | `sledTeardown()` |
+| screen | `screenScrape.cpp`'s `previous`/`havePrevious` (function statics) | a reset hook, or harmless (it diffs against the old screen once) |
+
+### Deliberately not reset
+
+- RTC_NOINIT records (`busProbeRestart`, `resetAfterRtc`, `sledRestartRtc`,
+  `probeAborts`): they describe chip resets; a warm restart isn't one.
+- `RESET_AFTER`'s and the `TEST_*` knobs' arming: test knobs; decide per knob
+  when one is run across warm restarts.
+- Link, Sidecar host, Wi-Fi, LED, USB, profiling, the boot-pin report.
+
+## Testing step 1
+
+- csim `BUS_CYCLE=1`: its in-process main reboot (`csim_app_reboot()`) runs
+  setup() again over leftover state, which is the warm restart's rebuild
+  without the teardown. Route it through `bootAtariTeardown()` +
+  `bootAtariSetup()`; the Boot now sweep through 11 configurations (died
+  BANKTEST → CONAN, TODO.md) is the regression test, many times over.
+- Heap: log both heaps' free and largest block at each restart; a sweep of
+  dozens of restarts must show them flat.
+- Hardware: a cold boot must be unchanged (the same `BOOT_TIME`, the same
+  pool results) before any warm restart exists.
