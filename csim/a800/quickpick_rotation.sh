@@ -94,9 +94,19 @@ done = next((l for l in lines if l.startswith('DONE ')), None)
 cim = [i for i, l in enumerate(lines) if 'CIM encountered' in l]
 # Each reboot's outcome, in order: the k-th ends boot k (the Sidecar prints
 # the next configuration at "config reselect", before the reboot).
-outcomes = [('WARM_RESTART: the 6502 parked' in l or 'main parked the 6502 (RebootReady)' in l)
-            for l in lines if 'WARM_RESTART: the 6502 parked' in l or 'main parked the 6502 (RebootReady)' in l
-            or 'no RebootReady from main' in l]
+# (a warm restart that falls back to a reset logs "bank select changes"
+# after its "parked", which a busy link may lose: one outcome either way)
+outcomes = []
+for l in lines:
+    if 'bank select changes' in l and outcomes and outcomes[-1] == 'parked':
+        continue
+    if 'WARM_RESTART: the 6502 parked' in l:
+        outcomes.append('parked')
+    elif 'main parked the 6502 (RebootReady)' in l or 'bank select changes' in l:
+        outcomes.append(True)
+    elif 'no RebootReady from main' in l:
+        outcomes.append(False)
+outcomes = [o is not False for o in outcomes]
 fails = 0
 for k, w in enumerate(want):
     if k >= len(starts):

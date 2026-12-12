@@ -30,7 +30,9 @@ while getopts "p:a:" o; do
 done
 shift $((OPTIND - 1))
 CONFIGS=("$@")
-[ ${#CONFIGS[@]} -eq 0 ] && CONFIGS=(SDX_AUTO BANKTEST BASIC SDX_AUTO HELLO_CART SDX_XL STRESS TBASIC STRESS_MC HELLO DOSX)
+[ ${#CONFIGS[@]} -eq 0 ] && # (not HELLO: its configuration's 10 s watchdog, which it never feeds, ends
+# any run of it at ~12 s)
+CONFIGS=(SDX_AUTO BANKTEST BASIC SDX_AUTO HELLO_CART SDX_XL STRESS TBASIC STRESS_MC BASIC DOSX)
 D=~/src/atari8EspBusBang.$SLOT
 [ -d "$D" ] || { echo "no checkout $D"; exit 2; }
 HOST=$(grep -h '^NET_HOST=\|^SIDECAR_HOST=' "$D/tools/config" | head -1 | cut -d= -f2 | sed 's/#.*//' | tr -d '" ')
@@ -110,9 +112,19 @@ starts = [i for i, l in enumerate(lines) if re.search(r'boot config: \S+ \(.*\),
 if want and (not starts or re.search(r'boot config: (\S+)', lines[starts[0]]).group(1) != want[0]):
     starts = [0] + starts
 done = next((l for l in lines if re.match(r'^(\[\d{5}\] )?DONE ', l)), None)
-outcomes = [('WARM_RESTART: the 6502 parked' in l or 'main parked the 6502 (RebootReady)' in l)
-            for l in lines if 'WARM_RESTART: the 6502 parked' in l or 'main parked the 6502 (RebootReady)' in l
-            or 'no RebootReady from main' in l]
+# (a warm restart that falls back to a reset logs "bank select changes"
+# after its "parked", which a busy link may lose: one outcome either way)
+outcomes = []
+for l in lines:
+    if 'bank select changes' in l and outcomes and outcomes[-1] == 'parked':
+        continue
+    if 'WARM_RESTART: the 6502 parked' in l:
+        outcomes.append('parked')
+    elif 'main parked the 6502 (RebootReady)' in l or 'bank select changes' in l:
+        outcomes.append(True)
+    elif 'no RebootReady from main' in l:
+        outcomes.append(False)
+outcomes = [o is not False for o in outcomes]
 fails = 0
 for k, w in enumerate(want):
     if k >= len(starts):
