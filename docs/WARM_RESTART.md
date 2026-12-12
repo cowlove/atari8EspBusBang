@@ -1,6 +1,54 @@
 # Warm restart of main (design, step 1)
 
-Status: a sketch for discussion (2026-12-12). The goal (the user, 2026-12-11):
+Status (2026-12-12): working in csim behind `-DWARM_RESTART=1` (off by
+default; not yet on hardware). `csim/a800/quickpick_rotation.sh` (Boot now
+through 11 configurations, the old BANKTEST -> CONAN failure among them)
+passes: 3 rounds, 33 boots, 32 warm restarts, 0 resets of main, no CIM.
+Today's coarse csim reboot fails the same rotation at its second boot.
+
+### What it does now
+
+- `safeRebootParked()`: sets the Sidecar's `WarmRestart` system flag (the
+  Sidecar cancels its reset and clears the flag) and `warmRestartPending`;
+  `handlePbiRequestHot()` leaves the 6502 in the stack wait; `core0Loop()`
+  returns (its loop conditions check the flag beside `exitFlag`).
+- `threadFunc()` loops: `warmRestart()` detaches, stalls core 1, fetches the
+  configuration (`chooseBootConfig()`: the Config object on request, no boot
+  report, no link restart), re-applies the halt line, `bootAtariTeardown()`,
+  `bootAtariSetup()` (ends on the transparent map, the new tables saved),
+  resets per-boot state, releases core 1; `core0Loop()`'s sled catches the
+  parked 6502 as at a boot.
+- `bootAtariTeardown()`: every drive unmounted (the Sidecar's too), the
+  cartridge closed, `mmuInit()`'s base-RAM pieces freed, `extMem.release()`,
+  `atariRam` freed, `mmuResetBusState()` (the PBI ROM, the `$D000-$D7FF`
+  shadows, `cartBankLatch`, `savedCartBank`, now in mmu.cpp).
+- AUTO memory: the probe's results stay (machine constants), so PBI_INIT
+  skips the probe; `bootAtariSetup()` re-applies AUTO memory from them
+  (`memProbeReapply()`, after `mmuInit()`).
+- The run's clock stays monotonic (`elapsedSec`: RUN_SEC, DONE, and the
+  function statics that remember times on it, e.g. the `io:` line's
+  `lastPrint`: resetting it silenced main for a boot's length). Boot-relative
+  checks count from `bootStartSec`/`ioCountAtBoot` (the boot keys at 15 s,
+  the 1 s statistics reset, `INTERRUPT_START_SEC`), 0 at a cold boot.
+- Pending interrupts cleared (`deferredInterrupt`, `sysMonitorRequested`;
+  `clearInterrupt()` the line and `interruptRequested`): `core0Loop()`'s last
+  pass raised one with the device still selected, deferred, and it fired
+  into the new 6502's OS init with PDIMSK cleared: an IRQ storm.
+- csim emulates core 1's cold stall (`csim_core1_stall()`): stalled, no loop
+  body runs and atari800's memory answers, as on the hardware (the rebuild
+  rewrites the live tables under a stalled core 1).
+
+### Still to do
+
+- Hardware: the pool's soak of quick picks (TODO.md); the hot-path checks
+  passed in the build (`-DWARM_RESTART=1` compiles clean).
+- Fields a warm restart can't change (the halt line, environment fields):
+  fall back to the reset when they differ (the `BootConfig` table).
+- The rest of the audit's per-boot state (wedge, BRK trap, halt statistics,
+  the sled's records): reset in the warm path or kept as run totals; CIO
+  files (`cioFiles`) aren't closed yet.
+- Heap: csim's heap figures are fake; watch both heaps across restarts on
+  the hardware. The goal (the user, 2026-12-11):
 main resets and reinitializes with a new boot configuration (QUICK PICK, Boot
 now) without a chip reset: no ROM boot, no D5-high window, no link relock.
 The overall plan is in `TODO.md` ("Warm restart of main"); this file is step 1:

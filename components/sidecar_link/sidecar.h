@@ -362,6 +362,12 @@ enum class SidecarSystemFlag : uint32_t {
     // soak, -DRESET_REPEAT: a software restart keeps its RTC record): the
     // Sidecar records its REBOOT_TIMELINE across it, and resets nothing.
     RestartingSelf = 1u << 2,
+    // Main has parked the 6502 for a safe reboot (SidecarMainFlag::Reboot)
+    // and restarts warm (-DWARM_RESTART=1, docs/WARM_RESTART.md): no chip
+    // reset; it fetches the Config object again and rebuilds. The Sidecar
+    // cancels the reset it was about to make, and clears the flag (each warm
+    // restart sets it afresh).
+    WarmRestart = 1u << 3,
 };
 enum class SidecarSampleAction : uint8_t {
     None = 0,

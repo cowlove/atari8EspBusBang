@@ -110,10 +110,19 @@ static IRAM_ATTR __attribute__((noinline)) void coldCore1Stall() {
 static IRAM_ATTR __attribute__((noinline)) void coldCore1Release() {
     REG_CLR_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
 }
+#elif COLD_CORE1_STALL && defined(CSIM) && defined(CSIM_BUS_CYCLE)
+extern "C" void csim_core1_stall(int on);   // csim/a800/csim_atari800.cpp: serves nothing while stalled
+static inline void coldCore1Stall() { csim_core1_stall(1); }
+static inline void coldCore1Release() { csim_core1_stall(0); }
 #else
 static inline void coldCore1Stall() {}
 static inline void coldCore1Release() {}
 #endif
+// For main.cpp's warm restart (the same stall around its rebuild).
+void core1StallCold(bool on) {
+    if (on) coldCore1Stall();
+    else coldCore1Release();
+}
 
 struct ScopedInterruptEnable { 
     // TODO: make re-entrant: only perform enable-interrupts step if interrupts are 
@@ -674,6 +683,15 @@ static void autoMemConfig(int minBaseRam, int minFreeSram) {
            halt ? "used" : "absent", (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
 
+// A warm restart (bootAtariSetup()): the probe's results are the machine's,
+// so PBI_INIT skips the probe (RES_FLAG_PROBE_SKIP) and its AUTO memory
+// with it: apply it here instead, from what the first boot's probe found.
+// Nothing before the first probe.
+void memProbeReapply() {
+    if (config.autoMem && memProbeTopKb >= 0)
+        autoMemConfig(config.autoMinBaseRam, config.autoMinFreeSram);
+}
+
 static void memProbeReport() {
     const uint8_t *ram = (const uint8_t *)&pbiROM[PBIROM_PROBE_RAM - 0xd800];
     const uint8_t *banks = (const uint8_t *)&pbiROM[PBIROM_PROBE_BANKS - 0xd800];
@@ -1025,6 +1043,7 @@ DRAM_ATTR int requestLeaveHalted = 0;
 // A safe reboot (main.cpp's requestSafeReboot()): the next IRQ call
 // reboots main from the cold handler, the 6502 parked in its own RAM.
 DRAM_ATTR volatile int rebootRequested = 0;
+DRAM_ATTR volatile int warmRestartPending = 0;   // safeRebootParked() -> threadFunc()'s warmRestart()
 
 #ifdef ATARI800_SIM
 extern "C" CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
@@ -1093,6 +1112,14 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
     busyWait6502Ticks(100);
     resume6502();
     busyWait6502Ticks(5);
+#endif
+#if defined(WARM_RESTART) && WARM_RESTART
+    if (warmRestartPending) {   // safeRebootParked(): the 6502 stays in the stack wait for the rebuild
+        bmonDropWrites(kDropPbiEnd);
+        bmonRdTail = bmonRdHead;
+        pbiRequest->req = 0;
+        return;
+    }
 #endif
     bmonDropWrites(kDropPbiEnd);
     if ((pbiRequest->req & REQ_FLAG_STACKWAIT) != 0) {

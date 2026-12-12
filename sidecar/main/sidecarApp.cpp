@@ -159,6 +159,7 @@ uint8_t nextBootFlags = 0;
 uint32_t systemFlags = 0;
 bool bootCompletePending = false;   // set by the handler, acted on in sidecarAppPoll()
 bool rebootReadyPending = false;    // main's RebootReady: the reset, in rebootPoll()
+bool warmRestartPending = false;    // main's WarmRestart: no reset (rebootPoll())
 bool restartingSelfPending = false; // main's RestartingSelf: a timeline across its restart (rebootPoll())
 int64_t restartTimelineUntilUs = 0; // that timeline's end: main's boot report marks it till then
 // BOOT_EXPECTED_COMPLETE: 5 s after a boot report that leads to a normal
@@ -502,6 +503,11 @@ protected:
         constexpr uint32_t kRestartingSelf = static_cast<uint32_t>(SidecarSystemFlag::RestartingSelf);
         if ((systemFlags & kRestartingSelf) && !(before & kRestartingSelf))
             restartingSelfPending = true;   // the timeline, in rebootPoll()
+        constexpr uint32_t kWarmRestart = static_cast<uint32_t>(SidecarSystemFlag::WarmRestart);
+        if (systemFlags & kWarmRestart) {
+            warmRestartPending = true;      // in rebootPoll()
+            systemFlags &= ~kWarmRestart;   // one shot: the next warm restart sets it again
+        }
 #ifndef CSIM
         SidecarSamplerAction action = SidecarSamplerAction::Report;
         switch (static_cast<SidecarSampleAction>(command.body.sampleAction)) {
@@ -3977,6 +3983,14 @@ static int64_t rebootResetAtUs = 0;   // RebootReady came: the reset at this tim
 static int64_t restartMarkAtUs = 0;   // RestartingSelf came: main restarts at about this time
 void rebootPoll(int64_t now)
 {
+    if (warmRestartPending) {
+        warmRestartPending = false;
+        printf("REBOOT: main restarts warm (WarmRestart): no reset\n");
+        rebootDeadlineUs = 0;
+        rebootResetAtUs = 0;
+        rebootReadyPending = false;
+        return;
+    }
     if (restartingSelfPending) {
         // Main restarts itself in 200 ms (the reboot soak, the sled loop
         // test): a timeline from now to 2 s in, 5 ms buckets (the parked

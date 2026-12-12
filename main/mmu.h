@@ -125,6 +125,11 @@ struct L1Block {
 extern RAM_VOLATILE L1Block l1Blocks[nrL1Blocks];
 
 extern uint8_t cartBankLatch;   // core1.cpp: the D500_ADDR cart bank
+extern uint8_t savedCartBank;   // mmu.cpp: cartBankLatch across disableBus()/enableBus()
+// The MMU's bus state back to a boot's (warm restart, docs/WARM_RESTART.md):
+// the PBI ROM afresh, the $D000-$D7FF shadows (PORTB, $D1FF, $D500, the PBI
+// RAM), the cartridge bank latch and its saved copy. Not pinReleaseMask.
+void mmuResetBusState();
 
 // Core 1 hot data (mmuState, the static L1Blocks, d000Read/d000Write,
 // pbiROM, bmonArray/bmonHead/bmonTail, cartBankLatch) lives in .bss, not

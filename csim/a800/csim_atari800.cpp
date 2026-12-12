@@ -213,6 +213,17 @@ int csim_fake_bus_cycle(uint16_t addr, bool read, uint8_t *data) {
 extern "C" uint8_t GTIA_TRIG[4];
 extern "C" uint8_t GTIA_TRIG_latch[4];
 
+// Core 1 stalled (RUNSTALL, main's cold sections and its warm restart): on
+// the hardware it then serves nothing and drives nothing, the 6502 on its
+// own memory; here the same: no core 1 loop body, atari800's memory answers.
+// (csim used to run the loop body on the transparent tables instead, which
+// serves nothing too, but a warm restart rewrites the live tables while
+// stalled.)
+static bool csimCore1Stalled = false;
+extern "C" void csim_core1_stall(int on) {
+	csimCore1Stalled = on != 0;
+}
+
 int csim_board_bus_cycle(uint16_t addr, int read, uint8_t *data) {
 	static bool started = false;
 	// CSIM_MAIN_START_MS=<ms>: the board comes up that long after the
@@ -240,6 +251,8 @@ int csim_board_bus_cycle(uint16_t addr, int read, uint8_t *data) {
 		csimBusUp = true;
 	}
 	csimClockCycle();
+	if (csimCore1Stalled)
+		return 0;
 	return csimTrackedCycle(addr, read != 0, data);
 }
 

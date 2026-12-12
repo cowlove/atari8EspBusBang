@@ -102,14 +102,20 @@ size_t mmuHotDataGapToHeap() {
 // them (.bss zeroed, then the constructor above), not as the last run left
 // them (a request's control block, the probe's results, $D1FF/PORTB).
 void mmuStaticReinit() {
+    mmuResetBusState();
+    mmuState.pinReleaseMask = kPinReleaseMaskInit;
+}
+#endif
+DRAM_ATTR uint8_t savedCartBank = 0;
+void mmuResetBusState() {
     memset(pbiROM, 0, sizeof(pbiROM));
     memset((void *)d000Write, 0, sizeof(d000Write));
     memset((void *)d000Read, 0, sizeof(d000Read));
     mmuLoadPbiRom(0);
-    mmuState.pinReleaseMask = kPinReleaseMaskInit;
     d000Read[0] = 0xff;
+    cartBankLatch = 0;
+    savedCartBank = 0;
 }
-#endif
 DRAM_ATTR int baseMemSz = 2 * 1024;
 
 // pinReleaseMask: now mmuState.pinReleaseMask (mmu.h).

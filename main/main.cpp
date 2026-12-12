@@ -170,6 +170,7 @@ static bool noDrivesConfigured() {
 }
 void raiseInterrupt();                                               // below
 extern volatile int rebootRequested;      // pbi.cpp
+extern volatile int warmRestartPending;   // pbi.cpp: a warm restart in place of the reset (WARM_RESTART)
 #ifdef CSIM
 void csim_main_reboot_request();          // csim_atari_reset.cpp: main's reboot, as its EN
 #endif
@@ -370,6 +371,16 @@ void safeRebootParked() {
     rebootRequested = 0;
 #if A8BB_SLED
     sledLandingReport();   // this boot's sled, now cold (the bus detached, interrupts on)
+#endif
+#if defined(WARM_RESTART) && WARM_RESTART
+    // No reset (docs/WARM_RESTART.md): the 6502 stays in the stack wait (the
+    // hot handler leaves it there), core0Loop() returns, and threadFunc()'s
+    // warmRestart() rebuilds for the configuration the Sidecar now has; the
+    // sled catches the 6502 as at a boot.
+    LOG("WARM_RESTART: the 6502 parked in its own RAM; main rebuilds without a reset\n");
+    sidecarSystemFlags(static_cast<uint32_t>(SidecarSystemFlag::WarmRestart), 0);
+    warmRestartPending = 1;
+    return;
 #endif
 #if defined(RESET_AFTER) && RESET_AFTER > 0
     // The next boot is the one after the test's reboot.
@@ -583,6 +594,10 @@ DRAM_ATTR static bool refreshLowWarned = false;
 #endif
 DRAM_ATTR string exitReason = "";
 DRAM_ATTR int elapsedSec = 0;
+// The run's clock (elapsedSec) keeps going across a warm restart (RUN_SEC,
+// DONE, every "last time" a function static keeps); what counts from the
+// boot counts from these (0 at a cold boot).
+DRAM_ATTR int bootStartSec = 0, ioCountAtBoot = 0;
 DRAM_ATTR int exitFlag = 0;
 
 // noinline (IFLASH_ATTR) and cold keep the exit code out of the hot-bus
@@ -2186,7 +2201,6 @@ static IRAM_ATTR __attribute__((noinline)) bool leadinHold(uint8_t arm, uint16_t
 }
 #endif
 
-static DRAM_ATTR uint8_t savedCartBank = 0;
 static constexpr DRAM_ATTR int page01 = pageNr(0x100);
 static constexpr DRAM_ATTR int l1Block01 = page2L1Block(page01);
 
@@ -3030,8 +3044,8 @@ static inline __attribute__((always_inline)) IRAM_ATTR bool core0_utilityTasks()
     )
         raiseInterrupt();
 
-    if (/*XXINT*/1 && (ioCount > 0 ||
-            (config.interruptStartDelay > 0 && elapsedSec > config.interruptStartDelay))) {
+    if (/*XXINT*/1 && (ioCount > ioCountAtBoot ||
+            (config.interruptStartDelay > 0 && elapsedSec - bootStartSec > config.interruptStartDelay))) {
         static DRAM_ATTR uint32_t ltsc = 0;
         if (config.interruptTicks > 0 && XTHAL_GET_CCOUNT() - ltsc > config.interruptTicks) { 
             ltsc = XTHAL_GET_CCOUNT();
@@ -3209,7 +3223,7 @@ static inline __attribute__((always_inline)) IRAM_ATTR bool core0_utilityTasks()
 #endif
         // At 15 s, once the boot's first I/O has come (DOS is up), or with
         // no drives at all (nothing to wait for: a BASIC or cartridge boot).
-        if (elapsedSec == 15 && (ioCount > 0 || noDrivesConfigured())) {
+        if (elapsedSec - bootStartSec == 15 && (ioCount > ioCountAtBoot || noDrivesConfigured())) {
             simulatedKeyInput.putKeys(config.bootKeyboardInput);
         }
 #if CONFIG_A8BB_SYSMONITOR
@@ -3249,7 +3263,7 @@ static inline __attribute__((always_inline)) IRAM_ATTR bool core0_utilityTasks()
             ioCount++;
         }
 #endif // #ifndef FAKE_CLOCK
-        if (elapsedSec == 1) { 
+        if (elapsedSec - bootStartSec == 1) { 
             bmonMax = mmuChangeBmonMaxEnd = mmuChangeBmonMaxStart = 0;
             bmonStatsClear();
 #ifdef FAKE_SIO
@@ -3501,14 +3515,14 @@ CORE0_HOTSPOTS_ATTR void core0Loop() {
     constexpr int fakeSioUtilityEvery = 50 * 1000 / FAKE_SIO_TICK_US;
     int fakeSioPasses = 0;
 #endif
-    while(!exitFlag) {
+    while(!exitFlag && !warmRestartPending) {
         uint32_t stsc = XTHAL_GET_CCOUNT();
 #ifdef FAKE_SIO
         const static DRAM_ATTR uint32_t bmonTimeout = 240 * FAKE_SIO_TICK_US;
 #else
         const static DRAM_ATTR uint32_t bmonTimeout = 240 * 1000 * 50;
 #endif
-	    while(XTHAL_GET_CCOUNT() - stsc < bmonTimeout && !exitFlag) {   // a hot exit: at once (a frozen core 1 moves no head)
+	    while(XTHAL_GET_CCOUNT() - stsc < bmonTimeout && !exitFlag && !warmRestartPending) {   // a hot exit: at once (a frozen core 1 moves no head)
             CSIM_HOOK();
 #if !defined(CSIM) || defined(CSIM_BUS_CYCLE)
             // Warning: this is a core0 ifetch hotspot, with a hand-tuned loop delay.
@@ -3617,6 +3631,9 @@ static IFLASH_ATTR void bmonPrintRing(const char *name, const BmonEntry *ring, u
 }
 #endif
 
+#if defined(WARM_RESTART) && WARM_RESTART
+static void warmRestart();   // below
+#endif
 void IFLASH_ATTR threadFunc(void *) { 
     LOG("CORE0: threadFunc() start\n");
 
@@ -3664,11 +3681,20 @@ void IFLASH_ATTR threadFunc(void *) {
     //_xt_intexc_hooks[XCHAL_NMILEVEL] = my_nmi; 
     //__asm__ __volatile__("rsil %0, 1" : "=r"(oldint) : );
 
+    for (;;) {
 #if A8BB_HOT_CACHE_TRAP
-    core0LoopCacheTrapped();   // IRAM all the way: threadFunc() itself is flash
+        core0LoopCacheTrapped();   // IRAM all the way: threadFunc() itself is flash
 #else
-    core0Loop();
+        core0Loop();
 #endif
+#if defined(WARM_RESTART) && WARM_RESTART
+        if (warmRestartPending && !exitFlag) {
+            warmRestart();   // cold; back hot (interrupts masked) for core0Loop()'s sled
+            continue;
+        }
+#endif
+        break;
+    }
 #if defined(SLED_LOOP) && SLED_LOOP > 0 && defined(SLED_LOOP_RESTART) && SLED_LOOP_RESTART > 0
     if (sledRestartPending) {
         // The 6502 is parked in native RAM: main may go cold and restart.
@@ -4753,6 +4779,8 @@ static void pinOpenDrainIdle(int pin, uint32_t mask1) {
     digitalWrite(pin, 0);
 }
 
+void memProbeReapply();   // pbi.cpp: a warm restart's AUTO memory
+
 // The repeatable half of main's boot (docs/WARM_RESTART.md): everything a
 // boot configuration sets, in one place and one order, with nothing else
 // allocating between its steps. setup() calls it once, after the one-time
@@ -4791,6 +4819,7 @@ static void bootAtariSetup() {
     pbiROM[DISABLE_BASIC - PBIROM_BASE] = (atariCart.bankA0 >= 0 || config.enableBasic == false);
     clearInterrupt();   // the tables' irq_ bits, $D1FF's, PDIMSK in atariRam: after its allocation
     mmuInit();
+    memProbeReapply();   // a warm restart's AUTO memory (pbi.cpp); nothing at the first boot
 #ifdef FAKE_CLOCK
     setupFakeBusMmu();
 #endif
@@ -4809,6 +4838,75 @@ static void bootAtariSetup() {
     sledPrepare();
 #endif
 }
+
+#if defined(WARM_RESTART) && WARM_RESTART
+// bootAtariSetup()'s undo, in reverse, for a warm restart: what a boot
+// configuration built goes back (docs/WARM_RESTART.md). The bus detached and
+// core 1 stalled; cold.
+static void bootAtariTeardown() {
+    for (int d = 0; d < Sio::kDrives; d++) {
+        sio.unmount(d);
+#if A8BB_SIDECAR
+        sidecarHost.mount(d + 1, "");   // the Sidecar's drive too, if it had one
+#endif
+    }
+    atariCart.close();
+    mmuFreeUnmapBaseRam(0x0000, 0xffff);   // mmuInit()'s base-RAM pieces (AUTO memory's too)
+    extMem.release();
+    if (setupAtariRam == nullptr && atariRam != nullptr)
+        heap_caps_free(atariRam);
+    atariRam = nullptr;
+    mmuResetBusState();   // the PBI ROM, the shadows, the cartridge latch and its saved copy
+}
+
+// The warm restart (WARM_RESTART; docs/WARM_RESTART.md), from threadFunc():
+// core0Loop() has returned for safeRebootParked(), the 6502 in the stack
+// wait in its own RAM, the old map still in. Detach, stall core 1, fetch the
+// configuration the Sidecar now has, tear down, set up (which ends on the
+// transparent map with the new tables saved), release core 1 and return hot:
+// core0Loop()'s sled then catches the 6502 as at a boot.
+void core1StallCold(bool on);   // pbi.cpp
+static void warmRestart() {
+    warmRestartPending = 0;
+    disableBus();
+    busyWait6502Ticks(20);
+    core1StallCold(true);
+    enableCore0WDT();
+    portENABLE_INTERRUPTS();
+    const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    chooseBootConfig();
+    if (config.haltAvailable == false) {
+        mmuState.pinReleaseMask |= bus.halt_.mask;
+    } else {
+        mmuState.pinReleaseMask &= bus.halt_.maskInverse;
+    }
+    bootAtariTeardown();
+    const size_t freeTorn = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    bootAtariSetup();
+    LOG("WARM_RESTART: internal heap free %u before, %u torn down, %u rebuilt (largest block %u)\n",
+        (unsigned)freeBefore, (unsigned)freeTorn, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    // The run's clock keeps going (function statics remember times on it);
+    // the boot keys and the like count from here.
+    bootStartSec = elapsedSec;
+    ioCountAtBoot = ioCount;
+    // No interrupt from the last boot: core0Loop()'s last pass can raise one
+    // with the device still selected (the cold handler's), which defers it,
+    // and a deferred one fires at the new 6502's first moment with the
+    // device deselected, mid-OS-init with PDIMSK cleared: an IRQ storm (csim,
+    // BASIC -> HELLO_CART). bootAtariSetup()'s clearInterrupt() cleared the
+    // line and interruptRequested.
+    deferredInterrupt = 0;
+    sysMonitorRequested = 0;
+    lastIoSec = elapsedSec;
+    secondsWithoutWD = 0;
+    LOG("boot config: %s\n", bootConfigSummary.c_str());
+    portDISABLE_INTERRUPTS();
+    disableCore0WDT();
+    core1StallCold(false);
+    busyWait6502Ticks(5000);   // as the cold sections' re-attach
+}
+#endif
 
 void setup() {
     if (setupComplete)
