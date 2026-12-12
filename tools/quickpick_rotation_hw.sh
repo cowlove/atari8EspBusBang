@@ -59,9 +59,12 @@ until f=$(ls -t "$D"/stash/*.mainapp.output 2>/dev/null | head -1) && [ "$f" != 
 done
 echo "the one-shot run: $(basename "$f")"
 t=0
-until grep -aq ' io: ' "$f" || grep -aq '^DONE' "$f" || [ $t -ge 600 ]; do sleep 5; t=$((t + 5)); done
-grep -aq '^DONE' "$f" && echo "it ended before the first io: line"
-echo "booted: first io: line seen; the rotation starts"
+# Booted: the sled let the 6502 go (an io: line needs SIO, which a cartridge
+# or an idle prompt may never make).
+until grep -aq ' io: \|the stub let go' "$f" || grep -aq '^DONE' "$f" || [ $t -ge 600 ]; do sleep 5; t=$((t + 5)); done
+grep -aq '^DONE' "$f" && echo "it ended before it booted"
+sleep 5
+echo "booted (the sled let the 6502 go); the rotation starts"
 
 for ((i = 1; i < N; i++)); do
     sleep "$PERIOD"
