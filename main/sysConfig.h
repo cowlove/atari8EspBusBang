@@ -44,6 +44,7 @@ struct BootConfig {
     string cartImage;
     string diskSpec[8];
     string page6BinFile;
+    string bootBatch;   // the Sidecar's: a console batch file run once main's first boot completes
     bool fakeCio = false;
     HotStr bootKeyboardInput;
     bool disablePbi = false;

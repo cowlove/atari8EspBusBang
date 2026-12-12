@@ -91,6 +91,8 @@ printf '%d disk and cartridge images from spiffs/\n' "${images}"
 # over the network instead, keeping the rest).
 mkdir -p -- "${stage}/config"
 cp -- ./spiffs/config/*.cfg "${stage}/config/"
+# And the console batch files (BOOT_BATCH=, "batch <name>").
+shopt -s nullglob; for f in ./spiffs/config/*.bat; do cp -- "${f}" "${stage}/config/"; done; shopt -u nullglob
 if [[ -f ./spiffs/config/current ]]; then cp -- ./spiffs/config/current "${stage}/config/"; fi
 mkdir -p -- "${stage}/main"
 cp -- "${main_fw[0]}" "${main_fw[1]}" "${main_fw[2]}" "${stage}/main/"

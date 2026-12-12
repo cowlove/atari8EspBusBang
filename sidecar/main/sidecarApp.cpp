@@ -159,6 +159,7 @@ uint8_t nextBootFlags = 0;
 // report clears them. BootComplete releases the Atari's RESET (atariReset.h).
 uint32_t systemFlags = 0;
 bool bootCompletePending = false;   // set by the handler, acted on in sidecarAppPoll()
+std::string bootBatchPending;   // BOOT_BATCH, the configuration at this app's start: run at main's first BOOT COMPLETE
 bool rebootReadyPending = false;    // main's RebootReady: the reset, in rebootPoll()
 bool warmRestartPending = false;    // main's WarmRestart: no reset (rebootPoll())
 bool restartingSelfPending = false; // main's RestartingSelf: a timeline across its restart (rebootPoll())
@@ -445,6 +446,14 @@ void bootConfigChoose()
                choice.name.empty() ? choice.how.c_str() : "didn't load");
         return;
     }
+    // BOOT_BATCH: from the configuration this app starts on only (a reselect
+    // or a reboot doesn't start it again).
+    static bool firstChoice = true;
+    if (firstChoice && !chosen.bootBatch.empty()) {
+        bootBatchPending = chosen.bootBatch;
+        printf("Sidecar: boot config: BOOT_BATCH %s: runs at main's BOOT COMPLETE\n", bootBatchPending.c_str());
+    }
+    firstChoice = false;
     header = "# boot config: " + choice.name + " (" + choice.how + ")";
     bootConfigName = choice.name;
     bootConfigText = header + "\n" + chosen.toText(false);
@@ -3310,7 +3319,10 @@ static void quickPickCommand(const char *arg)
 //                      file, the file (typed lines still run meanwhile)
 //   batch <file>       run <file>'s lines (blank lines and '#' comments
 //                      skipped): a path (/sd/..., /spiffs/...) or a bare name
-//                      (/sd, then /spiffs). One file runs at a time; "batch"
+//                      (/sd, then /spiffs, then /spiffs/config, where the
+//                      repo's spiffs/config/*.bat go). BOOT_BATCH=<file> in the
+//                      configuration the Sidecar starts on runs one at main's
+//                      first BOOT COMPLETE. One file runs at a time; "batch"
 //                      in a file replaces it (a goto, not a call: nothing
 //                      nests, nothing accumulates), so a file ending with
 //                      "batch <itself>" loops. Typed while a file runs, it
@@ -3335,7 +3347,7 @@ std::string resolve(const std::string &name)
 {
     if (name.empty()) return name;
     if (name[0] == '/') return name;
-    for (const char *dir : {"/sd/", "/spiffs/"}) {
+    for (const char *dir : {"/sd/", "/spiffs/", "/spiffs/config/"}) {
         const std::string p = dir + name;
         struct stat st;
         if (stat(quickpick::hostPath(p).c_str(), &st) == 0) return p;
@@ -4396,6 +4408,10 @@ void sidecarAppPoll()
         bootExpectedAtUs = 0;
         atariReset::release();
         printf("Sidecar: main reports BOOT COMPLETE: the Atari's RESET released\n");
+        if (!bootBatchPending.empty()) {
+            consoleQueuePush(("batch " + bootBatchPending).c_str());
+            bootBatchPending.clear();
+        }
     }
     if (bootExpectedAtUs != 0 && esp_timer_get_time() >= bootExpectedAtUs) {
         bootExpectedAtUs = 0;

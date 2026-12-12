@@ -151,6 +151,8 @@ cfg_failed=0
 # And the checkout's current (boot.sh -bc), uploaded as a file like the
 # rest, so even a Sidecar app from before "config current" gets it.
 cfg_files=(spiffs/config/*.cfg)
+# And the console batch files (BOOT_BATCH=, "batch <name>").
+shopt -s nullglob; cfg_files+=(spiffs/config/*.bat); shopt -u nullglob
 [[ -f spiffs/config/current ]] && cfg_files+=(spiffs/config/current)
 for cfg in "${cfg_files[@]}"; do
 	name="$(basename "${cfg}")"
