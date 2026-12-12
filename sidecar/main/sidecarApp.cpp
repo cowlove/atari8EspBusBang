@@ -3259,11 +3259,17 @@ static void quickPickCommand(const char *arg)
         path.erase(0, 2);
         while (!path.empty() && isspace((unsigned char)path.front())) path.erase(0, 1);
     }
+    // A bare name, as a configuration names images: /sd's, else /spiffs's
+    // (a batch file then serves machines with and without an SD card).
+    if (!path.empty() && path[0] != '/') {
+        const std::string sd = "/sd/" + path;
+        path = quickpick::exists(sd) ? sd : "/spiffs/" + path;
+    }
     std::string suffix;
     const char kind = quickpick::kindOf(path, &suffix);
-    if (path.empty() || path[0] != '/' || !kind) {
-        printf("Sidecar: usage: quickpick [-r] <path of a .atr/.atr.gz disk or .car/.car.gz/.rom/.rom.gz cartridge>"
-               " (-r: rotate a disk set's drives)\n");
+    if (path.empty() || !kind) {
+        printf("Sidecar: usage: quickpick [-r] <path, or a bare name (/sd, then /spiffs), of a .atr/.atr.gz disk or "
+               ".car/.car.gz/.rom/.rom.gz cartridge> (-r: rotate a disk set's drives)\n");
         return;
     }
     if (path.find(',') != std::string::npos || !quickpick::exists(path)) {
