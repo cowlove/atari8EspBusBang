@@ -3,7 +3,12 @@
 Status (2026-12-12): working in csim behind `-DWARM_RESTART=1` (off by
 default; not yet on hardware). `csim/a800/quickpick_rotation.sh` (Boot now
 through 11 configurations, the old BANKTEST -> CONAN failure among them)
-passes: 3 rounds, 33 boots, 32 warm restarts, 0 resets of main, no CIM.
+passes: 3 rounds, 33 boots, 32 warm restarts, 0 resets of main, no CIM;
+then 13 boots with AUTO memory first and again mid-list (memProbeReapply()
+exercised), each boot's cartridge and D1 checked against its .cfg from
+main's own lines. With the knob off, core0Loop(), handlePbiRequestHot(),
+enableBus()/disableBus() and the bmon drains are instruction-for-instruction
+those of 64548c7b (the pool's build).
 Today's coarse csim reboot fails the same rotation at its second boot.
 
 ### What it does now
@@ -48,7 +53,16 @@ Today's coarse csim reboot fails the same rotation at its second boot.
   the sled's records): reset in the warm path or kept as run totals; CIO
   files (`cioFiles`) aren't closed yet.
 - Heap: csim's heap figures are fake; watch both heaps across restarts on
-  the hardware. The goal (the user, 2026-12-11):
+  the hardware.
+- Hardware risks csim can't show:
+  - `atariRam` is really freed, null, then allocated and zeroed again on
+    the hardware, interrupts on in between (csim reuses atari800's memory):
+    the class of gap that crashed 05728d31. Check nothing cold touches it
+    between teardown and setup (an ISR, the link's handlers).
+  - The Sidecar: if `mainSafeReboot()` arms `rebootDeadlineUs` after
+    `rebootPoll()` has already taken `WarmRestart` (the web or quick pick
+    may run on another task than the poll), the Sidecar resets main 5 s
+    into its new boot. Order or lock the two. The goal (the user, 2026-12-11):
 main resets and reinitializes with a new boot configuration (QUICK PICK, Boot
 now) without a chip reset: no ROM boot, no D5-high window, no link relock.
 The overall plan is in `TODO.md` ("Warm restart of main"); this file is step 1:

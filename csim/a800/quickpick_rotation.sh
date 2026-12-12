@@ -3,7 +3,8 @@
 # (2026-12-12; docs/WARM_RESTART.md): bus-cycle mode, the Sidecar's console
 # doing what the CONFIG page's Boot now does ("config current X", "config
 # reselect", "reboot": a safe reboot), every PERIOD emulated seconds. Each
-# boot passes if it booted its configuration with no CIM and its 6502 stayed
+# boot passes if main built its configuration (its own cartridge and D1
+# lines match the .cfg, BASE= followed) with no CIM and its 6502 stayed
 # alive: it took the reboot's PBI interrupt (main's "WARM_RESTART: the 6502
 # parked" or the Sidecar's "main parked the 6502 (RebootReady)"; a wedged one
 # gets "no RebootReady ... resetting it anyway"), or, for the last boot, the
@@ -12,7 +13,8 @@
 # where it takes no PBI interrupt, on a cold boot too.)
 #
 # Usage: quickpick_rotation.sh [-n ROUNDS] [-p PERIOD] [CONFIG...]
-#   default: one round of the 11 below, 20 s each. Log: $LOG. CSIM_DEFINES
+#   default: one round of the 13 below (AUTO memory first, then again
+#   mid-list), 20 s each. Log: $LOG. CSIM_DEFINES
 #   passes through (e.g. -DWARM_RESTART=1).
 #   (default build-atari/quickpick_rotation.log). Exit 0 only if every boot passed.
 set -u
@@ -28,7 +30,7 @@ while getopts "n:p:" o; do
 done
 shift $((OPTIND - 1))
 CONFIGS=("$@")
-[ ${#CONFIGS[@]} -eq 0 ] && CONFIGS=(SDX_CSIM_BUS BANKTEST CONAN BASIC HELLO_CART SDX_XL STRESS TBASIC WOLFENSTEIN JOUST XDOS)
+[ ${#CONFIGS[@]} -eq 0 ] && CONFIGS=(SDX_CSIM_BUS_AUTO BANKTEST CONAN BASIC SDX_CSIM_BUS_AUTO HELLO_CART SDX_CSIM_BUS SDX_XL STRESS TBASIC WOLFENSTEIN JOUST XDOS)
 LOG=${LOG:-build-atari/quickpick_rotation.log}
 mkdir -p "$(dirname "$LOG")"
 
@@ -61,8 +63,31 @@ if [ -f "$CUR.rotation-saved" ]; then mv "$CUR.rotation-saved" "$CUR"; else rm -
 
 # Split the log at each "boot config:" line of main's and judge each boot.
 python3 - "$LOG" "$rc" "${seq[@]}" <<'EOF'
-import re, sys
+import os, re, sys
 log, rc, want = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+
+def cfg(name, depth=0):
+    """CART and D1 of spiffs/config/<name>.cfg, BASE= followed."""
+    d = {}
+    path = os.path.join('../../spiffs/config', name + '.cfg')
+    if depth > 4 or not os.path.exists(path):
+        return d
+    for l in open(path):
+        m = re.match(r'\s*([A-Z0-9_]+)=(.*?)\s*$', l)
+        if m:
+            d[m.group(1)] = m.group(2).strip('"')
+    if 'BASE' in d:
+        base = cfg(d.pop('BASE'), depth + 1)
+        base.update(d)
+        d = base
+    return d
+
+def image(spec):
+    """An image spec's file name ('sidecar!/d1.atr.gz,direct' -> 'd1.atr.gz')."""
+    spec = spec.split(',')[0]
+    if spec.startswith('sidecar!'):
+        spec = spec[len('sidecar!'):]
+    return os.path.basename(spec)
 lines = open(log, errors='replace').read().splitlines()
 starts = [i for i, l in enumerate(lines) if l.startswith('Sidecar: boot config: ')]   # one per boot
 done = next((l for l in lines if l.startswith('DONE ')), None)
@@ -81,14 +106,20 @@ for k, w in enumerate(want):
     got = re.search(r'boot config: (\S+)', lines[a]).group(1)
     io = sum(1 for l in seg if re.search(r'\d\d:\d\d:\d\d io: ', l))
     c = [i for i in cim if a <= i < b]
+    conf = cfg(w)
+    cart, d1 = image(conf.get('CART', '')), image(conf.get('D1', ''))
+    carts = [l for l in seg if 'AtariCart::open' in l or re.search(r"cartImage[ =]'", l)]
+    cartOk = (any(cart in l for l in carts) if cart else not any('AtariCart::open' in l for l in seg))
+    d1Ok = (not d1 or ':' in d1 or any(re.search(r"D1: '[^']*" + re.escape(d1), l) for l in seg))
+    built = cartOk and d1Ok
     if k + 1 < len(want):   # alive: it took the reboot's PBI interrupt
         alive = k < len(outcomes) and outcomes[k]
     else:
         alive = bool(done) and re.match(r'DONE\s+\S+\s+[0-9]', done) is not None
     caught = alive
-    ok = got == w and alive and not c
+    ok = got == w and built and alive and not c
     fails += not ok
-    print(f'boot {k + 1:2} {w:14} {"ok  " if ok else "FAIL"} booted {got}, {"alive" if alive else "NOT ALIVE"}, '
+    print(f'boot {k + 1:2} {w:14} {"ok  " if ok else "FAIL"} booted {got}, {"built" if built else "NOT BUILT (cart " + ("ok" if cartOk else "WRONG") + ", D1 " + ("ok" if d1Ok else "WRONG") + ")"}, {"alive" if alive else "NOT ALIVE"}, '
           f'{io} io lines{", CIM at line " + str(c[0]) if c else ""}')
 warm = sum(1 for l in lines if 'WARM_RESTART: the 6502 parked' in l)
 resets = sum(1 for l in lines if l.startswith('csim: main reboot: setup() again'))

@@ -596,8 +596,15 @@ DRAM_ATTR string exitReason = "";
 DRAM_ATTR int elapsedSec = 0;
 // The run's clock (elapsedSec) keeps going across a warm restart (RUN_SEC,
 // DONE, every "last time" a function static keeps); what counts from the
-// boot counts from these (0 at a cold boot).
+// boot counts from these (0 at a cold boot). Without WARM_RESTART they are
+// constant 0, and so is the flag below: the hot loop compiles as before.
+#if defined(WARM_RESTART) && WARM_RESTART
 DRAM_ATTR int bootStartSec = 0, ioCountAtBoot = 0;
+#define WARM_RESTART_PENDING() (warmRestartPending != 0)
+#else
+static constexpr int bootStartSec = 0, ioCountAtBoot = 0;
+#define WARM_RESTART_PENDING() false
+#endif
 DRAM_ATTR int exitFlag = 0;
 
 // noinline (IFLASH_ATTR) and cold keep the exit code out of the hot-bus
@@ -3515,14 +3522,14 @@ CORE0_HOTSPOTS_ATTR void core0Loop() {
     constexpr int fakeSioUtilityEvery = 50 * 1000 / FAKE_SIO_TICK_US;
     int fakeSioPasses = 0;
 #endif
-    while(!exitFlag && !warmRestartPending) {
+    while(!exitFlag && !WARM_RESTART_PENDING()) {
         uint32_t stsc = XTHAL_GET_CCOUNT();
 #ifdef FAKE_SIO
         const static DRAM_ATTR uint32_t bmonTimeout = 240 * FAKE_SIO_TICK_US;
 #else
         const static DRAM_ATTR uint32_t bmonTimeout = 240 * 1000 * 50;
 #endif
-	    while(XTHAL_GET_CCOUNT() - stsc < bmonTimeout && !exitFlag && !warmRestartPending) {   // a hot exit: at once (a frozen core 1 moves no head)
+	    while(XTHAL_GET_CCOUNT() - stsc < bmonTimeout && !exitFlag && !WARM_RESTART_PENDING()) {   // a hot exit: at once (a frozen core 1 moves no head)
             CSIM_HOOK();
 #if !defined(CSIM) || defined(CSIM_BUS_CYCLE)
             // Warning: this is a core0 ifetch hotspot, with a hand-tuned loop delay.
@@ -4819,7 +4826,9 @@ static void bootAtariSetup() {
     pbiROM[DISABLE_BASIC - PBIROM_BASE] = (atariCart.bankA0 >= 0 || config.enableBasic == false);
     clearInterrupt();   // the tables' irq_ bits, $D1FF's, PDIMSK in atariRam: after its allocation
     mmuInit();
+#if defined(WARM_RESTART) && WARM_RESTART
     memProbeReapply();   // a warm restart's AUTO memory (pbi.cpp); nothing at the first boot
+#endif
 #ifdef FAKE_CLOCK
     setupFakeBusMmu();
 #endif
