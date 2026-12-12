@@ -192,6 +192,39 @@ extern "C" int csim_dedic_halt_held(void) {
 }
 #endif
 
+// The loop body's map lookup: the head (the ext bank at $4000 and the OS/PBI
+// ROM at $C000 from the PORTB and $D1FF values the last write cycles left,
+// overriding mmuState.l1Blocks[] for those two blocks, which isn't kept
+// current) and the decode (the 16 KB block, the page's entry in it: separate
+// read and write entries). Shared by csim_bus_cycle() and csim_bus_peek(),
+// so a peek sees exactly what the next cycle would.
+static inline L1Block *csimMapLookup(uint16_t addr, bool read, int *pageInL1Block) {
+    const uint8_t portb = d000Write[_0x301];
+    const uint8_t d1ff = d000Write[_0x1ff];
+    const int page = pageNr(addr);
+    const int l1BlockIndex = page2L1Block(page);
+    *pageInL1Block = (page & pageInL1BlockMask) | (read ? PAGESEL_RD : PAGESEL_WR) | PAGESEL_CPU;
+    if (l1BlockIndex == l1Block40) return mmuState.extBanks[portb];
+    if (l1BlockIndex == l1BlockC0) return mmuState.osEnL1BlockMux[(portb & 0x1) | (d1ff & pbiDeviceNumMask)];
+    return mmuState.l1Blocks[l1BlockIndex];
+}
+
+// A read as the next bus cycle would serve it, with no bus cycle: nothing
+// driven, recorded or switched (bmon, cartridge bank latches and halt_ stay
+// as they are). For atari800's ANTIC (csim/a800, BUS_CYCLE=1), whose DMA
+// cycles run as idle bus cycles at the instruction boundary (cpu.c's
+// CPU_CSIM_Tick()) but whose fetches happen a line at a time: it sees the
+// board's memory (a cartridge's charset, an ext bank's screen, AUTO memory's
+// base RAM pieces) wherever the board would assert extSel_. Returns whether
+// it would, and the byte in *data.
+extern "C" int csim_bus_peek(uint16_t addr, uint8_t *data) {
+    int pageInL1Block;
+    const L1Block *const block = csimMapLookup(addr, true, &pageInL1Block);
+    if ((block->ctrl[pageInL1Block] & bus.ctrlExtSel.mask) == 0) return 0;
+    *data = block->pages[pageInL1Block][addr & pageOffsetMask];
+    return 1;
+}
+
 bool csim_bus_cycle(uint16_t busAddr, bool busRead, uint8_t *data) {
     // The bus for this access: the address and R/W lines (read at P1) and,
     // on a write, the data lines (sampled at P5).
@@ -213,15 +246,6 @@ bool csim_bus_cycle(uint16_t busAddr, bool busRead, uint8_t *data) {
     dedic_gpio_cpu_ll_write_mask(bus.ctrlExtSel.mask | bus.ctrlMpd.mask, 0);
 #endif
 
-    // Head: map the ext bank ($4000) and the OS/PBI ROM ($C000) from the
-    // PORTB and $D1FF values the last write cycles left, so a switch written
-    // last cycle applies to this one, as on the real MMU. They override
-    // mmuState.l1Blocks[] for those two blocks, which isn't kept current.
-    const uint8_t portb = d000Write[_0x301];
-    const uint8_t d1ff = d000Write[_0x1ff];
-    L1Block *const block40 = mmuState.extBanks[portb];
-    L1Block *const blockC0 = mmuState.osEnL1BlockMux[(portb & 0x1) | (d1ff & pbiDeviceNumMask)];
-
     // P1: read the address and R/W lines.
     const uint32_t r0 = REG_READ(GPIO_IN_REG);
 
@@ -232,16 +256,13 @@ bool csim_bus_cycle(uint16_t busAddr, bool busRead, uint8_t *data) {
     csimChanRelease = mmuState.pinReleaseMask;   // the next cycle's channel release
 #endif
 
-    // Decode: the 16 KB block, and the page's entry in it (each page has
-    // separate read and write entries).
+    // Head and decode (csimMapLookup()): the block, with a switch written
+    // last cycle applied to this one, as on the real MMU, and the page's
+    // entry. (The loop does the head before P1; nothing between reads it.)
     const uint16_t addr = r0ToAddr(r0);
     const bool read = (r0 & bus.rw.mask) != 0;
-    const int page = pageNr(addr);
-    const int l1BlockIndex = page2L1Block(page);
-    const int pageInL1Block = (page & pageInL1BlockMask) | (read ? PAGESEL_RD : PAGESEL_WR) | PAGESEL_CPU;
-    L1Block *block = mmuState.l1Blocks[l1BlockIndex];
-    if (l1BlockIndex == l1Block40) block = block40;
-    if (l1BlockIndex == l1BlockC0) block = blockC0;
+    int pageInL1Block;
+    L1Block *const block = csimMapLookup(addr, read, &pageInL1Block);
 
     // P2: the page's bus-control word says which lines the board drives this
     // cycle: extSel_ to take the access from the Atari, mpd_ for the PBI ROM

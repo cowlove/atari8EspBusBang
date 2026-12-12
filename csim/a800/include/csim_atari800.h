@@ -65,6 +65,9 @@ void csim_board_nmien_write(uint8_t byte);
 /* Bus-cycle mode: one 6502 access through core 1's loop body. Nonzero if
    the board took it (asserted extSel_); then a read's byte is in *data. */
 int csim_board_bus_cycle(uint16_t addr, int read, uint8_t *data);
+/* ANTIC's reads: the byte the board would drive for a read of addr, with no
+   bus cycle (nothing recorded or switched). Nonzero if it would. */
+int csim_board_bus_peek(uint16_t addr, uint8_t *data);
 /* Bus-cycle mode: the board is holding halt_. atari800 runs no
    instruction, but one csim_board_halt_cycle() and a one-cycle tick. */
 int csim_board_halted(void);

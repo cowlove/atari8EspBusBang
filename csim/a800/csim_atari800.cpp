@@ -24,7 +24,19 @@ extern "C" uint8_t MEMORY_mem[65536 + 2];
 static int csimBusCycleTest();
 
 extern "C" void CPU_CSIM_TraceDumpN(const char *why, unsigned int max);   // atari800's cpu.c
+extern "C" int CSIM_SaveScreen(const char *filename);   // atari800's atari.c
 void csim_board_setup(uint8_t *ram, size_t ramSize) {
+	// CSIM_SCREENSHOT=<file.png>: atari800's own screen (what ANTIC and GTIA
+	// drew last) saved when the run ends; VIDEO=1 builds only (the default
+	// build draws nothing). SDL_VIDEODRIVER=dummy runs it without a display.
+	static bool shotArmed = false;
+	if (!shotArmed && getenv("CSIM_SCREENSHOT")) {
+		shotArmed = true;
+		atexit([] {
+			const char *f = getenv("CSIM_SCREENSHOT");
+			printf("csim: atari800's screen %s %s\n", CSIM_SaveScreen(f) ? "saved to" : "NOT saved (VIDEO=1 builds only):", f);
+		});
+	}
 	// CSIM_TRACE_AT_EXIT=<n>: the 6502's last n instructions (up to 128)
 	// when the run ends, e.g. to see where a wedged 6502 went.
 #ifdef CSIM_BUS_CYCLE   // atari800's trace is bus-cycle mode's only
@@ -254,6 +266,17 @@ int csim_board_bus_cycle(uint16_t addr, int read, uint8_t *data) {
 	if (csimCore1Stalled)
 		return 0;
 	return csimTrackedCycle(addr, read != 0, data);
+}
+
+// ANTIC's reads (atari800's antic.c, through csim_bus.h): the byte the board
+// would drive for a read of addr, with no bus cycle (core1.cpp's
+// csim_bus_peek()). Nothing while the board isn't serving (not up yet,
+// core 1 stalled): atari800's memory answers, as for the CPU.
+extern "C" int csim_bus_peek(uint16_t addr, uint8_t *data);   // main/core1.cpp
+int csim_board_bus_peek(uint16_t addr, uint8_t *data) {
+	if (!csimBusUp || csimCore1Stalled)
+		return 0;
+	return csim_bus_peek(addr, data);
 }
 
 // irq_, as halt_: the pin as the last bus cycle left it (core 1's W1TC
