@@ -63,6 +63,12 @@ FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=
 # RAM the Atari's own or main's.)
 LEADIN="-DHALT_STRESS=1 -DHALT_LEADIN=1 -DEXIT_COREDUMP=0"   # suite v10 soak on .1 .2 .3 .4 .8 from 2026-12-11 20:49 UTC (.4 from 21:20): leadin_ab_table.py / la_drift_summary.py --since 20261211.204900
 LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=0"
+# LIGHT (2026-12-12, the user): the light byte, the suite's most promising
+# knob, in real stretched holds: every XL runs LONG on SDX_AUTO with
+# -DHALT_LIGHT=2 (main serves $00 at the held address, the real byte 50 us
+# before the release; on or off at random per boot, "HALT_HOLD: LIGHT n this
+# boot"): ended-flipped holds and crashes per arm. (The 130XEs have no halt.)
+LIGHT="${LONG} -DHALT_LIGHT=2"
 # 2026-12-11 (the user): do all 600XLs never flip and all 800XLs always?
 # FLIP on .2 (800XL) and .4 (600XL), LONG on .1 (800XL) and .3 (600XL); later
 # swap, so each machine runs both. (The 130XEs can't be held: ECI HALT isn't RDY.)
@@ -89,13 +95,13 @@ case "${HW_TYPE}" in
 # 2026-11-29, later: no -DBOOT_CONFIG: -bc SDX_AUTO writes config/current
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
-"1") tools/boot.sh -sc  -p -t 1200 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) ${SOAK} -DBOARD_VERSION=2 ${LEADIN} -DLA_TRIGGER=1 $( ((RANDOM % 2)) && echo -DHALT_DEDIC=1 ) ;; #800XL; analyzers + A15 sampler here since 2026-12-11; HALT_DEDIC A/B per boot since 18:30 UTC 2026-12-11 (forced on 18:07-18:30) 2026-12-11 (17:50 try: halt_ routed to the wrong matrix signal, RDY held low, -6); the lead-in suite with each hold's start marked for the analyzer (RDY edge vs flips) since 17:07 UTC 2026-12-11; before: LONG, the 10k A15 pull-up from 16:21:20 to the run of 17:05:48 UTC (the pull-up may still be fitted)
-"2") tools/boot.sh -sc  -p -t 600 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) -DBOARD_VERSION=2 ${SOAK} ${LEADIN} ;;   # sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; the lead-in suite since 2026-12-11 (FLIP before)
-"3") tools/boot.sh -sc  -p -t 1200 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) ${SOAK} -DBOARD_VERSION=2 ${LEADIN} $( ((RANDOM % 2)) && echo -DHALT_DEDIC=1 ) ;;   # board v2; 600XL; the lead-in suite sweep as .1 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 ~18:50 UTC; before: LONG with the A15_PULLUP coin flip (FLIP before that: 0 flips in 133k holds)
-"4") tools/boot.sh -sc  -p -t 1200 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) ${SOAK} -DBOARD_VERSION=2 ${LEADIN} $( ((RANDOM % 2)) && echo -DHALT_DEDIC=1 ) ;;   # board v2; 600XL; the lead-in suite sweep as .3 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 21:20 UTC; before: drawn-out holds 50 ms / 200 ms / 1 s (1 s: A9 drifted at ~30 ms)
+"1") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${LIGHT} -DLA_TRIGGER=1 $( ((RANDOM % 2)) && echo -DHALT_DEDIC=1 ) ;; #800XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite v10/v11); analyzers + A15 sampler here since 2026-12-11; HALT_DEDIC A/B per boot since 18:30 UTC 2026-12-11 (forced on 18:07-18:30) 2026-12-11 (17:50 try: halt_ routed to the wrong matrix signal, RDY held low, -6); the lead-in suite with each hold's start marked for the analyzer (RDY edge vs flips) since 17:07 UTC 2026-12-11; before: LONG, the 10k A15 pull-up from 16:21:20 to the run of 17:05:48 UTC (the pull-up may still be fitted)
+"2") tools/boot.sh -sc  -p -t 600 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ${LIGHT} ;;   # LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite); sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; the lead-in suite since 2026-12-11 (FLIP before)
+"3") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${LIGHT} $( ((RANDOM % 2)) && echo -DHALT_DEDIC=1 ) ;;   # board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .1 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 ~18:50 UTC; before: LONG with the A15_PULLUP coin flip (FLIP before that: 0 flips in 133k holds)
+"4") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${LIGHT} $( ((RANDOM % 2)) && echo -DHALT_DEDIC=1 ) ;;   # board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .3 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 21:20 UTC; before: drawn-out holds 50 ms / 200 ms / 1 s (1 s: A9 drifted at ~30 ms)
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc QUICKPICK_XE -DBOARD_VERSION=2 -DWARM_RESTART=1 ${SOAK} ;;   # board v1 + Sidecar; 130XE; the quick-pick stress soak since 2026-12-12 (QUICKPICK_XE: the Sidecar's quickpick_xe.bat, warm restarts through 5 configurations and 3 quick picks, looping; the picks' images in this checkout's spiffs/, untracked, from ~/atari-testdisks); before: SDX_AUTO
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
-"8") tools/boot.sh -sc  -p -t 1200 -bc $( ((RANDOM % 2)) && echo LEADIN64 || echo LEADIN ) ${SOAK} -DBOARD_VERSION=2 ${LEADIN} -DHALT_LEADIN_US=1000000 -DLA_TRIGGER=1 -DHALT_LEADIN_LA_MARK_US=3000 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03); analyzers: the lead-in suite with 1 s holds, each marked hold captured whole at ~90 kHz (screen la.8), for other address bits decaying, since 2026-12-11 ~20:00 UTC; before: plain soak
+"8") tools/boot.sh -sc  -p -t 1200 -bc SDX_AUTO ${SOAK} -DBOARD_VERSION=2 ${LIGHT} -DLA_TRIGGER=1 ;;   # board v2 + Sidecar; 800XL (repaired 2026-12-03); LIGHT since 2026-12-12 ~19:40 UTC (before: the suite with 1 s holds, -DHALT_LEADIN_US=1000000 -DHALT_LEADIN_LA_MARK_US=3000); analyzers: the lead-in suite with 1 s holds, each marked hold captured whole at ~90 kHz (screen la.8), for other address bits decaying, since 2026-12-11 ~20:00 UTC; before: plain soak
 "9") echo hardware validation slot, no attached Atari ;;  
 esac

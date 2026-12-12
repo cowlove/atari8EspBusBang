@@ -1746,6 +1746,23 @@ DRAM_ATTR static uint32_t haltHoldCountdown = HALT_HOLD_EVERY;
 DRAM_ATTR uint32_t haltHoldDmaOff = 0, haltHoldDmaOffWrites = 0;
 #endif
 DRAM_ATTR uint32_t haltHoldReadSum = 0, haltHoldTopSum = 0;
+// -DHALT_LIGHT=1|2 (2026-12-12): the light byte in the stretched holds. The
+// lead-in suite (v9/v10, shots 52-55) found main serving $00 at the held
+// address through a hold, the real byte back only for its last 50 us (the
+// 6502 latches the released cycle's byte alone), took the cartridge's and
+// $90xx's A15 drift on .1 from 86-100% of holds to 0. Here: once the hold
+// has decided its held address, if main serves that byte (its page's read
+// control drives the data and extSel_, no MPD: the PBI ROM's region saw no
+// help), main serves $00 there until kHaltLightRestoreUs before the release.
+// Not where the Atari serves the byte itself (its RAM, its OS ROM): counted
+// as unlit. =2: on or off at random each boot (logged), an A/B on one image.
+#if defined(HALT_LIGHT) && HALT_LIGHT
+#if HALT_HOLD_US < 1000
+#error "-DHALT_LIGHT needs -DHALT_HOLD_US=1000 or more (the held address is decided ~300 us in)"
+#endif
+static constexpr uint32_t kHaltLightRestoreUs = 50;
+DRAM_ATTR uint32_t haltLightOn = 0, haltLightHolds = 0, haltLightUnlit = 0;
+#endif
 #if defined(A15_PULLUP) && A15_PULLUP
 DRAM_ATTR uint32_t a15PullupOn = 0;   // -DA15_PULLUP (setup())
 #endif
@@ -1807,6 +1824,10 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
     // directly, not in the table: a long hold's ANTIC fetches (a 10 ms hold:
     // ~16,000 reads) fill the table's 512 slots before a late flip arrives.
     HaltHoldSlot nb[17];   // [0-15] trackAddr ^ (1 << k); [16] trackAddr
+#if defined(HALT_LIGHT) && HALT_LIGHT
+    volatile uint8_t *lightAt = nullptr;   // the held byte while main serves $00 there
+    uint8_t lightWas = 0;
+#endif
     uint16_t trackAddr = 0;
     bool tracking = false;
     for (;;) {
@@ -1870,10 +1891,36 @@ static IRAM_ATTR __attribute__((noinline)) void haltHold(uint16_t haltAddr) {
             }
             haltHolds++;
             heldAddr = found ? best->addr : 0;
+#if defined(HALT_LIGHT) && HALT_LIGHT
+            if (haltLightOn && heldAddr != 0 && !done) {
+                const int page = pageNr(heldAddr);
+                L1Block *blk = mmuBlock(mmuState, page2L1Block(page));
+                const uint16_t c = blk->ctrl[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU];
+                if ((c & (uint16_t)bus.ctrlExtSel.mask) && (c & (uint16_t)bus.data.mask) &&
+                    !(c & (uint16_t)bus.ctrlMpd.mask)) {
+                    lightAt = &blk->pages[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU]
+                                         [heldAddr & pageOffsetMask];
+                    lightWas = *lightAt;
+                    *lightAt = 0x00;
+                    haltLightHolds++;
+                } else {
+                    haltLightUnlit++;
+                }
+            }
+#endif
         }
+#if defined(HALT_LIGHT) && HALT_LIGHT
+        if (lightAt != nullptr && XTHAL_GET_CCOUNT() - t0 >= 240U * (HALT_HOLD_US - kHaltLightRestoreUs)) {
+            *lightAt = lightWas;   // the real byte for the release
+            lightAt = nullptr;
+        }
+#endif
         if (done) break;
         loopNezDelay(240);   // ~1 us between passes (~2 reads)
     }
+#if defined(HALT_LIGHT) && HALT_LIGHT
+    if (lightAt != nullptr) *lightAt = lightWas;
+#endif
     if (sawWrite) {
         haltHoldRunOn++;
         haltHoldRunOnLast = HaltHoldRunOnRec{haltAddr, heldAddr, firstWrite, readBefore, firstWriteUs,
@@ -4081,6 +4128,10 @@ void IFLASH_ATTR threadFunc(void *) {
 #if defined(HALT_HOLD_DMA_OFF) && HALT_HOLD_DMA_OFF
     LOG("HALT_HOLD: DMA_OFF %u (SDMCTL zeroed %u times)\n", (unsigned)haltHoldDmaOff, (unsigned)haltHoldDmaOffWrites);
 #endif
+#if defined(HALT_LIGHT) && HALT_LIGHT
+    LOG("HALT_HOLD: LIGHT %u (knob %d): %u holds lit, %u unlit (the Atari serves the held byte, or MPD)\n",
+        (unsigned)haltLightOn, (int)HALT_LIGHT, (unsigned)haltLightHolds, (unsigned)haltLightUnlit);
+#endif
 #if defined(A15_PULLUP) && A15_PULLUP
     LOG("HALT_HOLD: A15_PULLUP %u\n", (unsigned)a15PullupOn);
 #endif
@@ -5208,6 +5259,10 @@ void setup() {
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0 && defined(HALT_HOLD_DMA_OFF) && HALT_HOLD_DMA_OFF
     haltHoldDmaOff = HALT_HOLD_DMA_OFF == 2 ? (esp_random() & 1) : 1;
     LOG("HALT_HOLD: DMA_OFF %u this boot (knob %d)\n", (unsigned)haltHoldDmaOff, (int)HALT_HOLD_DMA_OFF);
+#endif
+#if defined(HALT_LIGHT) && HALT_LIGHT
+    haltLightOn = HALT_LIGHT == 2 ? (esp_random() & 1) : 1;
+    LOG("HALT_HOLD: LIGHT %u this boot (knob %d)\n", (unsigned)haltLightOn, (int)HALT_LIGHT);
 #endif
 #if defined(A15_PULLUP) && A15_PULLUP && !defined(CSIM)
     // -DA15_PULLUP=1|2 (2026-12-11): the A15 pad's internal pull-up (~45k to
