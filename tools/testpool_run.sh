@@ -67,6 +67,17 @@ LONG="-DHALT_HOLD_US=10000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=0"
 # FLIP on .2 (800XL) and .4 (600XL), LONG on .1 (800XL) and .3 (600XL); later
 # swap, so each machine runs both. (The 130XEs can't be held: ECI HALT isn't RDY.)
 LOOP="-DSLED_LOOP=10 -DSLED_LOOP_RESTART=30 -DSLED_RESTART_SYS=1"   # a system reset, not IDF's CPU reset
+# A one-shot run (2026-12-12): stash/testpool_oneshot holds one boot.sh
+# command line (e.g. tools/quickpick_rotation_hw.sh's); this pass runs it in
+# place of the slot's line below, and deletes it first: the next pass is the
+# slot's own again.
+if [ -f stash/testpool_oneshot ]; then
+    ONESHOT=$(cat stash/testpool_oneshot)
+    rm -f stash/testpool_oneshot
+    echo "testpool_run: one-shot: ${ONESHOT}"
+    eval "${ONESHOT}"
+    exit $?
+fi
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
 # (the configuration chosen at boot, else SysConfig::kFallback) the soak's
