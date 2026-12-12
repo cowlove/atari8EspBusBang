@@ -4814,7 +4814,11 @@ static void bootAtariSetup() {
         bzero(atariRam, atariRamSz);
         // TODO: still paranoid about OS peeking under basic ROM and thinking there
         // is a cartridge there because of 0-intialized RAM
-        if (baseMemSz > 0xbffc) atariRam[0xbffc] = 0xff;
+        // (By atariRam's size, not baseMemSz: under AUTO memory atariRam is
+        // 2K, and this wrote $FF 48 KB past it into the heap on every
+        // SDX_AUTO boot; a warm restart's populated heap crashed on it, .1
+        // 2026-12-12, tlsf assert in the next free.)
+        if (atariRamSz > 0xbffc) atariRam[0xbffc] = 0xff;
 
     }
     atariMem.dcb = (AtariDCB *)&atariRam[0x300];
