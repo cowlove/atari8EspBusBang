@@ -4879,6 +4879,11 @@ static void bootAtariTeardown() {
 // transparent map with the new tables saved), release core 1 and return hot:
 // core0Loop()'s sled then catches the 6502 as at a boot.
 void core1StallCold(bool on);   // pbi.cpp
+// The heaps checked at each step (cold): a corruption names its step.
+static void warmHeapCheck(const char *when) {
+    const bool ok = heap_caps_check_integrity_all(true);
+    LOG("WARM_RESTART: heap integrity %s: %s\n", when, ok ? "ok" : "CORRUPT");
+}
 static void warmRestart() {
     warmRestartPending = 0;
     disableBus();
@@ -4886,6 +4891,7 @@ static void warmRestart() {
     core1StallCold(true);
     enableCore0WDT();
     portENABLE_INTERRUPTS();
+    warmHeapCheck("at the warm restart (the last boot's run)");
     const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     chooseBootConfig();
     if (config.haltAvailable == false) {
@@ -4894,8 +4900,10 @@ static void warmRestart() {
         mmuState.pinReleaseMask &= bus.halt_.maskInverse;
     }
     bootAtariTeardown();
+    warmHeapCheck("after the teardown");
     const size_t freeTorn = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     bootAtariSetup();
+    warmHeapCheck("after the setup");
     LOG("WARM_RESTART: internal heap free %u before, %u torn down, %u rebuilt (largest block %u)\n",
         (unsigned)freeBefore, (unsigned)freeTorn, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
@@ -5323,6 +5331,10 @@ void setup() {
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     BUS_PROBE("before mmuInit()");
     bootAtariSetup();
+#if defined(WARM_RESTART) && WARM_RESTART
+    LOG("WARM_RESTART: heap integrity after the boot's setup: %s\n",
+        heap_caps_check_integrity_all(true) ? "ok" : "CORRUPT");
+#endif
     // One-time allocations, after the repeatable ones (above).
 #if CONFIG_A8BB_SYSMONITOR
     sysMonitor = new SysMonitor();

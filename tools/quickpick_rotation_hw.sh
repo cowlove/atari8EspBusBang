@@ -102,6 +102,10 @@ def image(spec):
 
 # The Sidecar's line as it serves a configuration: one per boot.
 starts = [i for i, l in enumerate(lines) if re.search(r'boot config: \S+ \(.*\), \d+ bytes for main', l)]
+# The first boot's line comes before the capture starts (the Sidecar serves
+# it at its own start): its boot starts at the top.
+if want and (not starts or re.search(r'boot config: (\S+)', lines[starts[0]]).group(1) != want[0]):
+    starts = [0] + starts
 done = next((l for l in lines if re.match(r'^(\[\d{5}\] )?DONE ', l)), None)
 outcomes = [('WARM_RESTART: the 6502 parked' in l or 'main parked the 6502 (RebootReady)' in l)
             for l in lines if 'WARM_RESTART: the 6502 parked' in l or 'main parked the 6502 (RebootReady)' in l
@@ -112,7 +116,8 @@ for k, w in enumerate(want):
         print(f'boot {k + 1:2} {w:12} NEVER BOOTED'); fails += 1; continue
     a, b = starts[k], (starts[k + 1] if k + 1 < len(starts) else len(lines))
     seg = lines[a:b]
-    got = re.search(r'boot config: (\S+)', lines[a]).group(1)
+    m = re.search(r'boot config: (\S+)', lines[a])
+    got = m.group(1) if m and a else want[0]
     io = sum(1 for l in seg if re.search(r'\d\d:\d\d:\d\d io: ', l))
     conf = cfg(w)
     cart, d1 = image(conf.get('CART', '')), image(conf.get('D1', ''))
