@@ -9,10 +9,13 @@ Usage: la_drift_summary.py SLOT_DIR|CAPTURE.csv... [--since YYYYMMDD.HHMMSS]
                            [--freq HZ] [--win-ms MS] [--trigger-row N] [--holds] [--by-shot]
   SLOT_DIR: a test-pool checkout (its traces/la.*.csv)
   --holds: one line per hold too (held address, length, onsets)
+  --no-cache: analyze every capture afresh (by default each result is kept in
+             <traces>/la_drift_cache.json, keyed by name, size, mtime and the
+             analysis options, so a capture is analyzed once)
   --by-shot: pair each capture with its run's LEADIN_LA: mark (in order within
              the run, by held address, as la_rdy_margin.py; SLOT_DIR's
              stash/), and summarize per suite shot (its exit-report name)"""
-import argparse, collections, glob, os, re, sys
+import argparse, collections, glob, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import la_hold_drift  # noqa: E402
@@ -59,6 +62,52 @@ def load_marks(slot, since):
     return runs, names
 
 
+class Cache:
+    """Per-capture results by name, size, mtime and options, one JSON file per
+    traces directory. A capture still being written changes size or mtime."""
+
+    def __init__(self, enabled, opts):
+        self.enabled, self.opts, self.files, self.dirty = enabled, opts, {}, set()
+
+    def _load(self, d):
+        if d not in self.files:
+            try:
+                self.files[d] = json.load(open(os.path.join(d, 'la_drift_cache.json')))
+            except (OSError, ValueError):
+                self.files[d] = {}
+        return self.files[d]
+
+    def get(self, f, compute):
+        if not self.enabled:
+            return compute()
+        st = os.stat(f)
+        key = f'{os.path.basename(f)}|{st.st_size}|{int(st.st_mtime)}|{self.opts}'
+        d = os.path.dirname(os.path.abspath(f))
+        c = self._load(d)
+        if key not in c:
+            try:
+                r = compute()
+                c[key] = dict(held=r['held'], hold_ms=r['hold_ms'], onsets={str(b): ms for b, ms in r['onsets'].items()})
+            except la_hold_drift.NoHold:
+                c[key] = None
+            except (KeyError, ValueError, IndexError):
+                return None   # unreadable (still being written?): not cached
+            self.dirty.add(d)
+        v = c[key]
+        if v is None:
+            raise la_hold_drift.NoHold('cached: no hold')
+        return dict(held=v['held'], hold_ms=v['hold_ms'], onsets={int(b): ms for b, ms in v['onsets'].items()})
+
+    def save(self):
+        for d in self.dirty:
+            tmp = os.path.join(d, 'la_drift_cache.json.tmp')
+            try:
+                json.dump(self.files[d], open(tmp, 'w'))
+                os.replace(tmp, os.path.join(d, 'la_drift_cache.json'))
+            except OSError:
+                pass
+
+
 def stats(v):
     v = sorted(v)
     return f'min {v[0]:7.1f} median {v[len(v) // 2]:7.1f} max {v[-1]:7.1f} ms'
@@ -73,6 +122,7 @@ def main():
     ap.add_argument('--trigger-row', type=int, default=2000)
     ap.add_argument('--holds', action='store_true')
     ap.add_argument('--by-shot', action='store_true')
+    ap.add_argument('--no-cache', action='store_true')
     a = ap.parse_args()
     files = []
     for p in a.paths:
@@ -92,10 +142,13 @@ def main():
     shot_bits = collections.defaultdict(lambda: collections.defaultdict(list))
     shot_n = collections.Counter()
     unpaired = 0
+    cache = Cache(not a.no_cache, f'{a.trigger_row},{a.freq},{a.win_ms}')
     for f in files:
         try:
-            r = la_hold_drift.analyze(f, a.trigger_row, a.freq, a.win_ms)
+            r = cache.get(f, lambda: la_hold_drift.analyze(f, a.trigger_row, a.freq, a.win_ms))
         except (la_hold_drift.NoHold, KeyError, ValueError, IndexError):
+            r = None
+        if r is None:
             skipped += 1
             continue
         c = held_class(r['held'])
@@ -124,6 +177,7 @@ def main():
             o = r['onsets']
             print(f"{os.path.basename(f)}: ${r['held']:04x} {r['hold_ms']:7.1f} ms | "
                   + (', '.join(f'A{b} {o[b]:.1f}' for b in sorted(o, key=o.get)) or 'no drift'))
+    cache.save()
     n = sum(cls_n.values())
     if n == 0:
         sys.exit(f'no holds in {len(files)} captures ({skipped} without one)')
