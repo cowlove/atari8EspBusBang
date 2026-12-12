@@ -903,6 +903,21 @@ static void sledFill(L1Block *b, bool low) {
 // setup(), after enableBus() put the real map in (mmuStateSaved keeps it),
 // before core 1 starts: the flood's pages and blocks, the stub, and core
 // 1's first map the transparent one.
+// The sled's L1Blocks: allocated once, at the first boot's sledPrepare() (the
+// heap order as before bootAtariSetup() existed: after atariRam and the
+// tables); every boot's sledPrepare() refills them.
+static void sledAlloc() {
+    if (sledLow != nullptr)
+        return;
+    sledLow = (L1Block *)heap_caps_malloc(sizeof(L1Block), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    sledAll = (L1Block *)heap_caps_malloc(sizeof(L1Block), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    assert(sledLow && sledAll);
+#if defined(SLED_LOOP) && SLED_LOOP > 0
+    sledEmptyLow = (L1Block *)heap_caps_malloc(sizeof(L1Block), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    assert(sledEmptyLow);
+#endif
+}
+
 static void sledPrepare() {
     static const uint8_t stub[] = {
         0x78,               // 0600 SEI
@@ -968,17 +983,13 @@ static void sledPrepare() {
     memcpy(atariRam + kSledStub, stub, sizeof(stub));
     atariRam[kSledGo] = 0;
     atariRam[kSledLanded] = 0;
-    sledLow = (L1Block *)heap_caps_malloc(sizeof(L1Block), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    sledAll = (L1Block *)heap_caps_malloc(sizeof(L1Block), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    assert(sledLow && sledAll);
+    sledAlloc();
     sledFill(sledLow, true);
     sledFill(sledAll, false);
 #if defined(SLED_LOOP) && SLED_LOOP > 0
     static_assert(sizeof(stub) <= sizeof(sledStubImage), "sledStubImage too small");
     memcpy(sledStubImage, stub, sizeof(stub));
     sledStubLen = sizeof(stub);
-    sledEmptyLow = (L1Block *)heap_caps_malloc(sizeof(L1Block), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    assert(sledEmptyLow);
     *sledEmptyLow = *mmuStateDisabled.l1Blocks[0];   // transparent ...
     for (int p = 0; p < pageNr(0x0800); p++)          // ... but $0000-$07FF, main's RAM
         for (int vid : PAGESEL_EXTRA_VARIATIONS) {
@@ -4742,6 +4753,62 @@ static void pinOpenDrainIdle(int pin, uint32_t mask1) {
     digitalWrite(pin, 0);
 }
 
+// The repeatable half of main's boot (docs/WARM_RESTART.md): everything a
+// boot configuration sets, in one place and one order, with nothing else
+// allocating between its steps. setup() calls it once, after the one-time
+// init (pins, the link, spiffs...); a warm restart will
+// call it again after bootAtariTeardown(). The configuration is chosen
+// before it (chooseBootConfig()).
+static void bootAtariSetup() {
+    baseMemSz = config.baseMemSz; 
+    ESP_ERROR_CHECK(baseMemSz > 0 && baseMemSz % 256 == 0 ? ESP_OK : ESP_ERR_INVALID_SIZE);
+    if (setupAtariRam != nullptr) {
+        // csim: atari800's 64K backs atariRam; the board serves its first
+        // baseMemSz bytes, atari800's native RAM (its -ram) answers above.
+        if (setupAtariRamSize < static_cast<size_t>(baseMemSz))
+            abort();
+        atariRam = setupAtariRam;
+    } else {
+        // AUTO memory: atariRam is only the first 2K, which stays; mmuInit()
+        // maps the rest in pieces that autoMemConfig() can free.
+        const int atariRamSz = config.autoMem ? 2 * 1024 : baseMemSz;
+        atariRam = (uint8_t *)heap_caps_aligned_alloc(16,
+                                                      atariRamSz,
+                                                      MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+        assert(atariRam != NULL);
+        bzero(atariRam, atariRamSz);
+        // TODO: still paranoid about OS peeking under basic ROM and thinking there
+        // is a cartridge there because of 0-intialized RAM
+        if (baseMemSz > 0xbffc) atariRam[0xbffc] = 0xff;
+
+    }
+    atariMem.dcb = (AtariDCB *)&atariRam[0x300];
+    atariMem.ziocb = (AtariIOCB *)&atariRam[0x20];
+    atariMem.iocb0 = (AtariIOCB *)&atariRam[0x320];
+    if (!extMem.init(16, config.extMemSramBanks, config.extMemConf))
+        LOG("Extended memory unavailable; continuing without it\n");
+    openCartImage(config.cartImage);
+    pbiROM[DISABLE_BASIC - PBIROM_BASE] = (atariCart.bankA0 >= 0 || config.enableBasic == false);
+    mmuInit();
+#ifdef FAKE_CLOCK
+    setupFakeBusMmu();
+#endif
+#ifdef CSIM
+    // Why isn't this sufficient
+    mmuState.l1Blocks[l1BlockC0] = mmuState.osEnL1BlockMux[0]; // OS disabled
+#endif
+    mountDiskSpecs(config.diskSpec);
+    //if (sio.disk(2) == NULL)
+    //    sio.mount(2, "smb://miner6.local/pub");
+    //if (sio.disk(3) == NULL)
+    //    sio.mount(3, "proc:");
+    mmuDebugPrint();
+    enableBus();
+#if A8BB_SLED
+    sledPrepare();
+#endif
+}
+
 void setup() {
     if (setupComplete)
         return;
@@ -4954,33 +5021,6 @@ void setup() {
     } else { 
         mmuState.pinReleaseMask &= bus.halt_.maskInverse;
     }
-    baseMemSz = config.baseMemSz; 
-    ESP_ERROR_CHECK(baseMemSz > 0 && baseMemSz % 256 == 0 ? ESP_OK : ESP_ERR_INVALID_SIZE);
-    if (setupAtariRam != nullptr) {
-        // csim: atari800's 64K backs atariRam; the board serves its first
-        // baseMemSz bytes, atari800's native RAM (its -ram) answers above.
-        if (setupAtariRamSize < static_cast<size_t>(baseMemSz))
-            abort();
-        atariRam = setupAtariRam;
-    } else {
-        // AUTO memory: atariRam is only the first 2K, which stays; mmuInit()
-        // maps the rest in pieces that autoMemConfig() can free.
-        const int atariRamSz = config.autoMem ? 2 * 1024 : baseMemSz;
-        atariRam = (uint8_t *)heap_caps_aligned_alloc(16,
-                                                      atariRamSz,
-                                                      MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-        assert(atariRam != NULL);
-        bzero(atariRam, atariRamSz);
-        // TODO: still paranoid about OS peeking under basic ROM and thinking there
-        // is a cartridge there because of 0-intialized RAM
-        if (baseMemSz > 0xbffc) atariRam[0xbffc] = 0xff;
-
-    }
-    atariMem.dcb = (AtariDCB *)&atariRam[0x300];
-    atariMem.ziocb = (AtariIOCB *)&atariRam[0x20];
-    atariMem.iocb0 = (AtariIOCB *)&atariRam[0x320];
-    if (!extMem.init(16, config.extMemSramBanks, config.extMemConf))
-        LOG("Extended memory unavailable; continuing without it\n");
 
     size_t total = 0, used = 0;
     ret = esp_spiffs_info(conf.partition_label, &total, &used);
@@ -4997,19 +5037,9 @@ void setup() {
 
 
     LOG("cartImage='%s'\n", config.cartImage.c_str());
-#if CONFIG_A8BB_SYSMONITOR
-    sysMonitor = new SysMonitor();
-#endif
-//    initProcFsNodes();
-    cioFiles = new CioDispatcher();
-    // Off while soak testing the struct logs' removal (809b496) on test
-    // devices 5 and 6; structLogsInit() turns them on.
-    structLogsInit();
     sio.setNetworkUp(wifiRun);
     sio.setProcFsNodes(&procFsNodes);
     // The drives are mounted below, after sidecarHost.begin().
-    openCartImage(config.cartImage);
-    pbiROM[DISABLE_BASIC - PBIROM_BASE] = (atariCart.bankA0 >= 0 || config.enableBasic == false);
 
 #if 0 //ndef BOOT_SDX
     // 169572 before sdkconf changes
@@ -5153,18 +5183,6 @@ void setup() {
 #endif
     LOG("die temperature: %s C (main's, at boot)\n", dieTempText().c);
     clearInterrupt();
-    BUS_PROBE("before mmuInit()");
-    mmuInit();
-#ifdef FAKE_CLOCK
-    setupFakeBusMmu();
-#endif
-#ifdef CSIM
-    // Why isn't this sufficient
-    mmuState.l1Blocks[l1BlockC0] = mmuState.osEnL1BlockMux[0]; // OS disabled
-#endif
-    telnetScreenBegin();   // the Sidecar's telnet client, over the link (no-op without it)
-    screenshotStreamBegin();   // screenshots for the Sidecar (SidecarMainFlag::Screenshot)
-    mountDiskSpecs(config.diskSpec);
 #if (defined(TEST_CORE1_FAULT) || defined(TEST_CORE1_HANG)) && !defined(CSIM)
     testCore1Armed = esp_reset_reason() != ESP_RST_PANIC;
     LOG("TEST_CORE1_%s: core 1 %s after %d s%s\n",
@@ -5180,15 +5198,28 @@ void setup() {
     LOG("TEST_PANIC: core 0 crashes after %d s%s\n", TEST_PANIC,
         testPanicArmed ? "" : " (not this boot: it followed a panic)");
 #endif
-    //if (sio.disk(2) == NULL)
-    //    sio.mount(2, "smb://miner6.local/pub");
-    //if (sio.disk(3) == NULL)
-    //    sio.mount(3, "proc:");
-    mmuDebugPrint();
-    enableBus();
-#if A8BB_SLED
-    sledPrepare();
+    // The repeatable part (docs/WARM_RESTART.md). Its allocations come
+    // before the one-time allocations below, as they did before it was
+    // gathered: atariRam can be 64 KB of internal RAM in one piece (no AUTO
+    // memory, LEADIN64), and after boot the internal heap's largest free
+    // block is ~31 KB. A warm restart's teardown then gives back the same
+    // holes it refills.
+    LOG("internal heap before bootAtariSetup(): %u free, largest block %u\n",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    BUS_PROBE("before mmuInit()");
+    bootAtariSetup();
+    // One-time allocations, after the repeatable ones (above).
+#if CONFIG_A8BB_SYSMONITOR
+    sysMonitor = new SysMonitor();
 #endif
+//    initProcFsNodes();
+    cioFiles = new CioDispatcher();
+    // Off while soak testing the struct logs' removal (809b496) on test
+    // devices 5 and 6; structLogsInit() turns them on.
+    structLogsInit();
+    telnetScreenBegin();   // the Sidecar's telnet client, over the link (no-op without it)
+    screenshotStreamBegin();   // screenshots for the Sidecar (SidecarMainFlag::Screenshot)
     // WiFi's driver memory now, before the heap report, the ROM DRAM
     // reclaim guard and core 1, and before AUTO memory
     // sizes its banks at PBI init; the radio start and connect stay deferred.
