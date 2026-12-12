@@ -42,7 +42,7 @@
 #include "sidecar_file_server.h"   // our files, for main
 void dropStaleStagedApp(uint32_t token);   // "update": an older app at kFirmwarePath removed (below)
 void mainSafeReboot(const char *why);   // the console's "reboot" (below)
-SidecarResult setMainFlagsRetry(uint32_t flags, uint32_t *pending);   // below
+SidecarResult setMainFlagsRetry(uint32_t flags, uint32_t *pending, bool *taken = nullptr);   // below
 #ifndef CSIM
 #include "mainFlasher.h"   // the console's "flash": serial-flashing main
 void updateStart(const char *arg);   // the console's "update" (below)
@@ -4171,10 +4171,24 @@ void updateStart(const char *arg)
 // Main's SetFlags, retried for up to 3 s: main is the priority peer, so
 // its own commands (SIO ...) preempt ours; serve them and ask again. A
 // repeat after a lost answer is harmless (main ORs the bits in).
-SidecarResult setMainFlagsRetry(uint32_t flags, uint32_t *pending)
+// A Reboot's retries stop as soon as main shows it took one (WarmRestart or
+// RebootReady, served in between): an attempt can reach main and still come
+// back Preempted, and a retry landing after a warm restart's rebuild was a
+// second reboot (.6, Castle Wolfenstein's quick pick: 80 attempts, a warm
+// restart 2 s into the new boot, 2026-12-12). Ok then, *taken set.
+SidecarResult setMainFlagsRetry(uint32_t flags, uint32_t *pending, bool *taken)
 {
     SidecarResult r = SidecarResult::Timeout;
+    const bool reboot = (flags & static_cast<uint32_t>(SidecarMainFlag::Reboot)) != 0;
+    const bool warmBefore = warmRestartPending, readyBefore = rebootReadyPending;
+    if (taken) *taken = false;
     for (const int64_t end = esp_timer_get_time() + 3000000; esp_timer_get_time() < end;) {
+        if (reboot && ((warmRestartPending && !warmBefore) || (rebootReadyPending && !readyBefore))) {
+            printf("SETFLAGS: flags %08x: main took the reboot (%s); no more retries\n", (unsigned)flags,
+                   warmRestartPending ? "WarmRestart" : "RebootReady");
+            if (taken) *taken = true;
+            return SidecarResult::Ok;
+        }
         r = service.setMainFlags(flags, pending, 500000);
         if (r != SidecarResult::Ok)
             printf("SETFLAGS: flags %08x: attempt failed (%d)%s\n", (unsigned)flags, (int)r,
@@ -4198,15 +4212,17 @@ static int64_t rebootDeadlineUs = 0;   // 0: none waited for
 void mainSafeReboot(const char *why)
 {
     uint32_t pending = 0;
+    bool taken = false;
     const SidecarResult r = setMainFlagsRetry(
-        static_cast<uint32_t>(SidecarMainFlag::Reboot) | static_cast<uint32_t>(SidecarMainFlag::Interrupt), &pending);
+        static_cast<uint32_t>(SidecarMainFlag::Reboot) | static_cast<uint32_t>(SidecarMainFlag::Interrupt), &pending,
+        &taken);
     if (r != SidecarResult::Ok) {
         printf("REBOOT: %s: main didn't take the flag (%d); resetting it\n", why, (int)r);
         mainReset::reset();
         return;
     }
     printf("REBOOT: %s: main parks the 6502, then is reset\n", why);
-    rebootReadyPending = false;
+    if (!taken) rebootReadyPending = false;   // (taken: its RebootReady or WarmRestart is rebootPoll()'s)
     rebootDeadlineUs = esp_timer_get_time() + kRebootWaitUs;
 }
 
