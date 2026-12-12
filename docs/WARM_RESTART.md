@@ -86,8 +86,7 @@ before step 1 lands). Per-chip and constant ones are left out of this table.
 | `main.cpp` setup() | `cioFiles = new CioDispatcher()`, `structLogsInit()`, `sysMonitor = new` | rerunning leaks; open IOCBs survive | `cioFiles` teardown (close); the other two stay once-per-chip |
 | `mmu.cpp` `mmuBuildBankBlocks()` | `static built[]` freed only at the next build | fine as is, but `mmuTeardown()` should free them (no stale pointers into freed banks) | free in `mmuTeardown()` |
 | `pbi.cpp` | `memProbeTopKb`, `memProbeNativeBanks`, `haltLineDetected`, `memProbeSaved` | machine constants: they stay; AUTO memory sizes the new map from them | keep; open: let PBI_INIT's probe rerun on the new map (same answers) or skip it after the first boot |
-| `main.cpp`/`core1.cpp` | `cartBankLatch`, `savedCartBank` | `enableBus()` restores `savedCartBank`: the old cartridge's bank | reset with the cartridge |
-| `mmu.cpp` | `d000Write`, `d000Read` (PORTB, `$D1FF`, `$D500` shadows) | old PORTB/bank state on the new map | `mmuInit()` resets them (it fills `$D600-$D7FF` only today) |
+| `main.cpp`/`core1.cpp`/`mmu.cpp` | the MMU's bus state: `cartBankLatch`, `savedCartBank`, the `d000Write`/`d000Read` shadows (PORTB, `$D1FF`, `$D500`) | `enableBus()` restores `savedCartBank` (the old cartridge's bank); old PORTB/bank state on the new map | all reset together with the rest of the MMU state, in `mmuInit()` (the user, 2026-12-12; it fills only `$D600-$D7FF` today); `savedCartBank` moves beside the shadows so `mmuInit()` can reach it |
 
 ### Per-boot counters and detectors (reset, or the new boot's report and watchdogs inherit them)
 
