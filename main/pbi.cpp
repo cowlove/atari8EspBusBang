@@ -746,7 +746,13 @@ static void memProbeReport() {
 void safeRebootParked();   // main.cpp
 extern volatile int rebootRequested;   // below
 
+#if defined(WARM_RESTART) && WARM_RESTART
+void warmHeapWatch(int cmd);   // main.cpp: the heap checked at every cold call
+#endif
 __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
+#if defined(WARM_RESTART) && WARM_RESTART
+    warmHeapWatch(pbiRequest->cmd);
+#endif
     //if (config.haltAvailable == false) pinReleaseMask |= bus.halt_.mask;
     //busyWait6502Ticks(5000);  // why does this cause immediate 13.8sec stackprog timeouts?
     if (pbiRequest->cmd == PBICMD_PROBE_BEGIN) {   // before the screen mapping below:

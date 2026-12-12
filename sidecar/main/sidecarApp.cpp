@@ -3948,6 +3948,9 @@ SidecarResult setMainFlagsRetry(uint32_t flags, uint32_t *pending)
     SidecarResult r = SidecarResult::Timeout;
     for (const int64_t end = esp_timer_get_time() + 3000000; esp_timer_get_time() < end;) {
         r = service.setMainFlags(flags, pending, 500000);
+        if (r != SidecarResult::Ok)
+            printf("SETFLAGS: flags %08x: attempt failed (%d)%s\n", (unsigned)flags, (int)r,
+                   r == SidecarResult::LinkFault ? "" : "; retrying (main may take the flags twice)");
         if (r == SidecarResult::Ok || r == SidecarResult::LinkFault) break;
         if (r == SidecarResult::Preempted) service.serviceOnce();
     }

@@ -171,6 +171,10 @@ static bool noDrivesConfigured() {
 void raiseInterrupt();                                               // below
 extern volatile int rebootRequested;      // pbi.cpp
 extern volatile int warmRestartPending;   // pbi.cpp: a warm restart in place of the reset (WARM_RESTART)
+#if defined(WARM_RESTART) && WARM_RESTART
+DRAM_ATTR static uint32_t rebootFlagsTaken = 0;   // the Sidecar's Reboot flags main took (WARM_RESTART's log)
+extern int bootStartSec;   // below
+#endif
 #ifdef CSIM
 void csim_main_reboot_request();          // csim_atari_reset.cpp: main's reboot, as its EN
 #endif
@@ -377,7 +381,8 @@ void safeRebootParked() {
     // hot handler leaves it there), core0Loop() returns, and threadFunc()'s
     // warmRestart() rebuilds for the configuration the Sidecar now has; the
     // sled catches the 6502 as at a boot.
-    LOG("WARM_RESTART: the 6502 parked in its own RAM; main rebuilds without a reset\n");
+    LOG("WARM_RESTART: the 6502 parked in its own RAM; main rebuilds without a reset (Reboot flags taken %u, %d s into the boot)\n",
+        (unsigned)rebootFlagsTaken, elapsedSec - bootStartSec);
     sidecarSystemFlags(static_cast<uint32_t>(SidecarSystemFlag::WarmRestart), 0);
     warmRestartPending = 1;
     return;
@@ -3351,8 +3356,12 @@ static inline __attribute__((always_inline)) IRAM_ATTR bool core0_utilityTasks()
         if (sidecarHost.sidecar().takeMainFlags(static_cast<uint32_t>(SidecarMainFlag::Screenshot)))
             screenshotRequested = 1;
         // Reboot: park the 6502, then reset (requestSafeReboot()).
-        if (sidecarHost.sidecar().takeMainFlags(static_cast<uint32_t>(SidecarMainFlag::Reboot)))
+        if (sidecarHost.sidecar().takeMainFlags(static_cast<uint32_t>(SidecarMainFlag::Reboot))) {
+#if defined(WARM_RESTART) && WARM_RESTART
+            rebootFlagsTaken++;
+#endif
             requestSafeReboot();
+        }
         const uint32_t dt = XTHAL_GET_CCOUNT() - t0;
         sidecarHost.polls++;
         if (dt > sidecarHost.pollTicksMax)
@@ -4879,6 +4888,40 @@ static void bootAtariTeardown() {
 // transparent map with the new tables saved), release core 1 and return hot:
 // core0Loop()'s sled then catches the 6502 as at a boot.
 void core1StallCold(bool on);   // pbi.cpp
+// Where the cartridge's and atariRam's allocations are, and (dump) the bytes
+// around each one's start: TLSF's size word is the 4 bytes before it, so an
+// overrun of the block before shows there.
+static void warmCartDump(bool dump) {
+    LOG("WARM_RESTART: atariRam %p; cart image %p (%d banks)", atariRam, atariCart.image, atariCart.bankCount);
+    for (int i = 0; atariCart.image && i < atariCart.bankCount && i < 4; i++) LOG(", bank %d mem %p", i, atariCart.image[i].mem);
+    LOG("\n");
+    if (!dump) return;
+    auto hex = [](const char *what, const uint8_t *p) {
+        if (!p) return;
+        LOG("WARM_RESTART: %s %p, from -48:", what, p);
+        for (int i = -48; i < 16; i++) LOG("%s%02x", (i & 15) == 0 ? " | " : " ", p[i]);
+        LOG("\n");
+    };
+    hex("atariRam", atariRam);
+    hex("cart image", (const uint8_t *)atariCart.image);
+    for (int i = 0; atariCart.image && i < atariCart.bankCount && i < 4; i++) hex("cart bank mem", atariCart.image[i].mem);
+}
+// The heap at every cold PBI call (handlePbiRequestCold()): the first
+// corruption's time, the command, and the bytes around the cartridge's.
+static int warmWatchOkSec = -1;
+static bool warmWatchFired = false;
+void warmHeapWatch(int cmd) {
+    if (warmWatchFired) return;
+    if (heap_caps_check_integrity_all(false)) {
+        warmWatchOkSec = elapsedSec;
+        return;
+    }
+    warmWatchFired = true;
+    LOG("WARM_RESTART: heap CORRUPT at %d s (%d s into the boot), at a cold PBI call (cmd %d); last checked ok at %d s\n",
+        elapsedSec, elapsedSec - bootStartSec, cmd, warmWatchOkSec);
+    heap_caps_check_integrity_all(true);
+    warmCartDump(true);
+}
 // The heaps checked at each step (cold): a corruption names its step.
 static void warmHeapCheck(const char *when) {
     const bool ok = heap_caps_check_integrity_all(true);
@@ -4904,6 +4947,7 @@ static void warmRestart() {
     const size_t freeTorn = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     bootAtariSetup();
     warmHeapCheck("after the setup");
+    warmCartDump(false);
     LOG("WARM_RESTART: internal heap free %u before, %u torn down, %u rebuilt (largest block %u)\n",
         (unsigned)freeBefore, (unsigned)freeTorn, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
