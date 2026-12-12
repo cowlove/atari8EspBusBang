@@ -4849,6 +4849,10 @@ static void bootAtariSetup() {
     // Why isn't this sufficient
     mmuState.l1Blocks[l1BlockC0] = mmuState.osEnL1BlockMux[0]; // OS disabled
 #endif
+    if (mmuCheckBaseMemPages(atariRam, config.autoMem ? 2 * 1024 : config.baseMemSz)) {
+        LOG("MMU ERROR: stale base-RAM pages (mmu.cpp); stopping\n");
+        abort();
+    }
     mountDiskSpecs(config.diskSpec);
     //if (sio.disk(2) == NULL)
     //    sio.mount(2, "smb://miner6.local/pub");
@@ -4948,6 +4952,15 @@ static void warmRestart() {
     bootAtariSetup();
     warmHeapCheck("after the setup");
     warmCartDump(false);
+#if A8BB_SIDECAR
+    // The Sidecar's SetFlags retries (a timeout while main was busy) can
+    // deliver this reboot's Reboot|Interrupt again after main took them: a
+    // chip reset would lose the copy, a warm restart would restart twice (.1,
+    // 2026-12-12). What's pending now belongs to the reboot just done.
+    if (const uint32_t stale = sidecarHost.sidecar().takeMainFlags(
+            static_cast<uint32_t>(SidecarMainFlag::Reboot) | static_cast<uint32_t>(SidecarMainFlag::Interrupt)))
+        LOG("WARM_RESTART: discarded the Sidecar's flags %02x left from this reboot\n", (unsigned)stale);
+#endif
     LOG("WARM_RESTART: internal heap free %u before, %u torn down, %u rebuilt (largest block %u)\n",
         (unsigned)freeBefore, (unsigned)freeTorn, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));

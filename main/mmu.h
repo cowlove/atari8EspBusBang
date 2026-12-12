@@ -130,6 +130,7 @@ extern uint8_t savedCartBank;   // mmu.cpp: cartBankLatch across disableBus()/en
 // the PBI ROM afresh, the $D000-$D7FF shadows (PORTB, $D1FF, $D500, the PBI
 // RAM), the cartridge bank latch and its saved copy. Not pinReleaseMask.
 void mmuResetBusState();
+int mmuCheckBaseMemPages(const uint8_t *ram, size_t ramSize);   // stale base-RAM pages (after a setup)
 
 // Core 1 hot data (mmuState, the static L1Blocks, d000Read/d000Write,
 // pbiROM, bmonArray/bmonHead/bmonTail, cartBankLatch) lives in .bss, not

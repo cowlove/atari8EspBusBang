@@ -115,6 +115,11 @@ void mmuResetBusState() {
     d000Read[0] = 0xff;
     cartBankLatch = 0;
     savedCartBank = 0;
+    // The base-RAM page table: the teardown freed the pieces (their entries
+    // NULL) and atariRam, whose pages kept pointing into it; a smaller next
+    // configuration doesn't overwrite them all, and mmuInit() mapped the rest
+    // (RAM under the OS ROM) into the freed heap (.1, 2026-12-12).
+    memset(baseMemPages, 0, sizeof(baseMemPages));
 }
 DRAM_ATTR int baseMemSz = 2 * 1024;
 
@@ -201,6 +206,23 @@ void mmuForEachL1Block(void (*fn)(L1Block *block, void *ctx), void *ctx) {
 // piece when its last page goes. Pages it didn't allocate (I/O, PBI ROM and
 // RAM, the screen, a caller's own memory) are left alone. Cold: run with
 // the bus detached.
+// The base-RAM page table's invariant, after a setup: every entry is NULL,
+// a live piece's, or inside this boot's atariRam ([ram, ram + ramSize)). A
+// stale entry (a page of a freed atariRam: a warm restart from 64K base RAM
+// to less, 2026-12-12) maps freed heap into the RAM under the OS ROM. The
+// number of bad entries (the first few logged).
+int mmuCheckBaseMemPages(const uint8_t *ram, size_t ramSize) {
+    int bad = 0;
+    for (int p = 0; p < nrPages; p++) {
+        const uint8_t *q = baseMemPages[p];
+        if (q == nullptr || basePagePiece[p] != 0 || (q >= ram && q < ram + ramSize)) continue;
+        if (bad++ < 4)
+            LOG("MMU ERROR: base RAM page $%02x00 maps %p, outside this boot's atariRam (%p, %u bytes) and every piece\n",
+                p, q, ram, (unsigned)ramSize);
+    }
+    return bad;
+}
+
 void mmuFreeUnmapBaseRam(uint16_t start, uint16_t end) {
     struct Range { uint8_t *lo, *hi; } range;
     for (int p = pageNr(start); p <= pageNr(end); p++) {

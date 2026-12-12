@@ -54,6 +54,18 @@ Today's coarse csim reboot fails the same rotation at its second boot.
   files (`cioFiles`) aren't closed yet.
 - Heap: csim's heap figures are fake; watch both heaps across restarts on
   the hardware.
+- Found on .1 (2026-12-12, `tools/quickpick_rotation_hw.sh`): (1) setup's
+  `atariRam[$BFFC]` write went 48 KB past AUTO memory's 2K atariRam (every
+  SDX_AUTO boot; fixed); (2) `baseMemPages[]` kept a freed atariRam's pages
+  across a teardown, so a 64K configuration followed by a 2K one (HELLO_CART
+  -> SDX_XL) mapped the RAM under the OS ROM into freed heap and SDX wrote
+  into the next cartridge's block (fixed in `mmuResetBusState()`; the
+  invariant `mmuCheckBaseMemPages()` after every setup aborts on a stale
+  page, and catches it in csim); (3) the Sidecar's SetFlags retries can
+  deliver Reboot twice: main discards what's pending after its rebuild; the
+  proper fix is an idempotent request on the Sidecar (a sequence number).
+  Open: main's LOG lines went missing on the Sidecar's console from a warm
+  restart into SDX_XL on (the Sidecar's own lines kept coming).
 - Hardware risks csim can't show:
   - `atariRam` is really freed, null, then allocated and zeroed again on
     the hardware, interrupts on in between (csim reuses atari800's memory):
