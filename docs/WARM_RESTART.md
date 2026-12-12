@@ -18,15 +18,6 @@ the setup and teardown sequences, and the audit of per-boot state.
 - **Each class or module that owns per-boot state gets a `teardown()`** (or
   uses an existing one: `ExtBankPool::release()`, `AtariCart::close()`,
   `Sio::unmount()`). Its data stays its own: no consolidation into one struct.
-- **The repeatable allocations come first** (2026-12-12): `bootAtariSetup()`
-  runs before setup()'s one-time *allocations* (sysMonitor, CIO, struct logs,
-  the telnet and screenshot buffers), as its allocations did before they
-  were gathered. `atariRam` can be 64 KB of internal RAM in one piece (no
-  AUTO memory, LEADIN64) while the internal heap's largest free block after
-  boot is ~31 KB (.1), so a small allocation ahead of it could break a boot;
-  and a teardown then returns exactly the holes the next setup refills.
-  One-time steps that allocate nothing (pins, routing) may stay ahead. The
-  sled's blocks are allocated on first use inside `sledPrepare()`.
 - **Two global sequence functions**, the only places that call them, in a fixed
   order with nothing in between (so no small allocation sneaks between the
   big ones, and the warm restart and a cold boot can't drift apart):
