@@ -66,6 +66,14 @@ Today's coarse csim reboot fails the same rotation at its second boot.
   proper fix is an idempotent request on the Sidecar (a sequence number).
   Open: main's LOG lines went missing on the Sidecar's console from a warm
   restart into SDX_XL on (the Sidecar's own lines kept coming).
+- Hardware status (.1, 800XL, 2026-12-12, `tools/quickpick_rotation_hw.sh 1 -p 40`): SDX_AUTO,
+  BANKTEST, BASIC, SDX_AUTO, HELLO_CART, SDX_XL, STRESS, TBASIC, STRESS_MC, BASIC all pass (9
+  warm restarts, and resets into and out of STRESS_MC: core 1's loop variant, a MegaCart128's
+  data-byte bank select, is fixed when core 1 starts, so a configuration needing the other one
+  falls back to a reset of main). Not in the list: HELLO (its 10 s WATCHDOG_SEC, never fed, ends
+  every run of it) and DOSX (no I/O and no screen on a cold boot too: `-2 IO timeout`).
+  Open: main's LOG route to the Sidecar can still close under HELLO_CART's screen-text flood
+  (a warm restart re-opens it; lines in between are lost).
 - Hardware risks csim can't show:
   - `atariRam` is really freed, null, then allocated and zeroed again on
     the hardware, interrupts on in between (csim reuses atari800's memory):
