@@ -3650,6 +3650,9 @@ static IFLASH_ATTR void bmonPrintRing(const char *name, const BmonEntry *ring, u
 #if defined(WARM_RESTART) && WARM_RESTART
 static void warmRestart();   // below
 #endif
+// Core 1's loop variant (iloop_pbi<>'s cartridge bank select), fixed when
+// core 1 starts: a warm restart can't change it (WARM_RESTART).
+DRAM_ATTR static volatile bool core1DataBankSel = false;
 void IFLASH_ATTR threadFunc(void *) { 
     LOG("CORE0: threadFunc() start\n");
 
@@ -4961,6 +4964,19 @@ static void warmRestart() {
     bootAtariSetup();
     warmHeapCheck("after the setup");
     warmCartDump(false);
+    // What a warm restart can't change: core 1's loop variant, chosen from
+    // the cartridge when core 1 started (a MegaCart128 selects banks by the
+    // data byte). Into another variant, a reset of main: the 6502 is still in
+    // the stack wait in its own page 1 (the bus detached), the Sidecar's
+    // current names the new configuration, and the next boot's sled catches
+    // it (BANKTEST/TBASIC -> STRESS_MC: a BRK storm, .1, 2026-12-12).
+    if ((atariCart.header.type == AtariCart::MegaCart128) != core1DataBankSel) {
+        LOG("WARM_RESTART: core 1's cartridge bank select changes (%s); main restarts instead\n",
+            core1DataBankSel ? "data -> address" : "address -> data");
+        a8logFlush();
+        vTaskDelay(pdMS_TO_TICKS(200));   // the line out
+        rebootRestart();
+    }
 #if A8BB_SIDECAR
     // The Sidecar's SetFlags retries (a timeout while main was busy) can
     // deliver this reboot's Reboot|Interrupt again after main took them: a
@@ -5531,7 +5547,8 @@ static void app_cpu_main() {
         *(volatile uint32_t *)bad = 0;
     }
 #endif
-    if (atariCart.header.type == AtariCart::MegaCart128)
+    core1DataBankSel = atariCart.header.type == AtariCart::MegaCart128;
+    if (core1DataBankSel)
         iloop_pbi<CartBankSelect::D500_DATA_BANK_SEL>();
     else
         iloop_pbi<CartBankSelect::D500_ADDR_BANK_SEL>();
