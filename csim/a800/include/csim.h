@@ -459,6 +459,11 @@ static inline size_t heap_caps_get_free_size(unsigned int caps) {
     }
     return 64 * 1024 * 1024;
 }
+// The host's heap has no TLSF to check: always intact here.
+static inline bool heap_caps_check_integrity_all(bool print_errors) {
+	(void)print_errors;
+	return true;
+}
 static inline size_t heap_caps_get_largest_free_block(unsigned int caps) {
     return heap_caps_get_free_size(caps);
 }
