@@ -3145,10 +3145,12 @@ const char *const kDiskSuffixes[] = {".atr.gz", ".atr"};
 const char *const kCartSuffixes[] = {".car.gz", ".car", ".rom.gz", ".rom"};
 constexpr const char *kPickName = "QUICKPICK_PICK";
 
-// The Sidecar path's file on this host (csim: under CSIM_WEB_ROOT).
+// The Sidecar path's file on this host (csim: under CSIM_WEB_ROOT; a
+// relative path is the host's own, e.g. the repo's spiffs/config).
 std::string hostPath(const std::string &p)
 {
 #ifdef CSIM
+    if (p.empty() || p[0] != '/') return p;
     const char *root = getenv("CSIM_WEB_ROOT");
     return std::string(root ? root : "./webfs") + p;
 #else
@@ -3358,6 +3360,15 @@ std::string resolve(const std::string &name)
         struct stat st;
         if (stat(quickpick::hostPath(p).c_str(), &st) == 0) return p;
     }
+#ifdef CSIM
+    // csim: the repo's spiffs/config in place, as for the .cfg files
+    // (bootConfigFiles::searchDirs(); -sc and -net stage them on hardware).
+    for (const std::string &d : bootConfigFiles::searchDirs("/spiffs/config")) {
+        const std::string p = d + "/" + name;
+        struct stat st;
+        if (d[0] != '/' && stat(p.c_str(), &st) == 0) return p;
+    }
+#endif
     return "/sd/" + name;
 }
 
