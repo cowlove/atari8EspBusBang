@@ -151,10 +151,14 @@ for k, w in enumerate(want):
             and not any('no RebootReady from main' in l for l in nxt)
     else:
         alive = bool(done) and re.search(r'DONE\s+\S+\s+[0-9]', done) is not None
-    ok = got == w and cartOk and d1Ok and alive
+    # The first boot's lines (its configuration, cartridge and mounts) can
+    # come before the capture starts: nothing to judge its build by.
+    unseen = k == 0 and a == 0 and not any('AtariCart::open' in l or 'cartImage' in l or "D1: '" in l for l in seg)
+    ok = got == w and (unseen or (cartOk and d1Ok)) and alive
     fails += not ok
-    print(f'boot {k + 1:2} {w:12} {"ok  " if ok else "FAIL"} booted {got}, '
-          f'{"built" if cartOk and d1Ok else "NOT BUILT (cart " + ("ok" if cartOk else "WRONG") + ", D1 " + ("ok" if d1Ok else "WRONG") + ")"}, '
+    built = ("build not seen (before the capture)" if unseen else "built" if cartOk and d1Ok else
+             "NOT BUILT (cart " + ("ok" if cartOk else "WRONG") + ", D1 " + ("ok" if d1Ok else "WRONG") + ")")
+    print(f'boot {k + 1:2} {w:12} {"ok  " if ok else "FAIL"} booted {got}, {built}, '
           f'{"alive" if alive else "NOT ALIVE"}, {io} io lines')
 warm = sum(1 for l in lines if 'WARM_RESTART: the 6502 parked' in l)
 resets = sum(1 for l in lines if 'Sidecar: main booted:' in l) - 1
