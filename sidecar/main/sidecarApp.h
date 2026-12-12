@@ -26,6 +26,10 @@ void sidecarAppReportTiming();
 // Run one console command line (fetch test, ping, ...): the USB console on
 // the board, CSIM_SIDECAR_CMD in csim.
 void sidecarAppCommand(const char *line);
+// The console's line queue ("sleep", "batch <file>", "batch -abort"): every
+// console line goes in here; consoleQueuePoll() runs them, from the app's loop.
+void consoleQueuePush(const char *line);
+void consoleQueuePoll();
 
 
 // The web console (sidecarWeb.cpp's /console/...). Everything the Sidecar

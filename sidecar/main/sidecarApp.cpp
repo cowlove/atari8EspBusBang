@@ -33,6 +33,7 @@
 #endif
 
 #include <algorithm>
+#include <deque>
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -1430,7 +1431,7 @@ void pollConsole()
                     dropped = 0;
                 }
             } else if (consoleLen)
-                sidecarAppCommand(consoleLine);
+                consoleQueuePush(consoleLine);
             consoleLen = 0;
         } else if (consoleLen + 1 < sizeof(consoleLine)) {
             consoleLine[consoleLen++] = c;
@@ -3300,6 +3301,215 @@ static void quickPickCommand(const char *arg)
     mainSafeReboot("quick pick");
 }
 
+// The console's command queue, "sleep" and "batch" (2026-12-12): every
+// console line (the USB console, the web's /console/cmd, csim's
+// CSIM_SIDECAR_CMD) goes through consoleQueuePush() and runs from
+// consoleQueuePoll(), one line per pass of the app's loop, in order.
+//   sleep <sec>        hold the source it came from for <sec> s (decimals
+//                      allowed): typed or posted, the queue; in a batch
+//                      file, the file (typed lines still run meanwhile)
+//   batch <file>       run <file>'s lines (blank lines and '#' comments
+//                      skipped): a path (/sd/..., /spiffs/...) or a bare name
+//                      (/sd, then /spiffs). One file runs at a time; "batch"
+//                      in a file replaces it (a goto, not a call: nothing
+//                      nests, nothing accumulates), so a file ending with
+//                      "batch <itself>" loops. Typed while a file runs, it
+//                      replaces that file too.
+//   batch              what's running (the file, its line, a sleep)
+//   batch -abort       at once, ahead of the queue: ends the file, cancels
+//                      both sleeps, drops the queued lines
+// The file is reopened for each line (its offset kept), so nothing stays open
+// across a sleep, and an edit takes effect at the next "batch".
+namespace consoleScript {
+constexpr size_t kQueueMax = 64;
+constexpr size_t kLineMax = 256;
+std::deque<std::string> queue;
+int64_t queueWakeUs = 0;
+std::string file;        // the running batch file ("": none)
+long fileOffset = 0;
+int fileLine = 0;
+int64_t fileWakeUs = 0;
+uint32_t fileStarts = 0;  // "batch" starts (a loop's passes)
+
+std::string resolve(const std::string &name)
+{
+    if (name.empty()) return name;
+    if (name[0] == '/') return name;
+    for (const char *dir : {"/sd/", "/spiffs/"}) {
+        const std::string p = dir + name;
+        struct stat st;
+        if (stat(quickpick::hostPath(p).c_str(), &st) == 0) return p;
+    }
+    return "/sd/" + name;
+}
+
+void status()
+{
+    const int64_t now = esp_timer_get_time();
+    if (file.empty())
+        printf("Sidecar: batch: none running");
+    else
+        printf("Sidecar: batch: %s, line %d (start %u)%s", file.c_str(), fileLine, (unsigned)fileStarts,
+               fileWakeUs > now ? "," : "");
+    if (!file.empty() && fileWakeUs > now) printf(" sleeping %.1f s more", (fileWakeUs - now) / 1e6);
+    printf("; queue %u line(s)", (unsigned)queue.size());
+    if (queueWakeUs > now) printf(", sleeping %.1f s more", (queueWakeUs - now) / 1e6);
+    printf("\n");
+}
+
+void abortAll(const char *why)
+{
+    printf("Sidecar: batch: aborted (%s): %s%s, %u queued line(s) dropped\n", why,
+           file.empty() ? "no file" : file.c_str(), file.empty() ? "" : " ended", (unsigned)queue.size());
+    file.clear();
+    fileWakeUs = queueWakeUs = 0;
+    queue.clear();
+}
+
+void start(const std::string &arg)
+{
+    const std::string p = resolve(arg);
+    struct stat st;
+    if (stat(quickpick::hostPath(p).c_str(), &st) != 0) {
+        printf("Sidecar: batch: no file %s%s\n", p.c_str(), file.empty() ? "" : " (the running one ended)");
+        file.clear();
+        return;
+    }
+    file = p;
+    fileOffset = 0;
+    fileLine = 0;
+    fileWakeUs = 0;
+    ++fileStarts;
+    printf("Sidecar: batch: running %s\n", p.c_str());
+}
+
+// "sleep <sec>": the time to wake, or -1 for a bad argument.
+int64_t sleepUntil(const char *arg)
+{
+    char *end = nullptr;
+    const double sec = strtod(arg, &end);
+    if (end == arg || sec < 0 || sec > 86400 * 7) {
+        printf("Sidecar: usage: sleep <seconds> (0 to a week, decimals allowed)\n");
+        return -1;
+    }
+    return esp_timer_get_time() + (int64_t)(sec * 1e6);
+}
+
+// The batch file's next line ("" at its end: the file is done).
+bool nextFileLine(std::string *out)
+{
+    FILE *f = fopen(quickpick::hostPath(file).c_str(), "r");
+    if (!f) {
+        printf("Sidecar: batch: %s can't be opened (line %d); ended\n", file.c_str(), fileLine);
+        file.clear();
+        return false;
+    }
+    fseek(f, fileOffset, SEEK_SET);
+    char buf[kLineMax];
+    bool got = false;
+    while (fgets(buf, sizeof(buf), f)) {
+        ++fileLine;
+        size_t n = strlen(buf);
+        const bool whole = n && buf[n - 1] == '\n';
+        if (!whole && !feof(f)) {   // too long: skip the rest of it
+            int c;
+            while ((c = fgetc(f)) != EOF && c != '\n') {}
+            printf("Sidecar: batch: %s line %d longer than %u characters; skipped\n", file.c_str(), fileLine,
+                   (unsigned)kLineMax - 1);
+            continue;
+        }
+        while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ' || buf[n - 1] == '\t')) buf[--n] = 0;
+        const char *s = buf;
+        while (*s == ' ' || *s == '\t') ++s;
+        if (*s == 0 || *s == '#') continue;
+        *out = s;
+        got = true;
+        break;
+    }
+    fileOffset = ftell(f);
+    fclose(f);
+    if (!got) {
+        printf("Sidecar: batch: %s done (%d lines)\n", file.c_str(), fileLine);
+        file.clear();
+    }
+    return got;
+}
+
+// One line, from the queue or the running file: sleep and batch here, the
+// rest sidecarAppCommand().
+void run(const std::string &line, bool fromFile)
+{
+    if (strncmp(line.c_str(), "sleep", 5) == 0 && (line.size() == 5 || line[5] == ' ')) {
+        const int64_t wake = sleepUntil(line.c_str() + 5);
+        if (wake >= 0) (fromFile ? fileWakeUs : queueWakeUs) = wake;
+        return;
+    }
+    if (line == "batch") {
+        status();
+        return;
+    }
+    if (strncmp(line.c_str(), "batch ", 6) == 0) {
+        std::string arg = line.substr(6);
+        arg.erase(0, arg.find_first_not_of(" \t"));
+        if (arg == "-abort") {
+            abortAll(fromFile ? "by the file itself" : "batch -abort");
+            return;
+        }
+        if (arg == "-status") {
+            status();
+            return;
+        }
+        start(arg);
+        return;
+    }
+    sidecarAppCommand(line.c_str());
+}
+}  // namespace consoleScript
+
+void consoleQueuePush(const char *line)
+{
+    using namespace consoleScript;
+    while (*line == ' ' || *line == '\t') ++line;
+    if (*line == 0) return;
+    // Out of band: the abort and the status run now, ahead of a sleeping
+    // queue or file.
+    if (strcmp(line, "batch -abort") == 0) {
+        abortAll("batch -abort");
+        return;
+    }
+    if (strcmp(line, "batch") == 0 || strcmp(line, "batch -status") == 0) {
+        status();
+        return;
+    }
+    if (queue.size() >= kQueueMax) {
+        printf("Sidecar: console queue full (%u lines); dropped '%s' (batch -abort clears it)\n",
+               (unsigned)queue.size(), line);
+        return;
+    }
+    queue.emplace_back(line);
+}
+
+void consoleQueuePoll()
+{
+    using namespace consoleScript;
+    const int64_t now = esp_timer_get_time();
+    // The queue first (typed and posted lines run while a file sleeps), then
+    // the file: one line a pass.
+    if (!queue.empty() && now >= queueWakeUs) {
+        const std::string line = queue.front();
+        queue.pop_front();
+        run(line, false);
+        return;
+    }
+    if (!file.empty() && now >= fileWakeUs) {
+        std::string line;
+        if (nextFileLine(&line)) {
+            printf("batch> %s\n", line.c_str());
+            run(line, true);
+        }
+    }
+}
+
 void sidecarAppCommand(const char *line)
 {
     printf("Sidecar: command '%s'\n", line);
@@ -3495,7 +3705,7 @@ void sidecarAppCommand(const char *line)
         printf("Sidecar: sdformat erases the SD card (MBR, one FAT32 partition): type \"sdformat yes\"\n");
 #endif
     } else {
-        printf("Sidecar: commands: fetch test, fetch core [hash|null], corehold on|off, ping, diag [ota|panic], lockstress peek|read|hint [s], link, net, telnet [open|close|send <text>]"
+        printf("Sidecar: commands: fetch test, fetch core [hash|null], corehold on|off, ping, diag [ota|panic], lockstress peek|read|hint [s], link, net, telnet [open|close|send <text>], sleep <sec>, batch <file>|-abort|-status"
 #ifndef CSIM
                ", reset, atari [hold|release|reset [<ms>]], report, sample [on [<cat>]|off|report|totals [<cat>]|clear [<cat>]], sdformat, cp <src> <dst>, gunzip <src> <dst>, ls [dir], rm <path>, hash <path>, flash, update [<dir>], recv <path> <size>, send <path>"
                " (cp/ls/rm/hash paths: \"main:/spiffs/...\" for main's files, in diagnostic mode)"
@@ -4121,7 +4331,7 @@ static void runWebCommands()
     }
     for (const std::string &line : lines) {
         printf("web> %s\n", line.c_str());
-        sidecarAppCommand(line.c_str());
+        consoleQueuePush(line.c_str());
     }
 }
 
@@ -4170,6 +4380,7 @@ void sidecarAppPoll()
         pollConsole();
 #endif
         runWebCommands();
+        consoleQueuePoll();
         // The web pages' main: work too: without it a request waiting on
         // sidecarRunInServiceLoop() (/files/status...) blocked forever, and
         // with it the whole web server (one request at a time).
@@ -4177,6 +4388,7 @@ void sidecarAppPoll()
         return;
     }
     runWebCommands();
+    consoleQueuePoll();
     if (service.service())
         lastMainCommandUs = esp_timer_get_time();   // main's link watchdog: any command main sends
     if (bootCompletePending) {

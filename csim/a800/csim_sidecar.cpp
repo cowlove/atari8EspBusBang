@@ -85,7 +85,7 @@ void sidecarMain()
                 }
             }
             while (next < cmds.size() && esp_timer_get_time() >= cmds[next].first) {
-                sidecarAppCommand(cmds[next++].second.c_str());
+                consoleQueuePush(cmds[next++].second.c_str());
             }
             cmdDone = next >= cmds.size();
         }
