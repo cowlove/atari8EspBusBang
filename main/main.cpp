@@ -4938,6 +4938,15 @@ static void warmRestart() {
     core1StallCold(true);
     enableCore0WDT();
     portENABLE_INTERRUPTS();
+#if A8BB_SIDECAR && A8BB_LOG_VIA_SIDECAR
+    // LOG()'s route to the Sidecar's console, as a boot opens it
+    // (SidecarHost::begin()): it closes itself after three SerialOut frames
+    // in a row go unanswered (a busy link: HELLO_CART's screen text on .1),
+    // and only a boot opened it again, so every warm restart after went
+    // to main's USB console alone (2026-12-12).
+    a8logSidecarStart(!sidecarHost.sidecar().diagnostic() &&
+                      (sidecarHost.sidecar().capabilities() & static_cast<uint8_t>(SidecarCapability::SerialOut)));
+#endif
     warmHeapCheck("at the warm restart (the last boot's run)");
     const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     chooseBootConfig();
