@@ -8,6 +8,13 @@ the setup and teardown sequences, and the audit of per-boot state.
 
 ## Shape
 
+- **One-time init by default** (the user, 2026-12-12): anything that doesn't
+  depend on the boot configuration moves out of the repeatable path, into
+  setup()'s one-time init, before `bootAtariSetup()`. The repeatable functions
+  hold only what a configuration changes. Machine constants are one-time: the
+  halt line (`config.haltAvailable`: whether this machine's RDY works) and the
+  native-RAM probe's results; so are allocations whose size never changes
+  (the sled's L1Blocks).
 - **Each class or module that owns per-boot state gets a `teardown()`** (or
   uses an existing one: `ExtBankPool::release()`, `AtariCart::close()`,
   `Sio::unmount()`). Its data stays its own: no consolidation into one struct.
@@ -27,19 +34,22 @@ the setup and teardown sequences, and the audit of per-boot state.
 ```
 bootAtariSetup():                       bootAtariTeardown():  (reverse)
   chooseBootConfig()                      mountsTeardown()       sio.unmount(0..7), the Sidecar's side
-  baseRamInit()          atariRam         cioFiles->teardown()   close every IOCB
+  baseRamInit()          atariRam (size: cioFiles->teardown()   close every IOCB
+                         the config)
   extMem.init(...)                        atariCart.close()
   (psram buffer: once, not here)          mmuTeardown()          tables; base-RAM pieces; bank L1Blocks
   openCartImage(config.cartImage)         extMem.release()       + premap, counts
   pbiROM[DISABLE_BASIC] = ...             baseRamTeardown()      atariRam
-  pinReleaseMask's halt bit (config)      sledTeardown()         sledLow/sledAll/sledEmptyLow
-  mmuInit()                               per-boot resets        (the audit, below)
+  mmuInit()                               sled records reset     (not its L1Blocks: one-time)
+                                          per-boot resets        (the audit, below)
   mountDiskSpecs(config.diskSpec)
   enableBus()
   sledPrepare()
 ```
 
-setup() keeps everything once-per-chip: pins, dedic routing, spiffs, USB, the
+One-time init (setup(), before the first `bootAtariSetup()`): the halt line
+(`pinReleaseMask`'s halt bit, `dummyL1Block`'s halt ctrl), the sled's
+L1Blocks, and everything once-per-chip: pins, dedic routing, spiffs, USB, the
 link (`sidecarHost.begin()`), the psram buffer, sysMonitor, the telnet and
 screenshot streams, `startCpu1()`. Today some of those are interleaved with
 the Atari half (e.g. `extMem.init()` before the psram buffer, the pin setup
@@ -70,12 +80,12 @@ before step 1 lands). Per-chip and constant ones are left out of this table.
 | Where | What | Why it matters | Fix |
 |---|---|---|---|
 | `main.cpp` setup() | `setupComplete` returns early | the warm path can't call setup() | the sequence functions (above) |
-| `main.cpp` `disableBus()` | `static firstrun`: `dummyL1Block`'s halt ctrl set once if `config.haltAvailable` | a restart to another `HALT_LINE` keeps the old ctrl | set it in `mmuInit()` from the config, every time |
-| `main.cpp` `sledPrepare()` | `sledLow`, `sledAll`, `sledEmptyLow` malloc'd every call | leaks 3 L1Blocks per restart | `sledTeardown()` frees them |
+| `main.cpp` `disableBus()` | `static firstrun`: `dummyL1Block`'s halt ctrl set once if `config.haltAvailable` | correct once the halt line is machine-constant | move to one-time init (no `firstrun`); `HALT_LINE` becomes a field a warm restart can't change (a real reset if it differs) |
+| `main.cpp` `sledPrepare()` | `sledLow`, `sledAll`, `sledEmptyLow` malloc'd every call | leaks 3 L1Blocks per restart | allocate once in one-time init; `sledPrepare()` only fills them |
 | `main.cpp` setup() | `atariRam` heap_caps_aligned_alloc | leak | `baseRamInit()`/`baseRamTeardown()` |
 | `main.cpp` setup() | `cioFiles = new CioDispatcher()`, `structLogsInit()`, `sysMonitor = new` | rerunning leaks; open IOCBs survive | `cioFiles` teardown (close); the other two stay once-per-chip |
 | `mmu.cpp` `mmuBuildBankBlocks()` | `static built[]` freed only at the next build | fine as is, but `mmuTeardown()` should free them (no stale pointers into freed banks) | free in `mmuTeardown()` |
-| `pbi.cpp` | `memProbeActive`, `memProbeTopKb`, `memProbeNativeBanks`, `haltLineDetected`, `memProbeSaved` | AUTO memory follows the probe; stale values size the next map | reset; the 6502's PBI_INIT reruns the probe |
+| `pbi.cpp` | `memProbeTopKb`, `memProbeNativeBanks`, `haltLineDetected`, `memProbeSaved` | machine constants: they stay; AUTO memory sizes the new map from them | keep; open: let PBI_INIT's probe rerun on the new map (same answers) or skip it after the first boot |
 | `main.cpp`/`core1.cpp` | `cartBankLatch`, `savedCartBank` | `enableBus()` restores `savedCartBank`: the old cartridge's bank | reset with the cartridge |
 | `mmu.cpp` | `d000Write`, `d000Read` (PORTB, `$D1FF`, `$D500` shadows) | old PORTB/bank state on the new map | `mmuInit()` resets them (it fills `$D600-$D7FF` only today) |
 
