@@ -139,8 +139,17 @@ for k, w in enumerate(want):
     cartOk = (any(cart in l for l in seg if 'cart' in l.lower()) if cart
               else not any('AtariCart::open' in l for l in seg))
     d1Ok = (not d1 or ':' in d1 or any(re.search(r"D1: '[^']*" + re.escape(d1), l) for l in seg))
-    alive = (k < len(outcomes) and outcomes[k]) if k + 1 < len(want) else \
-        bool(done) and re.search(r'DONE\s+\S+\s+[0-9]', done) is not None
+    # Alive: the 6502 took this boot's reboot (its PBI interrupt), seen in the
+    # next boot's stretch (the Sidecar prints the next configuration at
+    # "config reselect", before the reboot): main's lines or the Sidecar's
+    # own (main's can be lost on a busy link), not a counted list.
+    if k + 1 < len(want):
+        nxt = lines[b:starts[k + 2] if k + 2 < len(starts) else len(lines)] if k + 1 < len(starts) else []
+        alive = any(x in l for l in nxt for x in ('the 6502 parked', 'restarts warm (WarmRestart)',
+                    'main parked the 6502 (RebootReady)', 'bank select changes')) \
+            and not any('no RebootReady from main' in l for l in nxt)
+    else:
+        alive = bool(done) and re.search(r'DONE\s+\S+\s+[0-9]', done) is not None
     ok = got == w and cartOk and d1Ok and alive
     fails += not ok
     print(f'boot {k + 1:2} {w:12} {"ok  " if ok else "FAIL"} booted {got}, '
