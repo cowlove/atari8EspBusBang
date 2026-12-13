@@ -15,11 +15,18 @@ join the adapter's GND, and the signals (51 `MAIN_TRIG`, 53 `SC_TRIG`, 57 and
 | Ref | Part | |
 |---|---|---|
 | J1 | TE 5530843-5, 50-way 0.1" card-edge socket | the XL board's footprint, on F.Cu, the connector **soldered in from the back** (the face toward the Atari). Don't flip it to B.Cu: that mirrors its holes |
-| J2 | 2x30 2.54 mm pin header, vertical, through-hole | front face, its odd row 3.5 mm above J1's, pin 1 over J1's pin 1; pins 51-60 run five columns past J1's end (to the right, seen from the front) |
+| J2 | 2x30 2.54 mm pin header, vertical, through-hole | front face, its odd row 5.0 mm above J1's (3.5 on the 2x25 adapter), pin 1 over J1's pin 1; pins 51-60 run five columns past J1's end (to the right, seen from the front) |
 
-Board 76.55 x 15 mm, two layers. The left edge is the 2x25 adapter's (centred
-on J1 then); the board now runs 12.7 mm further right for J2's last five
-columns. A dot between J2 pin 1 and J1 pin 1 marks pin 1.
+**The outline is stepped, for the socket's ears** (the user, 2026-12-13):
+the 5530843-5 has mounting ears at both ends that need the board to fit
+between them (its footprint has no slots or keep-outs: the original
+standalone board's width just happened to fit). So at J1 the board keeps that
+width, 63.75 mm centred on J1's pins, and only above the socket's body (its
+courtyard reaches 2.64 mm above J1's row) does it widen to the right, to
+76.55 mm, for J2's last five columns. J2 moved up 1.5 mm so that step clears
+the body by ~0.75 mm with J2's pads 0.75 mm inside the edge (the generator
+asserts it). Board 76.55 x 16.49 mm overall, two layers. A dot between J2
+pin 1 and J1 pin 1 marks pin 1.
 
 **Keying:** none (NEXT_SPIN.md, "Keying: left open"). Mark pin 1 on the
 mating socket too; trimming J2's pin 60 and plugging that socket hole is the

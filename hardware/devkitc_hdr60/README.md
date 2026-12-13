@@ -52,25 +52,34 @@ drives `MAIN_TRIG` yet (`-DLA_TRIGGER` marks the bus itself).
   `boot.sh`). GPIO46 (IRQ, idle high from the Atari) is harmless with GPIO0
   high; ROM download mode (BOOT held) needs the Atari off, as today.
 - **The DevKitC's UART port** (its USB-UART bridge) sits on GPIO43/44, now MPD
-  and PHI2 (D5/D6 on the older maps, which tolerated it). Leave that port
-  unplugged under an Atari, and check that the unpowered bridge doesn't load
-  PHI2 (a scope on GPIO44 with and without the DevKitC fitted).
+  and PHI2. On the older maps these were D5/D6, data lines the Atari drives
+  both ways, and every DevKitC board has run clean there, so the bridge
+  doesn't drive GPIO44 with its USB unplugged (a driven D6 would have
+  corrupted reads). Leave that port unplugged under an Atari anyway, and
+  scope PHI2 at GPIO44 on the first board for any loading.
 - **Power:** the DevKitC's 5V pin is the Atari's 5 V, as on espBusBang: its
   USB port then back-feeds the Atari's 5 V. Use one or the other.
 
 ## The board
 
-80 x 39.7 mm, two layers. U1 (the DevKitC, on 2x22 female headers on the
-front) lies lengthwise above J1 (the 2x30 socket, its body on the **back**,
-along the bottom edge), its 3V3/antenna end to the right and USB to the left
-(seen from the front). J1 sits beside U1, not under it (espBusBang put its
-socket between the DevKitC's rows), so a stackable socket's tails stay clear
-(NEXT_SPIN.md: J1's outline clear on both faces). J1's pads are checked
+76.96 x 28.30 mm, two layers. As espBusBang (the user, 2026-12-13): J1 (the
+2x30 socket, its body on the **back**) runs between the DevKitC's two pin
+rows, and U1 (the DevKitC, on 2x22 female headers on the front) sits over
+it: a narrow board, the DevKitC centred over the PBI slot. The 2x30's pins
+are longer than the DevKitC's rows (73.7 mm against 53.3), so U1 is centred
+on J1's pins 1-50 (the PBI's own, over the adapter's PBI socket) and pins
+51-60 run past U1's antenna end. Its 3V3/antenna end is to the right, USB to
+the left (seen from the front); the DevKitC's ends overhang, as on
+espBusBang. **A stackable socket doesn't fit here** (its tails would meet the
+DevKitC): this board takes the plain socket, the user's call, an exception
+to NEXT_SPIN.md's "J1's outline clear on both faces". J1's pads are checked
 against the adapter's header: seen from the front, socket pin n lies over
-header pin n. Notes on the back silkscreen (the front between U1's rows is
-under the DevKitC); pin 1 dots by both parts' pin 1.
+header pin n. The DevKitC footprint's own silkscreen (outline, pin labels)
+went to F.Fab: it would lie over J1's pads and past the board's ends, and
+the DevKitC hides it anyway. Notes on the back silkscreen, either side of
+J1's body; pin 1 dots by both parts' pin 1.
 
-Autorouted (`../tools/autoroute.sh`, Freerouting: 34 vias, GND poured on both
+Autorouted (`../tools/autoroute.sh`, Freerouting: 37 vias, GND poured on both
 layers). DRC with schematic parity: 5 `starved_thermal` (GND pads with one
 spoke on a layer; connected through the other) and `lib_footprint_issues`
 (the DevKitC footprint embedded from espBusBang's board): nothing else.

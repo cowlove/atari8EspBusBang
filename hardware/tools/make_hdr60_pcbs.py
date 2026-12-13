@@ -70,28 +70,37 @@ def build_adapter(xl_pcb, net, dst):
     j1, j2 = board.FindFootprintByReference("J1"), board.FindFootprintByReference("J2")
     # As bus_adapter_pbi (make_bus_adapter_pcbs.py build_pbi()): J1's pins
     # along +x from (X, Y), even row 4.85 mm below; J2's odd row GAP above
-    # J1's, pin 1 over pin 1. The left edge as before (1.395 mm left of pin
-    # 1's column); the right edge as far past J2's last column (pin 59/60).
-    X, Y, GAP = 100.0, 100.0, 3.5
+    # J1's, pin 1 over pin 1. The socket's ears need the board between them
+    # (the user, 2026-12-13): at J1 the board keeps the 2x25 adapter's width,
+    # 63.75 mm centred on J1's pins, and only above the socket's body (its
+    # courtyard reaches 2.64 mm above J1's row) does it widen to the right
+    # for J2's last five columns (pins 51-60). GAP 5.0 (3.5 on the 2x25
+    # adapter): J2's odd row then sits far enough up for that step to clear
+    # the body by ~0.75 mm with its pads 0.75 mm inside the edge.
+    X, Y, GAP = 100.0, 100.0, 5.0
     j1.SetOrientationDegrees(0)
     j1.SetPosition(V(X, Y))
     j2.SetOrientationDegrees(HEADER_ROT)
     j2.SetPosition(V(X, Y - GAP))
     j2.Move(V(X, Y - GAP) - {p.GetNumber(): p.GetPosition() for p in j2.Pads()}["1"])
     EDGE = 63.75 / 2 - 24 * P / 2
-    x0, x1 = X - EDGE, X + 29 * P + EDGE
+    x0, x1, xw = X - EDGE, X + 24 * P + EDGE, X + 29 * P + EDGE
     y0, y1 = Y - GAP - P - 0.85 - 0.6, Y + 7.4
-    outline(board, [V(x0, y0), V(x1, y0), V(x1, y1), V(x0, y1), V(x0, y0)])
+    ystep = Y - GAP + 0.85 + 0.75
+    body_top = min(pcbnew.ToMM(g.GetBoundingBox().GetTop()) for g in j1.GraphicalItems()
+                   if g.GetLayer() == pcbnew.F_CrtYd)
+    assert ystep < body_top - 0.5, (ystep, body_top)
+    outline(board, [V(x0, y0), V(xw, y0), V(xw, ystep), V(x1, ystep), V(x1, y1), V(x0, y1), V(x0, y0)])
     cx = X + 24 * P / 2
-    note(board, "J1: mount on BACK side", cx, Y + 2.425)
-    note(board, "bus_adapter_pbi60", X + 26 * P, Y + 2.425)
+    note(board, "J1: mount on BACK side", cx - 8, Y + 2.425)
+    note(board, "bus_adapter_pbi60", cx + 16, Y + 2.425)
     j1.Reference().SetLayer(pcbnew.F_Fab)
     for g in j1.GraphicalItems():
         if g.GetLayer() == pcbnew.F_CrtYd:
             g.SetLayer(pcbnew.B_CrtYd)
     to_fab(j1)
     to_fab(j2)
-    silk_dot(board, X, Y - 1.75)          # pin 1 of both, between them
+    silk_dot(board, X, Y - GAP / 2)       # pin 1 of both, between them
     route(board, j1, j2, X, Y, GAP)
     pcbnew.SaveBoard(dst, board)
     return board
@@ -144,29 +153,15 @@ def build_carrier(esp_pcb, net, adapter_board, dst):
     board = pcbnew.LoadBoard(dst)
     u1, j1 = board.FindFootprintByReference("U1"), board.FindFootprintByReference("J1")
     want = bus_header_pattern(adapter_board.FindFootprintByReference("J2"))
-    # The board, top view: W x HT mm from (X0, Y0). J1 along the bottom edge,
-    # its pads centred on CX; U1 above it, turned so its pin rows run along x
-    # (pins 1-22 on top; whichever way that turns it, printed below),
-    # its lower row ROWGAP above J1's upper row: the channel the bus nets
-    # take from U1's rows (and from under U1) to J1.
-    X0, Y0, W = 100.0, 100.0, 80.0
-    CX = X0 + W / 2
-    U_TOP = Y0 + 3.0                    # U1's upper pin row
-    ROWS = 25.0                         # U1's row spacing (the footprint's)
-    ROWGAP = 6.5
-    J_ROW1 = U_TOP + ROWS + ROWGAP      # J1's upper row
-    HT = J_ROW1 + P + 2.6 - Y0
-    u1.SetOrientationDegrees(90)
-    pads = {p.GetNumber(): p.GetPosition() for p in u1.Pads()}
-    # Rows along x now; put the row of pins 1-22 on top, centred on CX.
-    p1, p22, p23 = pads["1"], pads["22"], pads["23"]
-    if p23.y < p1.y:                    # pins 23-44 on top: turn the other way
-        u1.SetOrientationDegrees(270)
-        pads = {p.GetNumber(): p.GetPosition() for p in u1.Pads()}
-        p1, p22, p23 = pads["1"], pads["22"], pads["23"]
-    mid = pcbnew.VECTOR2I((p1.x + p22.x) // 2, p1.y)
-    u1.Move(V(CX, U_TOP) - mid)
-    j1.SetPosition(V(CX, J_ROW1))
+    # As espBusBang (the user, 2026-12-13): J1 (on the back) between U1's two
+    # pin rows, which run along x, U1 on the front over it: a narrow board,
+    # the DevKitC centred over the PBI slot. The 2x30 is longer than U1's
+    # rows (73.7 mm of pins against 53.3): U1 is centred on J1's pins 1-50
+    # (the PBI's own, so over the adapter's PBI socket), and pins 51-60 run
+    # past U1's end. (A stackable J1's tails would meet the DevKitC: this
+    # board takes the plain socket, the user's call.)
+    CY = 100.0                           # J1's centre line, midway between U1's rows
+    j1.SetPosition(V(100.0, CY))
     j1.Flip(j1.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
     for rot in (0, 90, 180, 270):
         j1.SetOrientationDegrees(rot)
@@ -174,28 +169,50 @@ def build_carrier(esp_pcb, net, adapter_board, dst):
             break
     else:
         raise SystemExit(f"no socket orientation matches the header's {want}")
-    pb = [p.GetBoundingBox() for p in j1.Pads()]
-    j1.Move(V(CX, J_ROW1 + P / 2) - pcbnew.VECTOR2I((min(b.GetLeft() for b in pb) + max(b.GetRight() for b in pb)) // 2,
-                                                   (min(b.GetTop() for b in pb) + max(b.GetBottom() for b in pb)) // 2))
-    outline(board, [V(X0, Y0), V(X0 + W, Y0), V(X0 + W, Y0 + HT), V(X0, Y0 + HT), V(X0, Y0)])
     jp = {p.GetNumber(): p.GetPosition() for p in j1.Pads()}
+    ymid = (jp["1"].y + jp["2"].y) // 2
+    j1.Move(pcbnew.VECTOR2I(0, mm(CY) - ymid))
+    jp = {p.GetNumber(): p.GetPosition() for p in j1.Pads()}
+    pbi_cx = pcbnew.ToMM((jp["1"].x + jp["49"].x) // 2)     # the PBI pins' centre
+    u1.SetOrientationDegrees(90)
+    pads = {p.GetNumber(): p.GetPosition() for p in u1.Pads()}
+    p1, p22, p23 = pads["1"], pads["22"], pads["23"]
+    if p23.y < p1.y:                    # pins 1-22 on top (either way works; this matches the first layout)
+        u1.SetOrientationDegrees(270)
+        pads = {p.GetNumber(): p.GetPosition() for p in u1.Pads()}
+        p1, p22, p23 = pads["1"], pads["22"], pads["23"]
+    centre = pcbnew.VECTOR2I((p1.x + p22.x) // 2, (p1.y + p23.y) // 2)
+    u1.Move(V(pbi_cx, CY) - centre)
     up = {p.GetNumber(): p.GetPosition() for p in u1.Pads()}
     T = pcbnew.ToMM
+    # The outline: around every pad, 1.6 mm out (espBusBang: ~1.5 around
+    # its DevKitC rows); the DevKitC's ends overhang, as on espBusBang.
+    allp = list(jp.values()) + list(up.values())
+    X0 = T(min(p.x for p in allp)) - 1.6
+    X1 = T(max(p.x for p in allp)) + 1.6
+    Y0 = T(min(p.y for p in allp)) - 1.6
+    Y1 = T(max(p.y for p in allp)) + 1.6
+    outline(board, [V(X0, Y0), V(X1, Y0), V(X1, Y1), V(X0, Y1), V(X0, Y0)])
     # Silkscreen. The front between U1's rows is under the DevKitC once
     # assembled (and its footprint's pin labels fill it): the notes go on
-    # the back, beside J1's body, where they stay readable. Pin 1 marks: just
-    # outside each part's pin 1, away from pin 2 (J1's on the back too).
-    for i, text in enumerate(("devkitc_hdr60   BOARD_VERSION=4   ESP32-S3-DevKitC-1-N8R2 only",
-                              "J1: the 2x30 bus socket, mounted on THIS side",
-                              "D0-D7 GPIO35-42  MPD 43  PHI2 44  RDY 45  IRQ 46  EXTSEL 47  TRIG 18")):
-        back_note(board, text, CX, U_TOP + 6 + 4 * i)
+    # the back, either side of J1's body, where they stay readable. Pin 1
+    # marks: just outside each part's pin 1, away from pin 2 (J1's on the back).
+    for text, dy in (("devkitc_hdr60   BOARD_VERSION=4   ESP32-S3-DevKitC-1-N8R2 only", -8.0),
+                     ("J1: the 2x30 bus socket, mounted on THIS side", -5.0),
+                     ("D0-D7 GPIO35-42  MPD 43  PHI2 44  RDY 45  IRQ 46  EXTSEL 47  TRIG 18", 5.5)):
+        back_note(board, text, pbi_cx, CY + dy)
     for pads, fpad, layer in ((jp, "1", pcbnew.B_SilkS), (up, "1", pcbnew.F_SilkS)):
-        a, b = pads[fpad], pads["3" if pads is jp else "2"]
+        a, b = pads[fpad], pads["2"]
         dx, dy = T(a.x) - T(b.x), T(a.y) - T(b.y)
         n = max(abs(dx), abs(dy))
         silk_dot(board, T(a.x) + 1.9 * dx / n, T(a.y) + 1.9 * dy / n, layer=layer)
     j1.Reference().SetLayer(pcbnew.B_Fab)
+    # U1's own silkscreen (its outline, past the board's ends where the
+    # DevKitC overhangs, and its pin labels, now over J1's pads) is hidden
+    # under the DevKitC anyway: to F.Fab, with its reference and value.
+    to_fab(u1)
     u1.Reference().SetLayer(pcbnew.F_Fab)
+    u1.Value().SetLayer(pcbnew.F_Fab)
     pcbnew.SaveBoard(dst, board)
     print(f"  U1 turned {u1.GetOrientationDegrees():g}: pin 1 at {T(up['1'].x):.2f},{T(up['1'].y):.2f}, "
           f"pin 23 at {T(up['23'].x):.2f},{T(up['23'].y):.2f}; J1 on the back, turned {rot}: "
