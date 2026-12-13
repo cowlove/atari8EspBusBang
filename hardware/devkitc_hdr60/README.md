@@ -77,7 +77,8 @@ against the adapter's header: seen from the front, socket pin n lies over
 header pin n. The DevKitC footprint's own silkscreen (outline, pin labels)
 went to F.Fab: it would lie over J1's pads and past the board's ends, and
 the DevKitC hides it anyway. Notes on the back silkscreen, either side of
-J1's body; pin 1 dots by both parts' pin 1.
+J1's body; pin 1 dots by both parts' pin 1, and "← USB" on the front at the
+left (under the DevKitC: it fits its headers either way round).
 
 Autorouted (`../tools/autoroute.sh`, Freerouting: 37 vias, GND poured on both
 layers). DRC with schematic parity: 5 `starved_thermal` (GND pads with one

@@ -2192,6 +2192,17 @@
 		(layer "Edge.Cuts")
 		(uuid "98357d44-8e9f-416a-8cc4-ab5127ff11dc")
 	)
+	(gr_text "← USB"
+		(at 107.31132 93.11316 0)
+		(layer "F.SilkS")
+		(uuid "851cdc2d-7fc4-4dfa-afb2-32c5c10e18fa")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
 	(gr_text "devkitc_hdr60   BOARD_VERSION=4   ESP32-S3-DevKitC-1-N8R2 only"
 		(at 130.479999 92 0)
 		(layer "B.SilkS")

@@ -93,7 +93,9 @@ def build_adapter(xl_pcb, net, dst):
     outline(board, [V(x0, y0), V(xw, y0), V(xw, ystep), V(x1, ystep), V(x1, y1), V(x0, y1), V(x0, y0)])
     cx = X + 24 * P / 2
     note(board, "J1: mount on BACK side", cx - 8, Y + 2.425)
-    note(board, "bus_adapter_pbi60", cx + 16, Y + 2.425)
+    # "UP": the socket is symmetric and unkeyed, so the board would also go
+    # on upside down (header below the Atari's edge): pins 1-50 reversed.
+    note(board, "bus_adapter_pbi60  UP \u2191", cx + 17, Y + 2.425)
     j1.Reference().SetLayer(pcbnew.F_Fab)
     for g in j1.GraphicalItems():
         if g.GetLayer() == pcbnew.F_CrtYd:
@@ -201,6 +203,9 @@ def build_carrier(esp_pcb, net, adapter_board, dst):
                      ("J1: the 2x30 bus socket, mounted on THIS side", -5.0),
                      ("D0-D7 GPIO35-42  MPD 43  PHI2 44  RDY 45  IRQ 46  EXTSEL 47  TRIG 18", 5.5)):
         back_note(board, text, pbi_cx, CY + dy)
+    # Which way the DevKitC goes in (it fits either way round on its
+    # headers): its USB end, on the front at the left, under the DevKitC.
+    note(board, "\u2190 USB", T(up["22"].x) + 3.5, (T(up["22"].y) + T(jp["2"].y)) / 2)
     for pads, fpad, layer in ((jp, "1", pcbnew.B_SilkS), (up, "1", pcbnew.F_SilkS)):
         a, b = pads[fpad], pads["2"]
         dx, dy = T(a.x) - T(b.x), T(a.y) - T(b.y)

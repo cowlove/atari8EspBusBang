@@ -682,8 +682,8 @@
     "subpart_id_separator": 0,
     "top_level_sheets": [
       {
-        "filename": "atariEspBusBang3.kicad_sch",
-        "name": "atariEspBusBang3",
+        "filename": "devkitc_hdr60.kicad_sch",
+        "name": "devkitc_hdr60",
         "uuid": "00000000-0000-0000-0000-000000000000"
       }
     ]

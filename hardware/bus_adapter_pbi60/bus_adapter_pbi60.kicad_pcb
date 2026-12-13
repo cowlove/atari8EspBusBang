@@ -1717,8 +1717,8 @@
 			)
 		)
 	)
-	(gr_text "bus_adapter_pbi60"
-		(at 146.48 102.425 0)
+	(gr_text "bus_adapter_pbi60  UP ↑"
+		(at 147.48 102.425 0)
 		(layer "F.SilkS")
 		(uuid "9017f17e-f23d-451b-ab0b-a5d94f39f66e")
 		(effects
