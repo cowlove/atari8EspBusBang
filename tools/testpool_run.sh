@@ -82,6 +82,9 @@ XLSOAK="-bc SDX_XL ${SOAK} -DBOARD_VERSION=2"
 # left them without $4000-$BFFF, -17 BRK ~5 s into every boot, 2026-12-13);
 # the same RAMBO256 with one SRAM bank.
 XL600SOAK="-bc SDX_600XL ${SOAK} -DBOARD_VERSION=2"
+# 2026-12-13, later (the user): the 800XLs on SDX_600XL too (64K base RAM
+# from main: SRAM starved, more swaps), every XL the same.
+XLSOAK="${XL600SOAK}"
 # 2026-12-11 (the user): do all 600XLs never flip and all 800XLs always?
 # FLIP on .2 (800XL) and .4 (600XL), LONG on .1 (800XL) and .3 (600XL); later
 # swap, so each machine runs both. (The 130XEs can't be held: ECI HALT isn't RDY.)
