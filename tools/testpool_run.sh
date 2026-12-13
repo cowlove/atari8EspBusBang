@@ -75,9 +75,9 @@ LIGHT="${LONG} -DHALT_LIGHT=2"
 # holds, light on or off, 50 runs). HALT_DEDIC is now the build default.
 # The XLs go back to a plain soak, on SDX_XL (one SRAM bank of RAMBO256's:
 # PSRAM evictions at most bank selects), no stretched holds, with the light
-# byte in the real swaps (EVICT_LIGHT, main.cpp; on by default) on or off
-# at random per boot (=2, "EVICT_LIGHT: n this boot"): crashes per arm.
-XLSOAK="-bc SDX_XL ${SOAK} -DBOARD_VERSION=2 -DEVICT_LIGHT=2"
+# byte in the real swaps (EVICT_LIGHT, main.cpp; on by default) on every
+# boot (the user, 2026-12-13: no A/B).
+XLSOAK="-bc SDX_XL ${SOAK} -DBOARD_VERSION=2"
 # 2026-12-11 (the user): do all 600XLs never flip and all 800XLs always?
 # FLIP on .2 (800XL) and .4 (600XL), LONG on .1 (800XL) and .3 (600XL); later
 # swap, so each machine runs both. (The 130XEs can't be held: ECI HALT isn't RDY.)
