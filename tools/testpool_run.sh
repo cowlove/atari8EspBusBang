@@ -78,6 +78,10 @@ LIGHT="${LONG} -DHALT_LIGHT=2"
 # byte in the real swaps (EVICT_LIGHT, main.cpp; on by default) on every
 # boot (the user, 2026-12-13: no A/B).
 XLSOAK="-bc SDX_XL ${SOAK} -DBOARD_VERSION=2"
+# The 600XLs (.3 .4): SDX_600XL (main serves all 64K base RAM: SDX_XL's 2K
+# left them without $4000-$BFFF, -17 BRK ~5 s into every boot, 2026-12-13);
+# the same RAMBO256 with one SRAM bank.
+XL600SOAK="-bc SDX_600XL ${SOAK} -DBOARD_VERSION=2"
 # 2026-12-11 (the user): do all 600XLs never flip and all 800XLs always?
 # FLIP on .2 (800XL) and .4 (600XL), LONG on .1 (800XL) and .3 (600XL); later
 # swap, so each machine runs both. (The 130XEs can't be held: ECI HALT isn't RDY.)
@@ -106,8 +110,8 @@ case "${HW_TYPE}" in
 # again whatever the CONFIG or QUICK PICK pages chose since.
 "1") tools/boot.sh -sc  -p -t 20000 ${XLSOAK} -DLA_TRIGGER=1 ;; #800XL; SDX_XL soak, HALT_DEDIC default, since 2026-12-13; before: LIGHT (-t 1200 -bc SDX_AUTO ${LIGHT} + a HALT_DEDIC coin); LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite v10/v11); analyzers + A15 sampler here since 2026-12-11; HALT_DEDIC A/B per boot since 18:30 UTC 2026-12-11 (forced on 18:07-18:30) 2026-12-11 (17:50 try: halt_ routed to the wrong matrix signal, RDY held low, -6); the lead-in suite with each hold's start marked for the analyzer (RDY edge vs flips) since 17:07 UTC 2026-12-11; before: LONG, the 10k A15 pull-up from 16:21:20 to the run of 17:05:48 UTC (the pull-up may still be fitted)
 "2") tools/boot.sh -sc  -p -t 20000 ${XLSOAK} ;;   # SDX_XL soak since 2026-12-13; before: -t 600 -bc SDX_AUTO ${LIGHT}; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite); sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; the lead-in suite since 2026-12-11 (FLIP before)
-"3") tools/boot.sh -sc  -p -t 20000 ${XLSOAK} ;;   # SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .1 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 ~18:50 UTC; before: LONG with the A15_PULLUP coin flip (FLIP before that: 0 flips in 133k holds)
-"4") tools/boot.sh -sc  -p -t 20000 ${XLSOAK} ;;   # SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .3 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 21:20 UTC; before: drawn-out holds 50 ms / 200 ms / 1 s (1 s: A9 drifted at ~30 ms)
+"3") tools/boot.sh -sc  -p -t 20000 ${XL600SOAK} ;;   # SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .1 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 ~18:50 UTC; before: LONG with the A15_PULLUP coin flip (FLIP before that: 0 flips in 133k holds)
+"4") tools/boot.sh -sc  -p -t 20000 ${XL600SOAK} ;;   # SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .3 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 21:20 UTC; before: drawn-out holds 50 ms / 200 ms / 1 s (1 s: A9 drifted at ~30 ms)
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc QUICKPICK_XE -DBOARD_VERSION=2 -DWARM_RESTART=1 ${SOAK} ;;   # board v1 + Sidecar; 130XE; the quick-pick stress soak since 2026-12-12 (QUICKPICK_XE: the Sidecar's quickpick_xe.bat, warm restarts through 5 configurations and 3 quick picks, looping; the picks' images in this checkout's spiffs/, untracked, from ~/atari-testdisks); before: SDX_AUTO
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
