@@ -26,7 +26,8 @@ courtyard reaches 2.64 mm above J1's row) does it widen to the right, to
 76.55 mm, for J2's last five columns. J2 moved up 1.5 mm so that step clears
 the body by ~0.75 mm with J2's pads 0.75 mm inside the edge (the generator
 asserts it). Board 76.55 x 16.49 mm overall, two layers. A dot between J2
-pin 1 and J1 pin 1 marks pin 1; "UP ↑" on the front marks which way the
+pin 1 and J1 pin 1 marks pin 1; "REV <commit> <date>" between J2 and J1 (a literal stamp:
+OSH Park takes the file as is, so no text variable), "UP ↑" on the front marks which way the
 board goes on: J1 is symmetric and unkeyed, so it also fits upside down
 (the header below the Atari's edge), with pins 1-50 reversed.
 

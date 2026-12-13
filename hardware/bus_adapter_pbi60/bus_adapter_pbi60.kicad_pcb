@@ -1717,6 +1717,17 @@
 			)
 		)
 	)
+	(gr_text "REV a95415fb 2026-12-13"
+		(at 130.479999 97.5 0)
+		(layer "F.SilkS")
+		(uuid "784a3a8d-14ec-46a7-a166-3eaacbfff072")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
 	(gr_text "bus_adapter_pbi60  UP ↑"
 		(at 147.48 102.425 0)
 		(layer "F.SilkS")

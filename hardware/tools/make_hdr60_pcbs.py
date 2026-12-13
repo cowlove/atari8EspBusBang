@@ -31,6 +31,11 @@ from make_bus_adapter_pcbs import HEADER_ROT, V, bus_header_pattern, link, note,
 
 mm = pcbnew.FromMM
 P, H = 2.54, 1.27
+# The silkscreen's revision stamp, literal: OSH Park takes the .kicad_pcb as
+# is, so a ${GIT_REV} text variable (sidecar_pcb_xl's, filled by
+# export_pcbway.sh) would go unfilled. HDR60_STAMP overrides it; set it to
+# the commit of the copper being ordered and the date.
+STAMP = os.environ.get("HDR60_STAMP", "REV a95415fb 2026-12-13")
 
 
 def silk_dot(board, x, y, r=0.3, layer=pcbnew.F_SilkS):
@@ -96,6 +101,7 @@ def build_adapter(xl_pcb, net, dst):
     # "UP": the socket is symmetric and unkeyed, so the board would also go
     # on upside down (header below the Atari's edge): pins 1-50 reversed.
     note(board, "bus_adapter_pbi60  UP \u2191", cx + 17, Y + 2.425)
+    note(board, STAMP, cx, Y - GAP / 2)   # between J2's and J1's rows
     j1.Reference().SetLayer(pcbnew.F_Fab)
     for g in j1.GraphicalItems():
         if g.GetLayer() == pcbnew.F_CrtYd:
@@ -203,6 +209,7 @@ def build_carrier(esp_pcb, net, adapter_board, dst):
                      ("J1: the 2x30 bus socket, mounted on THIS side", -5.0),
                      ("D0-D7 GPIO35-42  MPD 43  PHI2 44  RDY 45  IRQ 46  EXTSEL 47  TRIG 18", 5.5)):
         back_note(board, text, pbi_cx, CY + dy)
+    back_note(board, STAMP, pbi_cx, CY + 8.5)
     # Which way the DevKitC goes in (it fits either way round on its
     # headers): its USB end, on the front at the left, under the DevKitC.
     note(board, "\u2190 USB", T(up["22"].x) + 3.5, (T(up["22"].y) + T(jp["2"].y)) / 2)
