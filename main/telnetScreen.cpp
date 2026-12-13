@@ -9,6 +9,9 @@
 #include "telnetScreen.h"
 
 #include "sdkconfig.h"
+#ifndef CSIM
+#include "esp_attr.h"   // IRAM_ATTR, DRAM_ATTR (both builds)
+#endif
 
 #if A8BB_SIDECAR
 #include "a8log.h"
@@ -36,8 +39,8 @@ constexpr uint32_t kTxBytes = 1024;
 constexpr uint32_t kPumpUs = 300000;   // the Sidecar answers within one service pass
 
 DRAM_ATTR SidecarStream telnetStream;
-bool streamReady = false;
-uint32_t seenOpens = 0, seenCloses = 0;
+DRAM_ATTR bool streamReady = false;
+DRAM_ATTR uint32_t seenOpens = 0, seenCloses = 0;
 
 char inputLogLine[telnetInputLogLineMax + 1] = {};
 size_t inputLogLineLength = 0;
@@ -254,6 +257,12 @@ void telnetScreenBegin()
     streamReady = true;
 }
 
+IRAM_ATTR bool telnetScreenWantsCold()
+{
+    return streamReady && (telnetStream.isOpen() || telnetStream.opens() != seenOpens ||
+                           telnetStream.closes() != seenCloses);
+}
+
 void telnetScreenRun()
 {
     if (!streamReady)
@@ -286,4 +295,5 @@ void telnetScreenRun()
 #else   // no Sidecar: no telnet
 void telnetScreenBegin() {}
 void telnetScreenRun() {}
+IRAM_ATTR bool telnetScreenWantsCold() { return false; }
 #endif

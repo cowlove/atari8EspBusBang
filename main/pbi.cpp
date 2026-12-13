@@ -161,6 +161,7 @@ bool IRAM_ATTR needSafeWait(PbiIocb *pbiRequest) {
 }
 
 
+DRAM_ATTR int pbiIrqHot = 0;   // IRQs finished hot (handlePbiRequestHot())
 volatile bool wifiInitialized = false;
 void wifiRun() { 
 #if !CONFIG_A8BB_WIFI
@@ -470,11 +471,11 @@ void handleSerialIO(PbiIocb *pbiRequest) {
             dieTemp = dieTempText();
             lastDieTempSec = elapsedSec;
         }
-        LOG(DRAM_STR("%02d:%02d:%02d io: %8d (%3d) irq %d "
+        LOG(DRAM_STR("%02d:%02d:%02d io: %8d (%3d) irq %d (%d hot) "
             "halt %d evict %d/%d die %s C"),
             elapsedSec/3600, (elapsedSec/60)%60, elapsedSec%60, ioCount,  
             ioCount - lastIoCount, 
-            pbiInterruptCount, haltCount, extMem.evictCount, extMem.swapCount, dieTemp.c);
+            pbiInterruptCount, pbiIrqHot, haltCount, extMem.evictCount, extMem.swapCount, dieTemp.c);
 #if A8BB_SIDECAR
         // Sidecar link reads: NEW payloads and faulted reads, total (since
         // the last line), with the faults broken down when there are new ones.
@@ -1044,6 +1045,19 @@ __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
 }
 
 DRAM_ATTR int enableBusInTicks = 0;
+// IRQs finished hot (2026-12-13): the periodic PBI interrupt (INTERRUPT_HZ)
+// goes cold only when its cold work is waiting: a safe reboot, a screenshot,
+// a telnet client (telnetScreenRun()), main's own WiFi. Otherwise it is
+// cleared and completed hot, without the detach-safe reissue: a detach
+// shows ANTIC the Atari's own RAM, where what main wrote itself (disk
+// sectors) and serves alone (cartridges, its banks) isn't: glitches 5 times
+// a second on quick-pick screens (.6, the user).
+static IRAM_ATTR bool irqNeedsCold() {
+#if CONFIG_A8BB_WIFI
+    if (config.enableWifi) return true;
+#endif
+    return rebootRequested || screenshotRequested || telnetScreenWantsCold();
+}
 PbiIocb *lastPbiReq;
 DRAM_ATTR int requestLeaveHalted = 0;
 // A safe reboot (main.cpp's requestSafeReboot()): the next IRQ call
@@ -1102,7 +1116,12 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
     // detaches it; the 6502 is in the stack-resident wait loop, so the
     // sample sees board and native cycles both.
     PROFILE_BUS();
-    if (!needSafeWait(pbiRequest)) {   // else it asks for a detach-safe reissue
+    if (pbiRequest->cmd == 8 && !irqNeedsCold()) {   // an IRQ with no cold work: done hot
+        clearInterrupt();
+        pbiInterruptCount++;
+        pbiIrqHot++;
+        pbiRequest->result |= RES_FLAG_COMPLETE;
+    } else if (!needSafeWait(pbiRequest)) {   // else it asks for a detach-safe reissue
         // Detach, run the cold part from flash, re-attach (the destructor),
         // all from here: the code on either side of the detach is IRAM.
         ScopedInterruptEnable intEn;

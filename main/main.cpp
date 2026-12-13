@@ -789,7 +789,8 @@ IRAM_ATTR void raiseInterrupt() {
     }
 }
 
-void clearInterrupt() { 
+// Hot or cold: also from handlePbiRequestHot()'s hot IRQ (pbi.cpp).
+IRAM_ATTR void clearInterrupt() { 
     for(auto &b : l1Blocks)
         for (auto &ctrl : b.ctrl) 
             ctrl &= bus.irq_.maskInverse;

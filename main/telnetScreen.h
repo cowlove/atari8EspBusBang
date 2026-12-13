@@ -11,3 +11,8 @@ void telnetScreenBegin();
 // Typed keys in, screen text out, and the stream's sends. Cold: from the
 // PBI IRQ command (handlePbiRequestCold(), bus detached, interrupts on).
 void telnetScreenRun();
+
+// Hot-safe (IRAM, inline atomics only): has telnetScreenRun() anything to
+// do? A client in a session (screen updates, its keys), or a session opened
+// or closed since the last run. False without the Sidecar.
+bool telnetScreenWantsCold();
