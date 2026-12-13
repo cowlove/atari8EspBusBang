@@ -10,6 +10,7 @@ void telnetScreenBegin();
 
 // Typed keys in, screen text out, and the stream's sends. Cold: from the
 // PBI IRQ command (handlePbiRequestCold(), bus detached, interrupts on).
+// Cold on purpose (2026-12-13, the user): not worth the IRAM it would take hot.
 void telnetScreenRun();
 
 // Hot-safe (IRAM, inline atomics only): has telnetScreenRun() anything to
