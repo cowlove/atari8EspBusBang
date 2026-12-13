@@ -1,0 +1,91 @@
+# devkitc_hdr60: a standalone main on one DevKitC, 2x30 bus socket, board version 4 (draft)
+
+A standalone main board, one ESP32-S3-DevKitC-1-**N8R2** on the next spin's
+2x30 bus socket (`../tools/bus_header.py`, `PINS60`), mated to
+[bus_adapter_pbi60](../bus_adapter_pbi60/) on a 600XL/800XL. Two jobs (the
+user, 2026-12-13), each found out for $20 and a week instead of a full board
+spin:
+
+1. **Validate the 60-pin header scheme** (the adapter, the socket, the
+   stack's fit and signal integrity) before the main/Sidecar board moves to it.
+2. **The hardware test of board version 4's pin map**, the D5 fix
+   (`hardware/NEXT_SPIN.md`, "Boot-pin hazards"): D0-D7 on GPIO35-42 and
+   MPD on GPIO43, so the ROM's UART0 TX high through main's reset lands on
+   MPD (inactive high) instead of D5. Firmware on branch `exp-gpio43-mpd`
+   (`-DBOARD_VERSION=4`), csim-tested, never run on hardware.
+
+Based on [espBusBang](../espBusBang/) (the original standalone PBI board),
+with nothing but the bus: no RESET drive, no audio, no jumpers or select
+resistors. The DevKitC's USB pins (GPIO19/20) carry USB only (the user).
+
+## Main's pins (board version 4)
+
+| GPIO | Signal | Header pin | | GPIO | Signal | Header pin |
+|---|---|---|---|---|---|---|
+| 1-14 | A0-A13 | 3-9, 11-17 | | 35-42 | D0-D7 | 21-28 |
+| 15 | R/W (READ) | 46 | | 43 | MPD | 43 |
+| 16 | A14 | 18 | | 44 | PHI2 | 31 |
+| 17 | A15 | 20 | | 45 | READY (RDY) | 36 |
+| 18 | `MAIN_TRIG` | 51 | | 46 | IRQ | 35 |
+| 21 | REFRESH | 40 | | 47 | EXTSEL | 2 |
+| 5V | VCC50 (the Atari's 5 V) | 47, 48 | | GND | GND | the header's grounds |
+
+Not connected: GPIO0, GPIO48 (the DevKitC's RGB LED), GPIO19/20 (USB), 3V3,
+EN; header RESET (34), AUDIO (49), EXTDEC, CAS, RAS, `SC_TRIG` (53), the
+spares (57, 59).
+
+**`MAIN_TRIG` is GPIO18 here**, the i2slink's RX pin on Sidecar boards, idle
+with no Sidecar (the user, 2026-12-13). On the next main/Sidecar board it is
+GPIO20 (NEXT_SPIN.md), so main's trigger pin is per board version. Nothing
+drives `MAIN_TRIG` yet (`-DLA_TRIGGER` marks the bus itself).
+
+## Things to know before building
+
+- **N8R2 only** (quad PSRAM): with octal PSRAM, GPIO35-37 are PSRAM lines.
+- **HALT_DEDIC doesn't apply** (the default on master since 2026-12-13): it
+  needs halt_ on GPIO35, whose ENABLE1 bit doubles as dedicated channel 3;
+  version 4 puts D0 there and RDY on GPIO45. Build version 4 with
+  `-DHALT_DEDIC=0` (RDY by the APB path) until the branch merges with a
+  mechanism of its own (NEXT_SPIN.md).
+- **Straps:** GPIO45 (RDY, idle high) is the VDD_SPI strap: the module's
+  flash-voltage eFuse must be burned (`tools/efuse_check.sh`, run by
+  `boot.sh`). GPIO46 (IRQ, idle high from the Atari) is harmless with GPIO0
+  high; ROM download mode (BOOT held) needs the Atari off, as today.
+- **The DevKitC's UART port** (its USB-UART bridge) sits on GPIO43/44, now MPD
+  and PHI2 (D5/D6 on the older maps, which tolerated it). Leave that port
+  unplugged under an Atari, and check that the unpowered bridge doesn't load
+  PHI2 (a scope on GPIO44 with and without the DevKitC fitted).
+- **Power:** the DevKitC's 5V pin is the Atari's 5 V, as on espBusBang: its
+  USB port then back-feeds the Atari's 5 V. Use one or the other.
+
+## The board
+
+80 x 39.7 mm, two layers. U1 (the DevKitC, on 2x22 female headers on the
+front) lies lengthwise above J1 (the 2x30 socket, its body on the **back**,
+along the bottom edge), its 3V3/antenna end to the right and USB to the left
+(seen from the front). J1 sits beside U1, not under it (espBusBang put its
+socket between the DevKitC's rows), so a stackable socket's tails stay clear
+(NEXT_SPIN.md: J1's outline clear on both faces). J1's pads are checked
+against the adapter's header: seen from the front, socket pin n lies over
+header pin n. Notes on the back silkscreen (the front between U1's rows is
+under the DevKitC); pin 1 dots by both parts' pin 1.
+
+Autorouted (`../tools/autoroute.sh`, Freerouting: 34 vias, GND poured on both
+layers). DRC with schematic parity: 5 `starved_thermal` (GND pads with one
+spoke on a layer; connected through the other) and `lib_footprint_issues`
+(the DevKitC footprint embedded from espBusBang's board): nothing else.
+
+Generated: `devkitc_hdr60.kicad_sch` by
+[`../tools/make_hdr60_schematics.py`](../tools/make_hdr60_schematics.py), the
+board by [`../tools/make_hdr60_pcbs.py`](../tools/make_hdr60_pcbs.py), then
+autorouted; the command lines are in
+[bus_adapter_pbi60's README](../bus_adapter_pbi60/README.md). Ordering:
+upload `devkitc_hdr60.kicad_pcb` to OSH Park as is.
+
+## Bring-up
+
+1. DevKitC alone on USB: `boot.sh` builds `-DBOARD_VERSION=4 -DHALT_DEDIC=0`
+   from `exp-gpio43-mpd` (merged with master first), eFuse checked.
+2. On the stack, Atari off: `-DBOARD_SELFTEST=1` (pins by net).
+3. SDX: a pool-style soak against an XL board on the same Atari; the D5
+   tests in NEXT_SPIN.md section 2 (restarts under a parked 6502).

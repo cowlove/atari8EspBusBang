@@ -19,6 +19,9 @@ interface and its optional ECI-to-PBI adapter.
   for every Atari: the XE board's circuit and top half, 80.6 x 49 mm, with a 2x25 through-hole socket in place of the card edge, plus an adapter
   per machine: [`bus_adapter_pbi/`](bus_adapter_pbi/) (600XL/800XL PBI) and
   [`bus_adapter_eci/`](bus_adapter_eci/) (130XE/65XE cartridge + ECI). Pinout: `tools/bus_header.py`.
+- **The 2x30 header, first boards (draft, 2026-12-13):** [`bus_adapter_pbi60/`](bus_adapter_pbi60/) (600XL/800XL PBI
+  to the 2x30 header) and [`devkitc_hdr60/`](devkitc_hdr60/) (a standalone main on one DevKitC-1-N8R2, board
+  version 4's pin map), to validate the 60-pin scheme and version 4 before the next main/Sidecar board.
 
 ## ESP32 pinout
 

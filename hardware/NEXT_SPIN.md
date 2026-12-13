@@ -18,6 +18,8 @@ The header pinout is in `tools/bus_header.py` and the hdr README. Header pin n =
 
 **Plan:** vet the header idea on the arriving boards, then spin again quickly with the items below.
 
+**Drawn for OSH Park (2026-12-13), the 60-pin scheme's and version 4's cheap test:** [bus_adapter_pbi60](bus_adapter_pbi60/) (the PBI adapter with the 2x30 header) and [devkitc_hdr60](devkitc_hdr60/) (a standalone main on one DevKitC-1-N8R2, the 2x30 socket, board version 4's pin map; `MAIN_TRIG` on GPIO18, the USB pins USB only). Problems show up for $20 and a week instead of a full spin (the user).
+
 **Decide before the next order** (a pin move can't wait for the spin after):
 - **D5: adopt board version 4's pin map or not** (the data byte on GPIO35-42, MPD on GPIO43; firmware ready on `exp-gpio43-mpd`). If yes, the next main/Sidecar board routes it, and the branch merges with it. The inputs are section 2's "Boot-pin hazards": the prototype's hardware test, the power-on timing test, and whether a soft restart covers reboots under a running Atari.
 
@@ -135,7 +137,8 @@ The header approach is new; prove these before spinning.
       - Core 1's loop is version 2's instruction for instruction but for the data shifts (6 → 3): the same cycle counts (P1 11, P2 25, P3 38, P5 69/70), literal pools and `l32r` placement; the post-build checks pass.
       - csim `BUS_CYCLE=1` (SDX, 60 s): identical to version 2 (1,037 I/Os, 32,669 halts, `DONE 0`).
       - The bootloader hook counts PHI2 edges on GPIO36 and GPIO44 and trusts the busier, so its park detection works on either map. The self-test's Sidecar flash-line taps, the boot log, `bmon_core.py --board 4` and csim's Makefile know version 4.
-    - **Hardware test (to do; on the jumper-wire standalone prototype, rewired):**
+    - **HALT_DEDIC doesn't carry over (2026-12-13):** master's default halt_ path needs halt_ on GPIO35, whose GPIO_ENABLE1 bit 3 doubles as dedicated channel 3 in the ctrl words. Version 4 puts D0 on GPIO35 and RDY on GPIO45, and its ctrl words' bits 3-7 are data enables (channels 3-7). Version 4 builds run `-DHALT_DEDIC=0` (RDY by the APB store, 0-39 ns before PHI2 against DEDIC's 60-80 ns) until the merge finds another way (e.g. a channel bit that no ctrl word sets, written by core 1 separately: cycles in the loop). Weigh it in the D5 decision.
+    - **Hardware test (to do; on [devkitc_hdr60](devkitc_hdr60/), drawn 2026-12-13, or the jumper-wire standalone prototype, rewired):**
 
       | Atari signal | Versions 1-3 | Version 4 |
       |---|---|---|

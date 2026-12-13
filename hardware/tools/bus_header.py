@@ -59,11 +59,32 @@ SOCKET_FP = "Connector_PinSocket_2.54mm:PinSocket_2x25_P2.54mm_Vertical"
 HEADER_FP = "Connector_PinHeader_2.54mm:PinHeader_2x25_P2.54mm_Vertical"
 
 
-def table():
-    """The pinout as Markdown rows (odd | even), for the READMEs."""
+# The 2x30 header (the next spin, hardware/NEXT_SPIN.md, decided by the
+# user 2026-12-09/11): pins 1-50 as above, 51-60 new. None of 51-60 reaches
+# the Atari: the adapters leave the signals off their card edge (their
+# grounds join the adapter's GND). Each signal sits beside a ground.
+#   MAIN_TRIG: main's firmware trigger (active low). On the main/Sidecar
+#     board main GPIO20; on the standalone DevKitC carrier (devkitc_hdr60)
+#     GPIO18, the link's RX pin, idle without a Sidecar (the user,
+#     2026-12-13: a DevKitC's USB pins carry USB only).
+#   SC_TRIG: the Sidecar's trigger (IO38); none on a standalone board.
+#   SPARE_MAIN, SPARE_SC: to pads on the main/Sidecar board.
+PINS60 = dict(PINS)
+PINS60.update({
+    51: "MAIN_TRIG", 52: "GND", 53: "SC_TRIG", 54: "GND", 55: "GND", 56: "GND",
+    57: "SPARE_MAIN", 58: "GND", 59: "SPARE_SC", 60: "GND",
+})
+assert sorted(PINS60) == list(range(1, 61))
+SOCKET60_FP = "Connector_PinSocket_2.54mm:PinSocket_2x30_P2.54mm_Vertical"
+HEADER60_FP = "Connector_PinHeader_2.54mm:PinHeader_2x30_P2.54mm_Vertical"
+
+
+def table(pins=None):
+    """The pinout as Markdown rows (odd | even), for the READMEs (PINS, or PINS60)."""
+    pins = pins or PINS
     rows = ["| Pin | Signal | Pin | Signal |", "|---|---|---|---|"]
-    for n in range(1, 51, 2):
-        note = lambda p: PINS[p] + (" (PBI NC)" if p in PBI_NC else "")
+    for n in range(1, len(pins) + 1, 2):
+        note = lambda p: pins[p] + (" (PBI NC)" if p in PBI_NC else "")
         rows.append(f"| {n} | {note(n)} | {n + 1} | {note(n + 1)} |")
     return "\n".join(rows)
 
