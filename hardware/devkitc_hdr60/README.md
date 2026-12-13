@@ -94,7 +94,11 @@ upload `devkitc_hdr60.kicad_pcb` to OSH Park as is.
 ## Bring-up
 
 1. DevKitC alone on USB: `boot.sh` builds `-DBOARD_VERSION=4 -DHALT_DEDIC=0`
-   from `exp-gpio43-mpd` (merged with master first), eFuse checked.
+   from `exp-gpio43-mpd` merged with master, eFuse checked. Tried
+   2026-12-13 (in a scratch clone, not pushed): the merge conflicts only in
+   docs and a `pinDefs.h` comment; with master's 2bb35b91 (the ctrl-word
+   check names PHI2's bit) it builds with every post-build check passing and
+   runs SDX in bus-cycle csim (1,214 I/Os in 60 s, `DONE 0`).
 2. On the stack, Atari off: `-DBOARD_SELFTEST=1` (pins by net).
 3. SDX: a pool-style soak against an XL board on the same Atari; the D5
    tests in NEXT_SPIN.md section 2 (restarts under a parked 6502).
