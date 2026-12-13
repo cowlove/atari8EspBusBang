@@ -63,6 +63,7 @@ struct MmuState;
 
 void mmuInit(); 
 void mmuOnChange(bool force = false);
+bool mmuSwapAhead();   // mmuOnChange() would swap a bank in from PSRAM (mmu.cpp)
 void mmuMapPbiRom(bool pbiEn, bool osEn);
 void mmuRemapBaseRam(uint16_t start, uint16_t end);
 void mmuUnmapRange(uint16_t start, uint16_t end);

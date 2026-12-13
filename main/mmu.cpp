@@ -371,6 +371,20 @@ IRAM_ATTR void mmuOnChange(bool force /*= false*/) {
     }
 }
 
+// Will mmuOnChange() swap a bank in from PSRAM for PORTB's current value
+// (d000Write[$301])? The bank it selects is mapped and not in SRAM (the
+// bank in the window always is, so a PSRAM one is a change of bank, which
+// mmuOnChange() acts on). Core 0, before mmuOnChange(), the 6502 halted:
+// EVICT_LIGHT (main.cpp) lights the held byte only for a swap's halt.
+IRAM_ATTR bool mmuSwapAhead() {
+    extern bool memProbeActive;
+    if (memProbeActive || extMem.banks == nullptr) return false;
+    const uint8_t portb = d000Write[_0x301];
+    if (mmuState.extBanks[portb] == NULL) return false;
+    const int b = extMem.premap[(portb & 0x7c) >> 2];
+    return b >= 0 && !extMem.isSRAM(b);
+}
+
 // Page p's ESP memory, readable and writable by the 6502 through the board,
 // or nullptr if the board doesn't serve it (native RAM, ROM, or a page
 // that discards writes).

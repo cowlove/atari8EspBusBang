@@ -224,7 +224,8 @@ static const int sidecarTxPin = 0, sidecarRxPin = 18;
 // pin (halt_: 3, D0/D1: 6/7); bit 0 (channel 0, the profile pin) is
 // GPIO32's, never used.
 //
-// -DHALT_DEDIC=1 (2026-12-11, off by default): halt_ from core 1's dedicated
+// -DHALT_DEDIC=1 (2026-12-11; the default since 2026-12-13, -DHALT_DEDIC=0
+// for the old APB path): halt_ from core 1's dedicated
 // channel 3 too. halt_'s own GPIO_ENABLE1 bit (GPIO35: bit 3) already is
 // channel 3's position, so extSelAssert()'s write of a halting page's ctrl
 // word sets it at P2, with extSel_: RDY then falls ~100 ns before PHI2's
@@ -249,7 +250,7 @@ static const int sidecarTxPin = 0, sidecarRxPin = 18;
 //    mask (bits 1-3), a cycle later; bits 5-7 reach unrouted channels.
 //  - &core1Hot's low byte as the release's 0 (core1.cpp, with the loop's
 //    other register economies).
-#if defined(HALT_DEDIC) && HALT_DEDIC
+#if !defined(HALT_DEDIC) || HALT_DEDIC
 #define A8BB_HALT_DEDIC 1
 static_assert(bus.halt_.shift == 3, "halt_'s ctrl bit must be dedicated channel 3");
 static_assert(((bus.data.mask | bus.irq_.mask) & (1 | bus.ctrlExtSel.mask | bus.ctrlMpd.mask | bus.halt_.mask)) == 0,

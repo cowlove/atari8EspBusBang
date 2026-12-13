@@ -1664,6 +1664,197 @@ IRAM_ATTR void resume6502() {
     wedgeRearm(bmonRdHead);   // the halted 6502's repeated reads don't count
 }
 
+// EVICT_LIGHT (2026-12-13; -DEVICT_LIGHT=0 off, 1 on (the default), 2 on
+// or off at random per boot, logged): the light byte in production, on the
+// halts that swap a bank in from PSRAM (the long ones: ~1.2 ms at most).
+// The A15 drift work (TODO.md) found main serving $00 at the held address
+// through a long hold, the real byte back before the release, took the
+// held 6502's address drift on the 800XLs from most holds to none
+// (-DHALT_LIGHT in HALT_HOLD_US's stretched holds, which found the held
+// address by counting ~300 us of reads: too slow here). Here it is decoded
+// at once: the halting write is a STA/STX/STY abs (the PORTB write), so
+// the read ring's newest reads hold its three fetches p, p+1, p+2 and then
+// the held opcode fetch at p+3, repeated while halted, ANTIC's DMA reads
+// interleaved. Lit only where main serves the byte (its page's read ctrl:
+// data and extSel_, no MPD) outside the bank window ($4000-$7FFF, whose
+// memory the swap moves); the real byte goes back just before the release
+// (resume6502(), whose release waits for two reads: the 6502 latches the
+// released cycle's byte, served from the restored memory). Before it's
+// lit the decode is verified on the next 48 reads (the user: a swap's halt
+// has the time); at the restore it is checked again against the reads
+// meanwhile (the held address's share). -DEVICT_LIGHT_ALL=1 (a test knob): every PORTB halt lit, swap or
+// not (csim never swaps: its banks are all "SRAM").
+#ifndef EVICT_LIGHT
+#define EVICT_LIGHT 1
+#endif
+#if EVICT_LIGHT
+static constexpr unsigned kEvictLightScan = 512;   // reads back from the head searched (~290 us)
+static constexpr unsigned kEvictLightGap = 8;      // DMA reads allowed between the STA's fetches
+static constexpr unsigned kEvictLightMinHeld = 3;  // held reads after the STA's fetches, at least
+static constexpr unsigned kEvictLightVerifyReads = 48;   // reads watched before lighting
+static constexpr unsigned kEvictLightVerifyMin = 8;      // the held address among them, at least
+DRAM_ATTR uint32_t evictLightOn = 0;
+DRAM_ATTR uint32_t evictLightSwaps = 0, evictLightLit = 0, evictLightUnlit = 0, evictLightWindow = 0,
+                   evictLightNoAddr = 0, evictLightConfirmed = 0, evictLightDoubtful = 0;
+DRAM_ATTR uint16_t evictLightLastAddr = 0, evictLightLastDoubt = 0;
+DRAM_ATTR uint32_t evictLightUnchecked = 0, evictLightUnverified = 0;
+DRAM_ATTR uint16_t evictLightLastUnverified = 0;
+DRAM_ATTR uint32_t evictLightDoubtCnt = 0, evictLightDoubtN = 0, evictLightDoubtOtherCnt = 0;
+DRAM_ATTR uint16_t evictLightDoubtOther = 0;
+DRAM_ATTR uint16_t evictLightMiss[24] = {};   // the last no-address decode's newest reads, for the exit report
+DRAM_ATTR static unsigned evictLightHead = 0;   // bmonRdHead at the decode
+struct EvictLight { volatile uint8_t *at; uint16_t addr; uint8_t was; };
+DRAM_ATTR static EvictLight evictLight = {};
+DRAM_ATTR static uint16_t evictLightRing[kEvictLightScan];   // the newest reads' addresses, newest first
+
+static IRAM_ATTR inline bool evictLightFind(uint16_t want, unsigned from, unsigned n, unsigned *at) {
+    const unsigned end = from + kEvictLightGap + 1 < n ? from + kEvictLightGap + 1 : n;
+    for (unsigned i = from; i < end; i++)
+        if (evictLightRing[i] == want) { *at = i; return true; }
+    return false;
+}
+// The held address (0: not found). For each of the newest reads as the
+// candidate h, the newest h-1 older than it with h-2 and h-3 just before
+// (each within kEvictLightGap reads), and h at least kEvictLightMinHeld
+// times since that h-1: the commonest such h. (No share of the reads
+// since: a badline's DMA can take most of them; csim, 2026-12-13.)
+static IRAM_ATTR __attribute__((noinline)) uint16_t evictLightHeld() {
+    // A dozen more reads first (~7 us; at most 20 us): the write can be seen
+    // within ~1 us of it, before the held fetch has repeated. (A CCOUNT
+    // poll: csim's core 0 yields there; loopNezDelay() is nothing in csim.)
+    const unsigned h0 = bmonRdHead;
+    const uint32_t t0 = XTHAL_GET_CCOUNT();
+    while (bmonRdHead - h0 < 12U && XTHAL_GET_CCOUNT() - t0 < 240U * 20U) loopNezDelay(33);
+    const unsigned head = bmonRdHead;
+    evictLightHead = head;
+    const unsigned n = kEvictLightScan;
+    for (unsigned i = 0; i < n; i++)
+        evictLightRing[i] = r0ToAddr(bmonRdArray[(head - 1 - i) & bmonRdArraySzMask].r0 >> bmonR0Shift);
+    uint16_t best = 0;
+    unsigned bestCnt = 0;
+    for (unsigned c = 0; c < 8; c++) {
+        const uint16_t h = evictLightRing[c];
+        if (h == best) continue;
+        unsigned k = 0;
+        bool found = false;
+        unsigned cnt = 0;
+        for (unsigned i = 0; i < n; i++) {
+            if (evictLightRing[i] == h) { cnt++; continue; }
+            if (evictLightRing[i] != uint16_t(h - 1)) continue;
+            unsigned j2, j3;
+            if (evictLightFind(uint16_t(h - 2), i + 1, n, &j2) && evictLightFind(uint16_t(h - 3), j2 + 1, n, &j3)) {
+                k = i;
+                found = true;
+                break;
+            }
+        }
+        (void)k;
+        if (found && cnt >= kEvictLightMinHeld && cnt > bestCnt) {
+            best = h;
+            bestCnt = cnt;
+        }
+    }
+    return best;
+}
+
+// At a PORTB halt, before mmuOnChange(): light the held byte if a swap is
+// ahead (or always: EVICT_LIGHT_ALL).
+static IRAM_ATTR __attribute__((noinline)) void evictLightBegin() {
+    evictLight.at = nullptr;
+#if !(defined(EVICT_LIGHT_ALL) && EVICT_LIGHT_ALL)
+    if (!mmuSwapAhead()) return;
+#endif
+    evictLightSwaps++;
+    if (!evictLightOn) return;
+    const uint16_t h = evictLightHeld();
+    if (h == 0) {
+        evictLightNoAddr++;
+        for (int i = 0; i < 24; i++) evictLightMiss[i] = evictLightRing[i];
+        return;
+    }
+    if ((h & 0xc000) == 0x4000) { evictLightWindow++; return; }
+    // Verified before it's lit (a swap's halt has the time): the next
+    // kEvictLightVerifyReads reads (~30 us; at most 100 us) watched, h among
+    // them kEvictLightVerifyMin times or more (the held 6502 repeats it on
+    // every cycle ANTIC doesn't take).
+    {
+        const unsigned v0 = bmonRdHead;
+        for (const uint32_t t0 = XTHAL_GET_CCOUNT();
+             bmonRdHead - v0 < kEvictLightVerifyReads && XTHAL_GET_CCOUNT() - t0 < 240U * 100U;)
+            loopNezDelay(33);
+        const unsigned v1 = bmonRdHead;
+        unsigned cnt = 0;
+        for (unsigned i = v0; i != v1 && i - v0 < 256U; i++)
+            if (r0ToAddr(bmonRdArray[i & bmonRdArraySzMask].r0 >> bmonR0Shift) == h) cnt++;
+        if (cnt < kEvictLightVerifyMin) {
+            evictLightUnverified++;
+            evictLightLastUnverified = h;
+            return;
+        }
+        evictLightHead = v1;   // the restore's check counts from here
+    }
+    const int page = pageNr(h);
+    L1Block *blk = mmuBlock(mmuState, page2L1Block(page));
+    const uint16_t c = blk->ctrl[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU];
+    if (!((c & (uint16_t)bus.ctrlExtSel.mask) && (c & (uint16_t)bus.data.mask) && !(c & (uint16_t)bus.ctrlMpd.mask))) {
+        evictLightUnlit++;
+        return;
+    }
+    volatile uint8_t *p = &blk->pages[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU][h & pageOffsetMask];
+    evictLight = EvictLight{p, h, *p};
+    *p = 0x00;
+    evictLightLit++;
+    evictLightLastAddr = h;
+}
+
+// Before resume6502(): the real byte back; the decode checked against the
+// reads since it (the newest 1024 at most): the held address a quarter or
+// more of them (ANTIC's DMA takes up to about half a line's cycles);
+// unchecked under 32 reads (a short halt: EVICT_LIGHT_ALL's).
+static IRAM_ATTR __attribute__((noinline)) void evictLightEnd() {
+    if (evictLight.at == nullptr) return;
+    *evictLight.at = evictLight.was;
+    evictLight.at = nullptr;
+#ifndef CSIM
+    __asm__ __volatile__("memw" ::: "memory");   // the byte stored before the release's store
+#else
+    __asm__ __volatile__("" ::: "memory");
+#endif
+#if defined(EVICT_LIGHT_ALL) && EVICT_LIGHT_ALL
+    // The test knob's short halts: held on until 64 reads (at most 100 us)
+    // so the decode can be checked.
+    for (const uint32_t t0 = XTHAL_GET_CCOUNT(); bmonRdHead - evictLightHead < 64U && XTHAL_GET_CCOUNT() - t0 < 240U * 100U;)
+        loopNezDelay(33);
+#endif
+    const unsigned head = bmonRdHead;
+    const unsigned n = head - evictLightHead < 1024U ? head - evictLightHead : 1024U;
+    if (n < 32) {
+        evictLightUnchecked++;
+        return;
+    }
+    unsigned cnt = 0;
+    for (unsigned i = 0; i < n; i++)
+        if (r0ToAddr(bmonRdArray[(head - 1 - i) & bmonRdArraySzMask].r0 >> bmonR0Shift) == evictLight.addr) cnt++;
+    if (4 * cnt >= n) {
+        evictLightConfirmed++;
+    } else {
+        evictLightDoubtful++;
+        evictLightLastDoubt = evictLight.addr;
+        evictLightDoubtCnt = cnt;
+        evictLightDoubtN = n;
+        unsigned top = 0;   // the commonest other address among those reads (a wrong decode's real one)
+        for (unsigned i = 0; i < n && i < 64; i++) {
+            const uint16_t a = r0ToAddr(bmonRdArray[(head - 1 - i) & bmonRdArraySzMask].r0 >> bmonR0Shift);
+            if (a == evictLight.addr || a == 0xffff) continue;
+            unsigned c = 0;
+            for (unsigned j = 0; j < n && j < 64; j++)
+                if (r0ToAddr(bmonRdArray[(head - 1 - j) & bmonRdArraySzMask].r0 >> bmonR0Shift) == a) c++;
+            if (c > top) { top = c; evictLightDoubtOther = a; evictLightDoubtOtherCnt = c; }
+        }
+    }
+}
+#endif
+
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
 // -DHALT_HOLD_US=<us> (2026-12-07): every HALT_HOLD_EVERY-th halt (default
 // 1024), past HALT_HOLD_AFTER s (default 30), core 0 holds the 6502 halted
@@ -2697,7 +2888,13 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         ) {
             if (lastWrite == _0xd301) {
                 mmuState.l1Blocks[l1Block40] = mmuState.extBanks[d000Write[_0x301]];
+#if EVICT_LIGHT
+                if (config.haltAvailable) evictLightBegin();   // the held byte $00 through a swap
+#endif
                 mmuOnChange();
+#if EVICT_LIGHT
+                evictLightEnd();   // the real byte back for the release
+#endif
             }
             // Don't know why it hangs without this wait (it was
             // bmonWaitCycles(2), 2 bus cycles counted in bmon). Still very
@@ -4100,6 +4297,29 @@ void IFLASH_ATTR threadFunc(void *) {
         (unsigned)haltLatMaxAll.haltAddr, haltLatPhaseName(haltLatMaxAll.phase), (unsigned)haltLatMaxAll.phaseAddr,
         (unsigned)haltLatMaxAll.sec);
     LOG("HALT_LONG: %u halts held %u us or more\n", (unsigned)haltLongCount, (unsigned)kHaltLongUs);
+#if EVICT_LIGHT
+    LOG("EVICT_LIGHT: %u (knob %d%s): %u swap halts, %u lit, %u unlit (the Atari's byte, or MPD), %u in the bank window, "
+        "%u no held address, %u unverified (last $%04x); after: confirmed %u, doubtful %u, unchecked %u (last lit $%04x, last doubtful $%04x)\n",
+        (unsigned)evictLightOn, (int)EVICT_LIGHT,
+#if defined(EVICT_LIGHT_ALL) && EVICT_LIGHT_ALL
+        ", ALL: every PORTB halt",
+#else
+        "",
+#endif
+        (unsigned)evictLightSwaps, (unsigned)evictLightLit, (unsigned)evictLightUnlit, (unsigned)evictLightWindow,
+        (unsigned)evictLightNoAddr, (unsigned)evictLightUnverified, (unsigned)evictLightLastUnverified,
+        (unsigned)evictLightConfirmed, (unsigned)evictLightDoubtful,
+        (unsigned)evictLightUnchecked, (unsigned)evictLightLastAddr, (unsigned)evictLightLastDoubt);
+    if (evictLightDoubtful)
+        LOG("EVICT_LIGHT: the last doubtful: $%04x %u of %u reads; the commonest other $%04x %u of the newest 64\n",
+            (unsigned)evictLightLastDoubt, (unsigned)evictLightDoubtCnt, (unsigned)evictLightDoubtN,
+            (unsigned)evictLightDoubtOther, (unsigned)evictLightDoubtOtherCnt);
+    if (evictLightNoAddr) {
+        LOG("EVICT_LIGHT: the last miss's newest reads:");
+        for (int i = 0; i < 24; i++) LOG(" %04x", (unsigned)evictLightMiss[i]);
+        LOG("\n");
+    }
+#endif
     if (haltLongCount)
         LOG("HALT_LONG: the last: halt at $%04x held up to %s%u us: unseen %u us (core 0 then in %s %04x), handled %u us (%u s)\n",
             haltLongLast.haltAddr, haltLongLast.approx ? ">=" : "", (unsigned)haltLongLast.us,
@@ -5259,6 +5479,10 @@ void setup() {
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0 && defined(HALT_HOLD_DMA_OFF) && HALT_HOLD_DMA_OFF
     haltHoldDmaOff = HALT_HOLD_DMA_OFF == 2 ? (esp_random() & 1) : 1;
     LOG("HALT_HOLD: DMA_OFF %u this boot (knob %d)\n", (unsigned)haltHoldDmaOff, (int)HALT_HOLD_DMA_OFF);
+#endif
+#if EVICT_LIGHT
+    evictLightOn = EVICT_LIGHT == 2 ? (esp_random() & 1) : 1;
+    LOG("EVICT_LIGHT: %u this boot (knob %d)\n", (unsigned)evictLightOn, (int)EVICT_LIGHT);
 #endif
 #if defined(HALT_LIGHT) && HALT_LIGHT
     haltLightOn = HALT_LIGHT == 2 ? (esp_random() & 1) : 1;
