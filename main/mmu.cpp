@@ -493,8 +493,8 @@ void mmuSetPortbHalt(bool on) {
 int mmuCheckCtrlWords(MmuState &ms, const char *which) {
     static constexpr uint32_t allowed = bus.data.mask | bus.ctrlExtSel.mask | bus.ctrlMpd.mask | bus.halt_.mask
                                         | bus.irq_.mask;
-    static_assert((allowed & (1 | (1 << 4))) == 0 && (allowed & (bus.extSel.mask | bus.mpd.mask)) == 0,
-                  "bit 0 (GPIO32/channel 0), bit 4 and the extSel_/mpd_ pads' enables are never ctrl bits");
+    static_assert((allowed & (1 | bus.clock.mask)) == 0 && (allowed & (bus.extSel.mask | bus.mpd.mask)) == 0,
+                  "bit 0 (GPIO32/channel 0), PHI2's bit and the extSel_/mpd_ pads' enables are never ctrl bits");
     int bad = 0;
     auto check = [&](const L1Block *b, const char *table, int i) {
         if (b == nullptr) return;

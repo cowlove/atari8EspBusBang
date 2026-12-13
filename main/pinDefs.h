@@ -206,7 +206,8 @@ static const int sidecarTxPin = 0, sidecarRxPin = 18;
 // The invariants this double use rests on, and what checks each:
 //  - Ctrl words carry only data, extSel_/mpd_ (bits 1/2), halt_, irq_:
 //    never bit 0 (GPIO32, a flash/PSRAM bus pad; channel 0, the profile
-//    pin), bit 4 (GPIO36), nor the extSel_/mpd_ pads' own enable bits.
+//    pin), PHI2's bit (GPIO36: bit 4; on board version 4, GPIO44), nor the
+//    extSel_/mpd_ pads' own enable bits.
 //    mmuCheckCtrlWords() (mmu.cpp), before core 1 starts: an MMU ERROR and
 //    abort().
 //  - Only extSel_, mpd_, halt_ (HALT_DEDIC) and the profile pin (PIN mode)
