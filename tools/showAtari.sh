@@ -1,7 +1,7 @@
 #!/bin/bash
 # Test pool summary: showAtari.sh [hours] [slot ...]   (default: 1 hour, 1-8)
 #   1. how each run ended that finished in the last <hours> hours
-#      (none: the slot's most recent result, marked "older")
+#      (none: the slot's most recent result, however old)
 #   2. the current run's uptime, and how long since it last printed
 #   3. the last 10 runs' lengths in seconds
 #
@@ -83,7 +83,7 @@ for n in "${SLOTS[@]}"; do
 	while read -r f; do
 		result "$f"
 		[[ $SECS == run ]] && continue
-		echo "(older) $f:$RESULT"
+		echo "$f:$RESULT"
 		break
 	done < <(logs "$n" | tac)
 done
