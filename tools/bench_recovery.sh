@@ -13,10 +13,10 @@ COUNT=stash/bench_recovery.count
 LAST=stash/bench_recovery.last
 n=$(cat "$COUNT" 2> /dev/null || echo 0)
 echo $((n + 1)) > "$COUNT"
+# (not TEST_CORE1_FAULT: FAKE_SIO's core 0 code can fault in it)
 #      knob               main's or the Sidecar's DONE flag   a core?
 KINDS=("TEST_PANIC=20     -11 core"
        "TEST_FAIL_EXIT=20 -9  core"
-       "TEST_CORE1_FAULT=20 -10 core"
        "TEST_CORE1_HANG=20 -10 core"
        "TEST_CORE0_HANG=20 -12 none")
 if ((n % 2 == 0)); then
