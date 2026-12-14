@@ -100,7 +100,7 @@ if [ -f stash/testpool_oneshot ]; then
     eval "${ONESHOT}"
     exit $?
 fi
-BARE="-DBOARD_VERSION=3 -DFAKE_CLOCK=1 -DFAKE_SIO=1"
+BARE="-DBOARD_VERSION=3 -DLINK_FAST=1 -DFAKE_CLOCK=1 -DFAKE_SIO=1"
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
 # (the configuration chosen at boot, else SysConfig::kFallback) the soak's
@@ -122,8 +122,10 @@ case "${HW_TYPE}" in
 "8") tools/boot.sh -sc  -p -t 20000 ${XLSOAK} -DLA_TRIGGER=1 ;;   # SDX_XL soak since 2026-12-13 (before: -t 1200 -bc SDX_AUTO ${LIGHT}); board v2 + Sidecar; 800XL (repaired 2026-12-03); LIGHT since 2026-12-12 ~19:40 UTC (before: the suite with 1 s holds, -DHALT_LEADIN_US=1000000 -DHALT_LEADIN_LA_MARK_US=3000); analyzers: the lead-in suite with 1 s holds, each marked hold captured whole at ~90 kHz (screen la.8), for other address bits decaying, since 2026-12-11 ~20:00 UTC; before: plain soak
 # .9-.11: PCBWay sidecar_pcb_xl boards on the bench, no Atari (2026-12-14;
 # before: the link alone at 1,250,000 frames/s, ~50 h each, 0 CRC errors).
-# The shipping link rate, and what the Ataris' soaks hardly reach:
+# Still at that rate (LINK_FAST): a main can't change its link rate by OTA, so
+# the default (468,750) takes a by-hand "-sc --bringup" (serial flash) first.
+# What the Ataris' soaks hardly reach:
 "9") tools/boot.sh -sc  -p -t 7200 -bc BENCH_DATA ${BARE} -DHOT_CACHE_TRAP=1 ;;   # data: verified writes and reads, bank switches, PSRAM evictions
-"10") tools/bench_recovery.sh ;;   # main crashed on purpose, then a healthy run: stash/bench_recovery.summary
+"10") tools/bench_recovery.sh ${BARE} ;;   # main crashed on purpose, then a healthy run: stash/bench_recovery.summary
 "11") tools/boot.sh -sc  -p -t 3600 -bc BENCH_LOCK ${BARE} ;;   # the link's lock broken ~20 times a second under that traffic (bench_lock.bat)
 esac

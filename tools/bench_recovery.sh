@@ -5,7 +5,8 @@
 # must boot and PASS: main came back, by an OTA from its diagnostic mode. One
 # line a pass in stash/bench_recovery.summary, "ANOMALY" when a pass didn't
 # go as expected. An expected crash's bundle and core (~13 MB) are deleted;
-# an anomaly keeps everything, boot.sh's whole output too.
+# an anomaly keeps everything, boot.sh's whole output too. Arguments: the
+# board's boot.sh options (-DBOARD_VERSION=3 -DFAKE_CLOCK=1 -DFAKE_SIO=1 ...).
 cd "$(dirname "$0")/.." || exit 1
 SUM=stash/bench_recovery.summary
 COUNT=stash/bench_recovery.count
@@ -26,7 +27,7 @@ else
 	args=(-t 120)
 fi
 t0=$(date +%s)
-timeout 1800 tools/boot.sh -sc -p "${args[@]}" -DBOARD_VERSION=3 -DFAKE_CLOCK=1 -DFAKE_SIO=1 -bc BENCH_DATA 2>&1 | tee "$LAST"
+timeout 1800 tools/boot.sh -sc -p "${args[@]}" -bc BENCH_DATA "$@" 2>&1 | tee "$LAST"
 rc=${PIPESTATUS[0]}
 log=$(readlink -f stash/mainapp.output.latest)
 bad=""
