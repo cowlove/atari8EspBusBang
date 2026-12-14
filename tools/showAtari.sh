@@ -73,19 +73,21 @@ for n in "${SLOTS[@]}"; do NEWEST[$n]=$(logs "$n" | tail -1); done
 echo "Completions in the last $HOURS hours:"
 for n in "${SLOTS[@]}"; do
 	echo "$n ###################################### $ROOT.$n"
-	found=0
+	found=0 lines=()
 	while read -r f; do
 		result "$f"
-		echo "$f:$RESULT"
+		lines+=("$f:$RESULT")
 		[[ $SECS == run ]] || found=1
 	done < <(logs "$n" -mmin -$((HOURS * 60)))
-	((found)) && continue
-	while read -r f; do
-		result "$f"
-		[[ $SECS == run ]] && continue
-		echo "$f:$RESULT"
-		break
-	done < <(logs "$n" | tac)
+	if ((!found)); then   # nothing finished in the window: the latest that did, first
+		while read -r f; do
+			result "$f"
+			[[ $SECS == run ]] && continue
+			echo "$f:$RESULT"
+			break
+		done < <(logs "$n" | tac)
+	fi
+	((${#lines[@]})) && printf '%s\n' "${lines[@]}"
 done
 
 echo
