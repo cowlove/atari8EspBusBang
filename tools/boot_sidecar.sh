@@ -53,6 +53,9 @@
 #
 # Expects from boot.sh: IDF_ARGS, QUICK, QUICK_RESET, RUN_SEC, CAT_TIMEOUT.
 
+# Ubuntu's Rust tee (uutils 0.12) panics now and then on a busy machine
+# (tee.rs:188), which ends the capture and the run with it: GNU's, if there.
+if command -v gnutee > /dev/null; then tee() { gnutee "$@"; }; fi
 if [[ -z "${SIDECAR_PORT:-}" ]]; then
 	printf -- '-sc: SIDECAR_PORT is unset. Set it in tools/config.\n' >&2
 	exit 2

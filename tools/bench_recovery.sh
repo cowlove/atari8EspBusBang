@@ -7,6 +7,9 @@
 # go as expected. An expected crash's bundle and core (~13 MB) are deleted;
 # an anomaly keeps everything, boot.sh's whole output too. Arguments: the
 # board's boot.sh options (-DBOARD_VERSION=3 -DFAKE_CLOCK=1 -DFAKE_SIO=1 ...).
+# Ubuntu's Rust tee (uutils 0.12) panics now and then on a busy machine
+# (tee.rs:188), which ends the capture and the run with it: GNU's, if there.
+if command -v gnutee > /dev/null; then tee() { gnutee "$@"; }; fi
 cd "$(dirname "$0")/.." || exit 1
 SUM=stash/bench_recovery.summary
 COUNT=stash/bench_recovery.count

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Ubuntu's Rust tee (uutils 0.12) panics now and then on a busy machine
+# (tee.rs:188), which ends the capture and the run with it: GNU's, if there.
+if command -v gnutee > /dev/null; then tee() { gnutee "$@"; }; fi
 
 usage() {
     printf 'Usage: %s --repo PATH --output-dir PATH [--label NAME] -- COMMAND [ARG... ]\n' "$0" >&2

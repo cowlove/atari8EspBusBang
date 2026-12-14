@@ -1,4 +1,7 @@
 #!/bin/bash -e
+# Ubuntu's Rust tee (uutils 0.12) panics now and then on a busy machine
+# (tee.rs:188), which ends the capture and the run with it: GNU's, if there.
+if command -v gnutee > /dev/null; then tee() { gnutee "$@"; }; fi
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 RUN_CAPTURE_TOOL="${RUN_CAPTURE_TOOL:-$SCRIPT_DIR/run_capture.sh}"
