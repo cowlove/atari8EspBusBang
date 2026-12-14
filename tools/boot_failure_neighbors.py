@@ -10,7 +10,7 @@ starts in its window: the whole run for runs up to 10 min, else its last
 failed or not, with a neighbor start in their first 10 min.
 """
 import glob, os, re, sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.expanduser("~/src")
 SINCE = sys.argv[1] if len(sys.argv) > 1 else "20261101"
@@ -80,7 +80,7 @@ def window(r):
         return r["start"] - timedelta(seconds=30), end
     return end - TAIL, end
 
-local = lambda t: (t - timedelta(hours=8)).strftime("%m-%d %H:%M:%S")   # PST
+local = lambda t: t.replace(tzinfo=timezone.utc).astimezone().strftime("%m-%d %H:%M:%S")   # the system's zone
 classified = [r for r in runs if r["kind"] != "unknown"]
 fails = [r for r in runs if r["kind"] == "fail"]
 print(f"runs since {SINCE}: {len(runs)} ({len(fails)} failures, "
