@@ -17,6 +17,8 @@
 #   stop    stopped: ^C or a kill
 #   kill    no exit recorded: a24 rebooted, or kill -9
 #   ex<n>   anything else: boot.sh's exit code
+# Runs stopped or killed before main booted (a ^C'd build or flash: no
+# "Sidecar: main booted", BOOT COMPLETE or POWER ON) are left out of both lists.
 HOURS=${1:-1}
 [[ $HOURS =~ ^[0-9]+$ ]] || { sed -n '2,/^HOURS/{/^#/s/^# \{0,1\}//p}' "$0"; exit 2; }
 shift
@@ -62,7 +64,10 @@ result() {
 			129|130|143) SECS=stop why="stopped (^C or a kill)" ;;
 			'') SECS=kill why="killed, no exit recorded (a24 rebooted?)" ;;
 			*) SECS=ex$status why="boot.sh ended with exit code $status" ;;
-		esac ;;
+		esac
+		if [[ $SECS == stop || $SECS == kill ]]; then
+			grep -aqE 'Sidecar: main booted|BOOT COMPLETE|^POWER ON|Skipping power ON' "$1" || SECS=skip
+		fi ;;
 	esac
 	RESULT="NO DONE: $why"
 }
@@ -76,13 +81,14 @@ for n in "${SLOTS[@]}"; do
 	found=0 lines=()
 	while read -r f; do
 		result "$f"
+		[[ $SECS == skip ]] && continue
 		lines+=("$f:$RESULT")
 		[[ $SECS == run ]] || found=1
 	done < <(logs "$n" -mmin -$((HOURS * 60)))
 	if ((!found)); then   # nothing finished in the window: the latest that did, first
 		while read -r f; do
 			result "$f"
-			[[ $SECS == run ]] && continue
+			[[ $SECS == run || $SECS == skip ]] && continue
 			echo "$f:$RESULT"
 			break
 		done < <(logs "$n" | tac)
@@ -110,7 +116,7 @@ for n in "${SLOTS[@]}"; do
 	row=()
 	while read -r f; do
 		result "$f"
-		[[ $SECS == run ]] && continue   # the uptime chart shows it
+		[[ $SECS == run || $SECS == skip ]] && continue   # run: the uptime chart shows it
 		row=("$SECS" "${row[@]}")
 		((${#row[@]} == RUNS)) && break
 	done < <(logs "$n" | tac)
