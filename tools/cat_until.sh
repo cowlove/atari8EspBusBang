@@ -3,11 +3,13 @@
 # line until a regex pattern is matched, then exit. Optionally give up early
 # if the input stream is idle (no new line) for a given number of seconds.
 #
-# Usage: cat_until [-t idle_sec] [-a after_pattern [-w after_sec]]
+# Usage: cat_until [-t idle_sec [-d flag]] [-a after_pattern [-w after_sec]]
 #                  [-r required_pattern -R required_sec] <pattern> [port]
 #   <pattern>   ERE matched against each line (like the original script)
 #   [port]      optional device path; a matching `cat <port>` process is
 #               killed on exit so the serial port is released
+#   -d          on the idle timeout also print a run's result line, as main
+#               would: "DONE <sec since the start> <flag> Capture timeout: ..."
 #   -a, -w      after <pattern> matches, read on (the same reader: nothing
 #               is lost between the two) until after_pattern matches or
 #               after_sec (default 10) pass; not at all if after_pattern
@@ -21,13 +23,15 @@
 #             125 required_pattern not seen in time, 1 usage error.
 
 IDLE_TIMEOUT=0
+DONE_FLAG=
 AFTER_PATTERN=
 AFTER_SEC=10
 REQUIRED_PATTERN=
 REQUIRED_SEC=0
-while getopts ":t:a:w:r:R:" opt; do
+while getopts ":t:d:a:w:r:R:" opt; do
   case $opt in
     t) IDLE_TIMEOUT=$OPTARG ;;
+    d) DONE_FLAG=$OPTARG ;;
     a) AFTER_PATTERN=$OPTARG ;;
     w) AFTER_SEC=$OPTARG ;;
     r) REQUIRED_PATTERN=$OPTARG ;;
@@ -117,6 +121,9 @@ while :; do
     # read -t expired with no complete line. Concise single line so summary
     # uses don't wrap; still echoes the pattern for tally consumers.
     echo "timeout after ${IDLE_TIMEOUT} sec, ${LINE_COUNT} lines, no ${PATTERN} seen"
+    if [ -n "$DONE_FLAG" ]; then
+      printf 'DONE %-10s %s Capture timeout: no output for %s s (%s lines before it)\n' "$SECONDS" "$DONE_FLAG" "$IDLE_TIMEOUT" "$LINE_COUNT"
+    fi
     cleanup
     exit 124
   fi

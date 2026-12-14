@@ -205,7 +205,7 @@ cat_status=0
 ( if ((${#bringup_cmd[@]})); then timeout 10 stty -F "${SIDECAR_PORT}" -echo raw && "${bringup_cmd[@]}" || exit; fi
 while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then timeout 10 stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
 	| tee -a "${sc_log}" \
-	| "${overall[@]}" ./tools/cat_until.sh -t "${CAT_TIMEOUT}" \
+	| "${overall[@]}" ./tools/cat_until.sh -t "${CAT_TIMEOUT}" -d -20 \
 		-a '^SAMPLER_PERIOD_END .* stop' -w 10 \
 		-r '^Sidecar: main booted: ' -R "${main_boot_timeout}" \
 		"^(\[[0-9]{5}\] )?(DONE)|(Rebooting)|MAIN_UPDATE_FAILED|^BRINGUP_FAILED" \

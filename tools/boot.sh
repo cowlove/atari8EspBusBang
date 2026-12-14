@@ -337,7 +337,7 @@ power_pid=$!
 cat_status=0
 (while sleep .1; do if [[ -c "${PORT}" ]]; then stty -F "${PORT}" -echo raw 2>/dev/null || continue; cat "${PORT}"; (( $? > 128 )) && exit; fi; done) \
 	| tee -a "${boot_log}" \
-	| ./tools/cat_until.sh -t "${CAT_TIMEOUT}" "^(\[[0-9]{5}\] )?(DONE)|(Rebooting)" "${PORT}" || cat_status=$?
+	| ./tools/cat_until.sh -t "${CAT_TIMEOUT}" -d -20 "^(\[[0-9]{5}\] )?(DONE)|(Rebooting)" "${PORT}" || cat_status=$?
 if [[ -n "${power_pid}" ]]; then kill "${power_pid}" 2>/dev/null || true; fi
 power_pid=""
 boot_power_off_now
@@ -346,7 +346,9 @@ boot_power_off_now
 # core dump (main.cpp, EXIT_COREDUMP): read on to the panic's "Rebooting"
 # (writing a full core takes a while), so crash_bundle.sh sees the Backtrace.
 run_out="${RUN_CAPTURE_PREFIX:-}.output"
-if [[ -n "${RUN_CAPTURE_PREFIX:-}" && -f "${run_out}" ]] && grep -aqE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${run_out}" \
+# Not after cat_until's own DONE (-20, the console quiet): no panic follows.
+if [[ -n "${RUN_CAPTURE_PREFIX:-}" && -f "${run_out}" ]] && ((cat_status != 124)) \
+	&& grep -aqE '^(\[[0-9]{5}\] )?DONE [0-9.]+ +-[0-9]' "${run_out}" \
 	&& ! grep -aq 'EXIT_COREDUMP: off' "${run_out}"; then   # -DEXIT_COREDUMP=0: no panic to wait for
 	(while sleep .1; do if [[ -c "${PORT}" ]]; then stty -F "${PORT}" -echo raw || exit; cat "${PORT}" || exit; fi; done) \
 		| timeout 300 ./tools/cat_until.sh -t 180 "Rebooting" "${PORT}" || true

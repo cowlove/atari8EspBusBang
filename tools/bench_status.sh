@@ -25,7 +25,7 @@ slots=("$@")
 
 DONE_RE='^(\[[0-9]{5}\] )?DONE +[0-9.]+ +-?[0-9]+'
 hm() { printf '%d:%02d' $(($1 / 3600)) $(($1 % 3600 / 60)); }
-flag() { grep -aoE "$DONE_RE" "$1" | tail -1 | awk '{print $NF}'; }
+flag() { grep -aoE "$DONE_RE" "$1" | head -1 | awk '{print $NF}'; }
 # lockstress rounds in a log: "breaks recovered trouble" (trouble: a round
 # with unrecovered breaks, timeouts or false locks)
 locks() {

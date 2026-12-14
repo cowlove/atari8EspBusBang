@@ -7,9 +7,16 @@
 #
 # A run's result is the FIRST DONE line in its .output: that's main's own, with
 # the useful flag and text; the Sidecar's comes after it, or alone if main never
-# printed one. With no DONE at all (cat_until's -t timeout, a failed build, a
-# stopped run) the result is "NO DONE: <why>", and a word in the grid: tout,
-# build, noboot (main never reported in to the Sidecar) or cut.
+# printed one. A run still going (its log is open for writing) is "IN PROGRESS",
+# "run" in the grid. Any other without a DONE is "NO DONE: <why>", from the log
+# and run_capture.sh's .metadata, and a word in the grid:
+#   build   the build failed
+#   noboot  main never sent its boot report
+#   tout    the console went quiet (logs from before cat_until's own DONE, -20)
+#   tee     the log capture crashed (Ubuntu's Rust tee, until 2026-12-14)
+#   stop    stopped: ^C or a kill
+#   kill    no exit recorded: a24 rebooted, or kill -9
+#   ex<n>   anything else: boot.sh's exit code
 HOURS=${1:-1}
 [[ $HOURS =~ ^[0-9]+$ ]] || { sed -n '2,/^HOURS/{/^#/s/^# \{0,1\}//p}' "$0"; exit 2; }
 shift
@@ -17,13 +24,18 @@ SLOTS=("$@")
 ((${#SLOTS[@]})) || SLOTS=({1..8})
 ROOT=${ATARI_ROOT:-$HOME/src/atari8EspBusBang}
 RUNS=10       # grid columns
-STALE=600     # seconds without output: no longer a run in progress
+STALE=600     # seconds without output: "unresponsive"
 
 format_seconds() { echo "$(( $1 / 86400 ))d $(( ($1 % 86400) / 3600 ))h $(( ($1 % 3600) / 60 ))m"; }
 age() { echo $(( $(date +%s) - $(stat -c %Y "$1") )); }
 
 # The slot's logs, oldest first (the names start with the start time).
 logs() { find "$ROOT.$1/stash" -maxdepth 1 -name '20*.mainapp.output' "${@:2}" 2>/dev/null | sort; }
+
+# Every log some process has open now: its run is in progress (tee holds it
+# from the run's start to its end, builds and crash dumps included).
+declare -A OPEN
+while read -r f; do OPEN[$f]=1; done < <(find /proc/[0-9]*/fd -lname '*/stash/*.mainapp.output' -printf '%l\n' 2>/dev/null)
 
 # result FILE: sets RESULT (the text) and SECS (the grid's entry)
 result() {
@@ -34,20 +46,25 @@ result() {
 		[[ $SECS =~ ^[0-9.]+$ ]] && SECS=$(printf '%.0f' "$SECS") || SECS='?'
 		return
 	fi
-	local why
-	why=$(grep -am1 -E '^BUILD FAILED|MAIN_NO_BOOT_REPORT|^timeout after [0-9.]+ sec|^timeout: no ' "$1" | tr -d '\r\000' | cut -c1-100)
+	if [[ -n ${OPEN[$(readlink -f "$1")]} ]]; then
+		RESULT="IN PROGRESS" SECS=run
+		return
+	fi
+	local why status
+	why=$(grep -am1 -E '^BUILD FAILED|MAIN_NO_BOOT_REPORT|^timeout after [0-9.]+ sec|panicked at .*tee\.rs' "$1" | tr -d '\r\000' | cut -c1-100)
+	status=$(sed -n 's/^command_exit_status=//p' "${1%.output}.metadata" 2>/dev/null)
 	case $why in
 		BUILD*) SECS=build ;;
 		*MAIN_NO_BOOT_REPORT*) SECS=noboot ;;
 		timeout*) SECS=tout ;;
-		*) SECS=cut why="stopped, or the capture died" ;;
+		*tee.rs*) SECS=tee why="the log capture (tee) crashed" ;;
+		*) case $status in
+			129|130|143) SECS=stop why="stopped (^C or a kill)" ;;
+			'') SECS=kill why="killed, no exit recorded (a24 rebooted?)" ;;
+			*) SECS=ex$status why="boot.sh ended with exit code $status" ;;
+		esac ;;
 	esac
 	RESULT="NO DONE: $why"
-}
-
-# running FILE NEWEST: the slot's newest log, still being written, no DONE yet
-running() {
-	[[ $1 == "$2" ]] && (( $(age "$1") < STALE )) && [[ $RESULT == "NO DONE: stopped"* ]]
 }
 
 declare -A NEWEST
@@ -59,14 +76,13 @@ for n in "${SLOTS[@]}"; do
 	found=0
 	while read -r f; do
 		result "$f"
-		running "$f" "${NEWEST[$n]}" && continue
 		echo "$f:$RESULT"
-		found=1
+		[[ $SECS == run ]] || found=1
 	done < <(logs "$n" -mmin -$((HOURS * 60)))
 	((found)) && continue
 	while read -r f; do
 		result "$f"
-		running "$f" "${NEWEST[$n]}" && continue
+		[[ $SECS == run ]] && continue
 		echo "(older) $f:$RESULT"
 		break
 	done < <(logs "$n" | tac)
@@ -92,7 +108,6 @@ for n in "${SLOTS[@]}"; do
 	row=()
 	while read -r f; do
 		result "$f"
-		running "$f" "${NEWEST[$n]}" && continue
 		row=("$SECS" "${row[@]}")
 		((${#row[@]} == RUNS)) && break
 	done < <(logs "$n" | tac)
