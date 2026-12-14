@@ -8,7 +8,7 @@
 # A run's result is the FIRST DONE line in its .output: that's main's own, with
 # the useful flag and text; the Sidecar's comes after it, or alone if main never
 # printed one. A run still going (its log is open for writing) is "IN PROGRESS",
-# "run" in the grid. Any other without a DONE is "NO DONE: <why>", from the log
+# and not in the grid. Any other without a DONE is "NO DONE: <why>", from the log
 # and run_capture.sh's .metadata, and a word in the grid:
 #   build   the build failed
 #   noboot  main never sent its boot report
@@ -110,6 +110,7 @@ for n in "${SLOTS[@]}"; do
 	row=()
 	while read -r f; do
 		result "$f"
+		[[ $SECS == run ]] && continue   # the uptime chart shows it
 		row=("$SECS" "${row[@]}")
 		((${#row[@]} == RUNS)) && break
 	done < <(logs "$n" | tac)
