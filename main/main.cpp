@@ -4014,6 +4014,7 @@ void IFLASH_ATTR threadFunc(void *) {
     busywait(.001);
     enableCore0WDT();
     portENABLE_INTERRUPTS();
+    a8logSidecarReopen();
     core0_exitHotFinish();   // cold now: the hot exit's reason into exitReason
 #if defined(RESET_AFTER) && RESET_AFTER > 0
     LOG("RESET_AFTER: the run's end: %u safe reboots, %d s in all\n", (unsigned)resetBoots,

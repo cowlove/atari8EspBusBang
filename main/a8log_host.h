@@ -13,8 +13,13 @@
 // it (SidecarCapability::SerialOut) and the route is wanted (csim:
 // CSIM_LOG_ROUTE=sidecar|both).
 void a8logSidecarStart(bool sidecarCanPrint);
-// The link failed to take the text: back to the console for good. Hot-safe.
+// The link failed to take the text: back to the console, until a warm restart
+// or the exit report. Hot-safe.
 void a8logSidecarStop(const char *why);
+// The exit report (cold): open a route that a8logSidecarStop() closed, or the
+// report and DONE never reach the Sidecar, which then takes a finished main
+// for a silent one (-12; 2026-12-14). Still unanswered: it closes again.
+void a8logSidecarReopen();
 bool a8logSidecarRoute();
 
 // Send a partial line still in SidecarHost's line buffer (the end of a run).
@@ -22,6 +27,7 @@ void a8logFlush();
 // End of run: the route's counters, if it was ever used. Cold.
 void a8logReport();
 #else
+static inline void a8logSidecarReopen() {}
 static inline void a8logFlush() {}
 static inline void a8logReport() {}
 #endif

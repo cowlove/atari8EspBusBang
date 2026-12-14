@@ -34,6 +34,7 @@ DRAM_ATTR int a8logLevel = A8LOG_INFO;
 
 namespace {
 DRAM_ATTR bool sidecarRoute = false;   // the Sidecar takes the text (a8logSidecarStart())
+bool routeWanted = false;              // it did once: a8logSidecarReopen() may try again
 DRAM_ATTR bool consoleToo = A8BB_LOG_CONSOLE_TOO;
 #ifndef CSIM
 DRAM_ATTR TaskHandle_t owner = nullptr;   // core 0's task: the only one that sends
@@ -69,6 +70,8 @@ void a8logSidecarStart(bool sidecarCanPrint)
 #endif
     consoleToo = console;
     sidecarRoute = want && sidecarCanPrint;
+    routeWanted = sidecarRoute;
+    sidecarHost.logFailuresReset();
     printf("LOG: %s%s\n",
            sidecarRoute ? "to the Sidecar's console" : "console only",
            sidecarRoute ? (consoleToo ? " and this one" : " only") :
@@ -84,6 +87,18 @@ IRAM_ATTR void a8logSidecarStop(const char *why)
     sidecarRoute = false;
     stopReason = why;
     consoleToo = true;
+}
+
+void a8logSidecarReopen()
+{
+    if (!routeWanted || sidecarRoute) {
+        return;
+    }
+    stopReason = nullptr;
+    sidecarHost.logFailuresReset();
+    consoleToo = A8BB_LOG_CONSOLE_TOO;
+    sidecarRoute = true;
+    LOG("LOG: the Sidecar route was off (unanswered frames); open again for the exit report\n");
 }
 
 void a8logFlush()

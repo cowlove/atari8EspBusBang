@@ -128,6 +128,7 @@ public:
     CORE0_HOTSPOTS_ATTR void logFlush();
     uint32_t logFrames() const { return logFrames_; }
     uint32_t logFailures() const { return logFailuresTotal_; }
+    void logFailuresReset() { logFailuresInRow_ = 0; }   // the route (re)opened: three tries again
     uint32_t logReentered() const { return logReentered_; }
     // CPU cycles the sent frames took (round trips), in all and the longest.
     uint64_t logTicks() const { return logTicks_; }
