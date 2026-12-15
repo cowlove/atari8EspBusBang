@@ -245,6 +245,11 @@ if grep -aqE '^(COREFILE_AVAILABLE|COREFILE_FETCH_FAILED|COREFILE_CORRUPT|Backtr
 	printf -- '-sc: a crash (see above)\n' >&2
 	exit 6
 fi
+# Another failure (main silent: -12, -13...) with the disks written out by the
+# Sidecar (DISK_SNAPSHOT): pull them out of its spiffs the same way.
+if grep -aqE '^DISK_SNAPSHOT D[0-9] /' "${sc_log}"; then
+	./tools/crash_bundle.sh --sidecar "${SIDECAR_PORT}" "${RUN_CAPTURE_PREFIX:-}" || true
+fi
 if ! grep -aqE "${main_app_ere}" "${sc_log}"; then
 	printf -- '-sc: main never ran the staged app (see the Sidecar'"'"'s "main app" lines above)\n' >&2
 	exit 3

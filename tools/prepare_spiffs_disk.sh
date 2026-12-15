@@ -6,6 +6,7 @@ disk_gz="${disk_name}.atr.gz"
 disk_raw="${disk_name}.atr"
 hello_exe=.build/hello.exe
 cmphalt_exe=.build/cmphalt.EXE
+corrupt_exe=.build/corrupt.EXE
 
 if ! command -v atr >/dev/null 2>&1; then
 	printf 'Required command not found: atr. Install the Atari disk tools and add atr to PATH.\n' >&2
@@ -13,6 +14,10 @@ if ! command -v atr >/dev/null 2>&1; then
 fi
 if [[ ! -s "${hello_exe}" ]]; then
 	printf 'Missing DOS test executable: %s (build it with make -C spiffs .build/hello.exe).\n' "${hello_exe}" >&2
+	exit 1
+fi
+if [[ "${disk_name}" == d2 && ! -s "${corrupt_exe}" ]]; then
+	printf 'Missing file corrupter: %s (build it with make -C spiffs .build/corrupt.EXE).\n' "${corrupt_exe}" >&2
 	exit 1
 fi
 if [[ "${disk_name}" == d2 && ! -s "${cmphalt_exe}" ]]; then
@@ -58,9 +63,19 @@ case "${disk_name}" in
 		put_file .build/a a false
 		;;
 	d2)
-		put_file x.bat x.bat true
+		if [[ "${XBAT_CORRUPT:-}" == 1 ]]; then
+			# The deliberate failure (spiffs/Makefile's XBAT_CORRUPT): the
+			# commented-out CORRUPT.EXE line switched on.
+			sed 's/^;\(D2:CORRUPT\.EXE \)/\1/' x.bat > "${stage_dir}/x.bat"
+			grep -q '^D2:CORRUPT\.EXE ' "${stage_dir}/x.bat" ||
+				{ printf 'XBAT_CORRUPT=1: no ;D2:CORRUPT.EXE line in x.bat\n' >&2; exit 1; }
+			put_file "${stage_dir}/x.bat" x.bat true
+		else
+			put_file x.bat x.bat true
+		fi
 		put_file "${hello_exe}" hello.exe false
 		put_file "${cmphalt_exe}" cmphalt.exe false
+		put_file "${corrupt_exe}" corrupt.exe false
 		;;
 	llvm_d1)
 		put_file "${hello_exe}" autorun.sys false

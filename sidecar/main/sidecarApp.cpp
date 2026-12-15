@@ -127,7 +127,7 @@ const vector<ProcFsFile> procFsNodes = {
     {   .name = "HALT",
         .write = [](const string &s) {
             printf("LOG: HALT written '%s'\n", s.c_str());
-            exitReason = "Sidecar ProcFS HALT file written :" + s;
+            exitReason = "-8 Sidecar ProcFS HALT file written :" + s;   // main's flag (procFsNodes.h)
             exitFlag = -8;
         },
     },
@@ -189,6 +189,113 @@ enum SidecarDoneFlag : int {
 };
 int64_t mainRunStartUs = 0;   // the last normal boot report
 
+// The disks as the Atari left them, at a failed run (2026-12-14). A .atr or
+// .atr.gz is held in PSRAM (Sio): the Atari's writes are there and nowhere
+// else, until the next Mount replaces it. At main's failure DONE (its flag
+// < 0: main then panics for its core) the service loop copies each mounted
+// ATR image into PSRAM ("DISK_SNAPSHOT taken"); a failure without one (a
+// crash, silence) takes it at the Sidecar's own failure DONE. Written out at
+// that DONE, just before it, as crash/D<n>.atr in the spiffs (csim: under
+// CSIM_WEB_ROOT), one "DISK_SNAPSHOT D<n> <path> <bytes>" line each, replacing
+// the last failure's: boot.sh -sc's crash_bundle.sh dumps the spiffs and
+// pulls them out. Not written any earlier: main waits only 1 s for the boot
+// report's reply, so a Sidecar busy writing while main reboots would send it
+// into a normal boot (mounts: the images gone, no core fetch). By the
+// Sidecar's DONE main sits in diagnostic mode (a core, or the silence
+// reset), which mounts nothing. -DEXIT_COREDUMP=0 failures have no Sidecar
+// DONE: the copy is dropped at the next normal boot report.
+struct DiskSnapshot {
+    uint8_t *data = nullptr;   // the .atr file: header and sectors
+    size_t size = 0;
+};
+DiskSnapshot diskSnapshots[Sio::kDrives];
+bool diskSnapshotHeld = false;
+bool diskSnapshotPending = false;   // main's failure DONE (handleSerialOut): taken in sidecarAppPoll()
+char diskSnapshotWhy[64] = "";
+
+std::string crashDiskDir()
+{
+#ifdef CSIM
+    const char *root = getenv("CSIM_WEB_ROOT");   // as sidecarConfigDir()
+    return std::string(root ? root : "./webfs") + "/spiffs/crash";
+#else
+    return "/spiffs/crash";
+#endif
+}
+
+void diskSnapshotFree()
+{
+    for (DiskSnapshot &s : diskSnapshots) {
+        heap_caps_free(s.data);
+        s = DiskSnapshot();
+    }
+    diskSnapshotHeld = false;
+}
+
+void diskSnapshotTake(const char *why)
+{
+    if (diskSnapshotHeld) return;
+    diskSnapshotHeld = true;
+    snprintf(diskSnapshotWhy, sizeof(diskSnapshotWhy), "%s", why);
+    std::string taken;
+    for (int d = 0; d < Sio::kDrives; ++d) {
+        DiskImage *disk = sio.disk(d);
+        if (disk == nullptr || !disk->isAtrImage() || !disk->valid()) continue;
+        const size_t imageBytes = disk->imageSize();
+        DiskSnapshot &s = diskSnapshots[d];
+        s.data = static_cast<uint8_t *>(heap_caps_calloc(1, 16 + imageBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (s.data == nullptr) {
+            taken += " D" + std::to_string(d + 1) + " (out of memory)";
+            continue;
+        }
+        // The ATR header: magic $0296, the size in 16-byte paragraphs
+        // (bytes 2-3, high in 6), the sector size.
+        const uint32_t pars = imageBytes / 16;
+        const int sectorBytes = disk->sectorSize();
+        s.data[0] = 0x96;
+        s.data[1] = 0x02;
+        s.data[2] = static_cast<uint8_t>(pars);
+        s.data[3] = static_cast<uint8_t>(pars >> 8);
+        s.data[4] = static_cast<uint8_t>(sectorBytes);
+        s.data[5] = static_cast<uint8_t>(sectorBytes >> 8);
+        s.data[6] = static_cast<uint8_t>(pars >> 16);
+        size_t at = 16;
+        for (int sector = 1; sector <= disk->sectorCount(); ++sector) {
+            const size_t n = disk->specificSectorSize(sector);
+            if (at + n > 16 + imageBytes) break;
+            disk->read(s.data + at, sector);
+            at += n;
+        }
+        s.size = at;
+        taken += " D" + std::to_string(d + 1);
+    }
+    printf("DISK_SNAPSHOT taken (%s):%s\n", why, taken.empty() ? " no ATR images mounted" : taken.c_str());
+}
+
+void diskSnapshotWrite()
+{
+    if (!diskSnapshotHeld) return;
+    const std::string dir = crashDiskDir();
+    mkdir(dir.c_str(), 0755);   // (spiffs has no directories: harmless)
+    for (int d = 0; d < Sio::kDrives; ++d) {
+        const DiskSnapshot &s = diskSnapshots[d];
+        if (s.data == nullptr) continue;
+        const std::string path = dir + "/D" + std::to_string(d + 1) + ".atr";
+        const int64_t t0 = esp_timer_get_time();
+        FILE *f = fopen(path.c_str(), "wb");
+        bool ok = f != nullptr && fwrite(s.data, 1, s.size, f) == s.size;
+        if (f != nullptr && fclose(f) != 0) ok = false;
+        if (ok) {
+            printf("DISK_SNAPSHOT D%d %s %u bytes, %d ms (%s)\n", d + 1, path.c_str(), (unsigned)s.size,
+                   static_cast<int>((esp_timer_get_time() - t0) / 1000), diskSnapshotWhy);
+        } else {
+            printf("DISK_SNAPSHOT D%d: writing %s failed (errno %d)\n", d + 1, path.c_str(), errno);
+            ::remove(path.c_str());
+        }
+    }
+    diskSnapshotFree();
+}
+
 __attribute__((format(printf, 2, 3))) void printDone(int flag, const char *format, ...)
 {
     char reason[200];
@@ -196,6 +303,12 @@ __attribute__((format(printf, 2, 3))) void printDone(int flag, const char *forma
     va_start(args, format);
     vsnprintf(reason, sizeof(reason), format, args);
     va_end(args);
+    if (flag < 0) {   // a failure: the disks, before the DONE the runner waits for
+        char why[48];
+        snprintf(why, sizeof(why), "the Sidecar's DONE %d", flag);
+        diskSnapshotTake(why);   // nothing if main's DONE took it
+        diskSnapshotWrite();
+    }
     printf("DONE %-10.2f %d Sidecar: %s\n", (esp_timer_get_time() - mainRunStartUs) / 1e6, flag, reason);
     fflush(stdout);
 }
@@ -494,9 +607,27 @@ protected:
             mainOut[(mainOutHead + i) % kMainOutBytes] = command.data[i];
         }
         mainOutHead += len;
-        // Main's run is over (its DONE line): it may go quiet now.
-        if (len >= 5 && memcmp(command.data, "DONE ", 5) == 0)
+        // Main's run is over (its DONE line, maybe with LOG()'s "[NNNNN] "
+        // boot stamp): it may go quiet now. A failure (flag < 0): copy the
+        // disks (diskSnapshotTake(), in the service loop).
+        const char *line = reinterpret_cast<const char *>(command.data);
+        size_t lineLen = len;
+        if (lineLen >= 8 && line[0] == '[' && line[6] == ']' && line[7] == ' ') {
+            line += 8;
+            lineLen -= 8;
+        }
+        if (lineLen >= 5 && memcmp(line, "DONE ", 5) == 0) {
             mainWatchArmed = false;
+            char text[48];
+            const size_t n = std::min(lineLen, sizeof(text) - 1);
+            memcpy(text, line, n);
+            text[n] = '\0';
+            int flag = 0;
+            if (sscanf(text, "DONE %*f %d", &flag) == 1 && flag < 0) {
+                diskSnapshotPending = true;
+                snprintf(diskSnapshotWhy, sizeof(diskSnapshotWhy), "main's DONE %d", flag);
+            }
+        }
     }
 
     void handleSystemControl(const SystemControlCommand &command, SystemControlResponse &response) override
@@ -1865,6 +1996,11 @@ void handleBootReport()
     bootExpectedAtUs = bootReplyFlags == 0 ? lastMainCommandUs + kBootExpectedUs : 0;
     if (bootReplyFlags == 0) {
         mainRunStartUs = lastMainCommandUs;   // a run starts: printDone()'s time
+        if (diskSnapshotHeld) {   // a failure without the Sidecar's DONE (-DEXIT_COREDUMP=0)
+            printf("DISK_SNAPSHOT dropped (%s): main booted normally\n", diskSnapshotWhy);
+            diskSnapshotFree();
+        }
+        diskSnapshotPending = false;
     }
     printf("Sidecar: main booted: git %s, reset reason %d, flags %02x (%s%s%s), core %u bytes "
            "%08x, app %08x; replied diagnostic %02x\n",
@@ -3572,6 +3708,12 @@ void sidecarAppCommand(const char *line)
     } else if (strcmp(line, "slottune on") == 0 || strcmp(line, "slottune off") == 0) {
         i2slink_test_slot_tune(service.link(), strcmp(line, "slottune on") == 0);
         printf("Sidecar: slot tuning %s\n", strcmp(line, "slottune on") == 0 ? "on" : "off");
+    } else if (strcmp(line, "snapshot") == 0) {
+        // The mounted ATR images as they are, to crash/D<n>.atr (as at a
+        // failed run; a copy taken at main's failure DONE goes out instead).
+        // Not while main boots: the boot report's reply waits on this loop.
+        diskSnapshotTake("console snapshot");
+        diskSnapshotWrite();
     } else if (strcmp(line, "corehold on") == 0 || strcmp(line, "corehold off") == 0) {
         coreHold = strcmp(line, "corehold on") == 0;
         printf("Sidecar: corehold %s\n", coreHold ? "on: new core dumps are left in main" : "off");
@@ -4436,6 +4578,12 @@ void sidecarAppPoll()
     consoleQueuePoll();
     if (service.service())
         lastMainCommandUs = esp_timer_get_time();   // main's link watchdog: any command main sends
+    if (diskSnapshotPending) {   // main's failure DONE: the disks, before anything remounts them
+        diskSnapshotPending = false;
+        char why[64];
+        snprintf(why, sizeof(why), "%s", diskSnapshotWhy);
+        diskSnapshotTake(why);
+    }
     if (bootCompletePending) {
         bootCompletePending = false;
         bootExpectedAtUs = 0;

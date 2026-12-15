@@ -8,6 +8,8 @@ CAR:RAMDISK.SYS O: 8
 ECHO ENTER "J:":DOS >>X
 ECHO BASIC <<X
 ERASE D2:RUNTIME.COM
+SET HALTFILE=D3:\HALT
+SET LOGFILE=D3:\LOG
 
 :LOOP
 D1:
@@ -22,6 +24,11 @@ ECHO BASIC <<X
 ECHO LOCAL COPIES
 COPY D1:A D2:A
 COPY D2:A D2:B
+; The failure path's test: one byte of D2:B damaged, so D2:A (and D2:D after
+; it) differ from D1:A, and the D2 image the Sidecar saves holds it. A D2:
+; file: SDX's drive letters (O:) are the command processor's, not CIO
+; devices. Decimal: $ is SDX's variable marker in a batch file.
+;D2:CORRUPT.EXE D2:B 5000 85 $LOGFILE$
 COPY D2:B D2:A
 DIR D2:
 ECHO BASIC <<X
@@ -32,8 +39,6 @@ COPY O:B O:C
 COPY O:C D2:D
 ECHO BASIC <<X
 DIR O:
-SET HALTFILE=D3:\HALT
-SET LOGFILE=D3:\LOG
 D2:CMPHALT.EXE D1:A D2:A 1 $HALTFILE$ $LOGFILE$
 D2:CMPHALT.EXE D1:A D2:D 1 $HALTFILE$ $LOGFILE$
 ECHO BASIC <<X

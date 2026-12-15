@@ -11,6 +11,9 @@ class DiskImage {
     virtual int sectorCount() = 0;
     virtual bool valid() = 0;
     virtual void reportStats() {}
+    // An ATR image (DiskImageATR): its sectors are the whole disk, so it can
+    // be written out as a .atr (the Sidecar's snapshot at a failed run).
+    virtual bool isAtrImage() { return false; }
     virtual int specificSectorSize(int sector) {
         return sector <= 3 ? 128 : sectorSize();
     }

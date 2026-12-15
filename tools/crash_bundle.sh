@@ -23,6 +23,13 @@
 #                          partition is read with esptool on <port>, the
 #                          file pulled out (tools/spiffs_extract.py),
 #                          gunzipped and decoded against main's ELF.
+#   ^DISK_SNAPSHOT D<n> <path> (--sidecar) the Sidecar wrote the disks as the
+#                          Atari left them at a failed run (sidecarApp.cpp:
+#                          its PSRAM copies of the mounted ATR images) into
+#                          its spiffs: pulled out of the same dump as
+#                          <prefix>.D<n>.atr.gz.
+# With --sidecar, a dump of the Sidecar's spiffs (for either) is kept,
+# gzipped, as <prefix>.sidecar.spiffs.bin.gz (left out of the .crash.tgz).
 #
 # Must run from the project root, with the IDF environment loaded, after the
 # serial capture has released the port, and before anything else is flashed
@@ -59,10 +66,13 @@ fi
 backtrace=false
 corefile=""
 grep -aq '^Backtrace:' "$console" && backtrace=true
+snapshots=""
 if $sidecar; then
 	corefile="$(grep -a '^COREFILE_AVAILABLE main ' "$console" | tail -1 | awk '{print $3}')"
+	# "D1 /spiffs/crash/D1.atr" per line: the last write of each drive
+	snapshots="$(grep -aoE '^DISK_SNAPSHOT D[0-9] /[^ ]+' "$console" | awk '{print $2, $3}' | sort -u -k1,1)"
 fi
-if ! $backtrace && [[ -z "$corefile" ]]; then
+if ! $backtrace && [[ -z "$corefile" && -z "$snapshots" ]]; then
 	exit 0
 fi
 
@@ -137,28 +147,51 @@ if $backtrace; then
 		read_partition_core . partitions.csv "$prefix.core.bin" "$prefix.coredump_info"
 	fi
 fi
+# The Sidecar's spiffs (main's core, the disk snapshots), read once.
+fs="$prefix.sidecar.spiffs.bin"
+fs_read=false
+read_sidecar_spiffs() {
+	$fs_read && return 0
+	local offset size
+	offset="$(PARTITIONS_CSV=sidecar/partitions.csv ./tools/partinfo.sh spiffs offset)"
+	size="$(PARTITIONS_CSV=sidecar/partitions.csv ./tools/partinfo.sh spiffs size)"
+	esptool --chip auto --port "$port" --baud 1152000 read-flash --no-progress "$offset" "$size" "$fs" &&
+		fs_read=true
+}
 if [[ -n "$corefile" ]]; then
 	# The Sidecar's path (/spiffs/core/main.core) is the file's name inside
 	# its spiffs (/core/main.core).
 	name="${corefile#/spiffs}"
 	printf '\ncrash_bundle: COREFILE_AVAILABLE in %s: main crashed; pulling %s out of the Sidecar'"'"'s spiffs\n' \
 		"$console" "$name"
-	fs="$prefix.sidecar.spiffs.bin"
-	offset="$(PARTITIONS_CSV=sidecar/partitions.csv ./tools/partinfo.sh spiffs offset)"
-	size="$(PARTITIONS_CSV=sidecar/partitions.csv ./tools/partinfo.sh spiffs size)"
 	# The Sidecar stores it gzipped (core/main-<token>.core.gz): kept as is
 	# in the bundle, and gunzipped for coredump-info.
 	stored="$prefix.core.bin"
 	[[ "$name" == *.gz ]] && stored="$prefix.core.bin.gz"
-	if esptool --chip auto --port "$port" --baud 1152000 read-flash --no-progress "$offset" "$size" "$fs" &&
+	if read_sidecar_spiffs &&
 		python3 -I ./tools/spiffs_extract.py "$fs" "$name" "$stored" &&
 		{ [[ "$stored" != *.gz ]] || gunzip -c -- "$stored" > "$prefix.core.bin"; }; then
-		rm -f -- "$fs"   # 7 MB, mostly disk images and main's own images; the core is out
 		decode_core . "$prefix.core.bin" "$prefix.coredump_info"
 	else
 		printf 'crash_bundle: getting %s from the Sidecar on %s failed\n' "$name" "$port" >&2
 		status=1
 	fi
+fi
+if [[ -n "$snapshots" ]]; then
+	printf '\ncrash_bundle: DISK_SNAPSHOT in %s: pulling the disks out of the Sidecar'"'"'s spiffs\n' "$console"
+	while read -r drive path; do
+		name="${path#/spiffs}"
+		if read_sidecar_spiffs && python3 -I ./tools/spiffs_extract.py "$fs" "$name" "$prefix.$drive.atr" &&
+			gzip -nf -- "$prefix.$drive.atr"; then
+			printf 'crash_bundle: %s as the Atari left it: %s\n' "$drive" "$prefix.$drive.atr.gz"
+		else
+			printf 'crash_bundle: getting %s (%s) from the Sidecar on %s failed\n' "$drive" "$name" "$port" >&2
+			status=1
+		fi
+	done <<< "$snapshots"
+fi
+if $fs_read; then
+	gzip -nf -- "$fs" && printf 'crash_bundle: the Sidecar'"'"'s spiffs: %s\n' "$fs.gz"
 fi
 bundle="$prefix.crash.tgz"
 
@@ -169,7 +202,7 @@ base="$(basename "$prefix")"
 files=()
 while IFS= read -r -d '' file; do
 	files+=("$(basename "$file")")
-done < <(find "$dir" -maxdepth 1 -name "$base*" ! -name "$base.crash.tgz" -print0)
+done < <(find "$dir" -maxdepth 1 -name "$base*" ! -name "$base.crash.tgz" ! -name "$base.sidecar.spiffs.bin*" -print0)
 build_candidates=(
 	# main
 	build/atari8EspBusBang.elf              # app symbols: decode the core, gdb

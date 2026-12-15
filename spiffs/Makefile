@@ -22,6 +22,8 @@ MEGACART_CART_BUILD := $(BUILD_DIR)/stress-megacart.car
 LEADIN_ROM_BUILD := $(BUILD_DIR)/stress-leadin.rom
 LEADIN_CART_BUILD := $(BUILD_DIR)/stress-leadin.car
 CMPHALT_EXE := $(BUILD_DIR)/cmphalt.EXE
+# x.bat's test of the failure path: one byte written into a file in place.
+CORRUPT_EXE := $(BUILD_DIR)/corrupt.EXE
 # x.bat's test file (D1:A, an engineered pattern) and cmphalt's reference to
 # it, both from tools/cmphalt_pattern.py.
 PATTERN_A := $(BUILD_DIR)/a
@@ -56,11 +58,22 @@ STRESS_CFLAGS ?=
 STRESS_CFLAGS_STAMP := $(BUILD_DIR)/stress.cflags
 $(shell mkdir -p $(BUILD_DIR); printf '%s\n' '$(STRESS_CFLAGS)' | cmp -s - $(STRESS_CFLAGS_STAMP) 2>/dev/null || printf '%s\n' '$(STRESS_CFLAGS)' > $(STRESS_CFLAGS_STAMP))
 
+# XBAT_CORRUPT=1 (the environment, e.g. in front of a boot.sh line, as
+# STRESS_CFLAGS): d2's x.bat with its CORRUPT.EXE line on, a deliberate
+# failure of the compare (tools/prepare_spiffs_disk.sh). Stamped the same
+# way, so switching it rebuilds d2.
+XBAT_CORRUPT ?=
+XBAT_CORRUPT_STAMP := $(BUILD_DIR)/xbat.corrupt
+$(shell printf '%s\n' '$(XBAT_CORRUPT)' | cmp -s - $(XBAT_CORRUPT_STAMP) 2>/dev/null || printf '%s\n' '$(XBAT_CORRUPT)' > $(XBAT_CORRUPT_STAMP))
+
 $(PATTERN_A) $(CMPHALT_REF) &: ../tools/cmphalt_pattern.py | $(BUILD_DIR)
 	python3 -I ../tools/cmphalt_pattern.py $(PATTERN_A) $(CMPHALT_REF)
 
 $(CMPHALT_EXE): Makefile cmphalt.c $(CMPHALT_REF) | $(BUILD_DIR)
 	$(LLVM_MOS_BIN)/mos-atari8-dos-clang -Oz -I$(BUILD_DIR) cmphalt.c -o $@
+
+$(CORRUPT_EXE): Makefile corrupt.c | $(BUILD_DIR)
+	$(LLVM_MOS_BIN)/mos-atari8-dos-clang -Oz corrupt.c -o $@
 
 cmphalt: $(CMPHALT_EXE)
 .PHONY: cmphalt
@@ -127,8 +140,8 @@ stress-megacart.car.gz: $(MEGACART_CART_BUILD) Makefile
 d1.atr.gz: $(HELLO_EXE_BUILD) x2.cmd x.cmd x256.cmd x192.cmd config.sys $(PATTERN_A) ../tools/prepare_spiffs_disk.sh
 	../tools/prepare_spiffs_disk.sh d1
 
-d2.atr.gz: $(HELLO_EXE_BUILD) $(CMPHALT_EXE) x.bat ../tools/prepare_spiffs_disk.sh
-	../tools/prepare_spiffs_disk.sh d2
+d2.atr.gz: $(HELLO_EXE_BUILD) $(CMPHALT_EXE) $(CORRUPT_EXE) x.bat $(XBAT_CORRUPT_STAMP) ../tools/prepare_spiffs_disk.sh
+	XBAT_CORRUPT='$(XBAT_CORRUPT)' ../tools/prepare_spiffs_disk.sh d2
 
 llvm_d1.atr.gz: $(HELLO_EXE_BUILD) ../tools/prepare_spiffs_disk.sh
 	../tools/prepare_spiffs_disk.sh llvm_d1

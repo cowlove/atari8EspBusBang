@@ -45,6 +45,7 @@ public:
     int sectorCount();
     size_t read(uint8_t *buf, size_t sector);
     int write(const uint8_t *buf, size_t sector);
+    bool isAtrImage() override { return true; }
 };
 
 // The files of one directory, for the SDFS stitch image.
