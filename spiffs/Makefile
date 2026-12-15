@@ -22,6 +22,10 @@ MEGACART_CART_BUILD := $(BUILD_DIR)/stress-megacart.car
 LEADIN_ROM_BUILD := $(BUILD_DIR)/stress-leadin.rom
 LEADIN_CART_BUILD := $(BUILD_DIR)/stress-leadin.car
 CMPHALT_EXE := $(BUILD_DIR)/cmphalt.EXE
+# x.bat's test file (D1:A, an engineered pattern) and cmphalt's reference to
+# it, both from tools/cmphalt_pattern.py.
+PATTERN_A := $(BUILD_DIR)/a
+CMPHALT_REF := $(BUILD_DIR)/cmphalt_ref.h
 # The spiffs partition size, from ../partitions.csv (spiffs.bin depends on it).
 IMAGE_SIZE := $(shell ../tools/partinfo.sh spiffs size)
 # gzipped images only: no uncompressed .atr/.car (simplemem.rom, 8 KB, is
@@ -52,8 +56,11 @@ STRESS_CFLAGS ?=
 STRESS_CFLAGS_STAMP := $(BUILD_DIR)/stress.cflags
 $(shell mkdir -p $(BUILD_DIR); printf '%s\n' '$(STRESS_CFLAGS)' | cmp -s - $(STRESS_CFLAGS_STAMP) 2>/dev/null || printf '%s\n' '$(STRESS_CFLAGS)' > $(STRESS_CFLAGS_STAMP))
 
-$(CMPHALT_EXE): Makefile cmphalt.c | $(BUILD_DIR)
-	$(LLVM_MOS_BIN)/mos-atari8-dos-clang -Oz cmphalt.c -o $@
+$(PATTERN_A) $(CMPHALT_REF) &: ../tools/cmphalt_pattern.py | $(BUILD_DIR)
+	python3 -I ../tools/cmphalt_pattern.py $(PATTERN_A) $(CMPHALT_REF)
+
+$(CMPHALT_EXE): Makefile cmphalt.c $(CMPHALT_REF) | $(BUILD_DIR)
+	$(LLVM_MOS_BIN)/mos-atari8-dos-clang -Oz -I$(BUILD_DIR) cmphalt.c -o $@
 
 cmphalt: $(CMPHALT_EXE)
 .PHONY: cmphalt
@@ -117,7 +124,7 @@ stress-megacart.car.gz: $(MEGACART_CART_BUILD) Makefile
 	gzip -n -c $< > $@.tmp
 	mv $@.tmp $@
 
-d1.atr.gz: $(HELLO_EXE_BUILD) x2.cmd x.cmd x256.cmd x192.cmd config.sys a ../tools/prepare_spiffs_disk.sh
+d1.atr.gz: $(HELLO_EXE_BUILD) x2.cmd x.cmd x256.cmd x192.cmd config.sys $(PATTERN_A) ../tools/prepare_spiffs_disk.sh
 	../tools/prepare_spiffs_disk.sh d1
 
 d2.atr.gz: $(HELLO_EXE_BUILD) $(CMPHALT_EXE) x.bat ../tools/prepare_spiffs_disk.sh

@@ -52,10 +52,10 @@ case "${disk_name}" in
 			put_file "${script}" "${script}" true
 		done
 		# What X.BAT reads from D1: (TYPE D1:CONFIG.SYS, COPY D1:A,
-		# CMPHALT D1:A), from the SDX toolkit disk d1 replaced. Both text (-l):
-		# A is only random bytes to the scripts, but it is a text file.
+		# CMPHALT D1:A), from the SDX toolkit disk d1 replaced. A is
+		# binary: tools/cmphalt_pattern.py's pattern (the Makefile builds it).
 		put_file config.sys config.sys true
-		put_file a a true
+		put_file .build/a a false
 		;;
 	d2)
 		put_file x.bat x.bat true

@@ -1,3 +1,24 @@
+// CMPHALT first-file second-file [copies [report-file [log-file]]]
+//
+// Compares two files (the first one read `copies` times against one pass of
+// the second). On a difference, before writing report-file (x.bat's
+// D3:\HALT, which ends the run), it collects what it can while the state is
+// still there (x.bat erases its copies only after the compares):
+//   - re-seek (POINT) both files to the chunk that differed and read it again
+//     (SDX may answer from its own sector buffers: same bytes there don't
+//     prove the disk holds them);
+//   - two full passes from fresh opens, each reading both files to the end:
+//     lengths, how many bytes differ, the first and last, the runs (closer
+//     than RUN_GAP: one), the first few bytes as first/second/XOR, and at
+//     each run the pattern word in both files (D1:A, tools/cmphalt_pattern.py:
+//     the word at offset 2n holds n, so a word m is offset 2m's data);
+//   - each file against the pristine reference (spiffs/a, D1:A's source:
+//     the CRC of every 256-byte block, cmphalt_ref.h), so the copy that is
+//     wrong is named without trusting any read of D1:A.
+// Each line goes to the screen and, with log-file (x.bat: D3:\LOG, main's
+// LOG: lines), as one write. Offsets ("off") count from 0, blocks are
+// off / 256; the summary's "byte N" counts from 1, as it always has.
+// Exit status: 0 match, 1 differ (report written), 2 an error.
 #include <atari.h>
 #include <limits.h>
 #include <stdint.h>
@@ -5,8 +26,20 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "cmphalt_ref.h"   // REF_LEN, REF_BLOCKS, refCrc[] (tools/cmphalt_ref.py)
+
 #define FIRST_CHANNEL 1
 #define SECOND_CHANNEL 2
+#define LOG_CHANNEL 3
+// IOCB_POINT (37, _atarios.h): SpartaDOS takes the file position in aux3-5
+#define IO_BUFFER_SIZE 1024
+#define BLOCK 256
+#define WINDOW 16
+#define MAX_RUNS 4
+#define MAX_DETAIL 6
+#define MAX_BAD 12
+#define RUN_GAP 16      // differences closer than this are one run (the pattern's
+                        // misplaced data differs in every other byte)
 
 static unsigned char cio(unsigned char channel) {
     unsigned char iocbOffset = (unsigned char)(channel << 4);
@@ -49,6 +82,15 @@ static unsigned char writeBytes(unsigned char channel, unsigned char *buffer, un
     return cio(channel);
 }
 
+static unsigned char pointFile(unsigned char channel, unsigned long position) {
+    volatile iocb_t *iocb = &OS.iocb[channel];
+    iocb->command = IOCB_POINT;
+    iocb->aux3 = (unsigned char)position;
+    iocb->aux4 = (unsigned char)(position >> 8);
+    iocb->aux5 = (unsigned char)(position >> 16);
+    return cio(channel);
+}
+
 static int writeFile(unsigned char channel, char *path, unsigned char *buffer, unsigned int size) {
     int success;
     closeFile(channel);
@@ -73,6 +115,8 @@ static int parseCopies(const char *text, unsigned long *copies) {
     return 1;
 }
 
+#define MAX_ARGS 5
+
 static int parseCommandLine(char *argv[], char args[][64]) {
     unsigned int comtab = (unsigned int)OS.dosvec;
     volatile unsigned char *line = (volatile unsigned char *)(uintptr_t)(comtab + 63);
@@ -81,7 +125,7 @@ static int parseCommandLine(char *argv[], char args[][64]) {
     unsigned int length = 0;
     char commandLine[65];
 
-    while (length < sizeof(commandLine)) {
+    while (length < sizeof(commandLine) - 1) {
         unsigned char c = line[length];
         if (c == 0 || c == 0x9B) break;
         commandLine[length++] = (char)c;
@@ -93,7 +137,7 @@ static int parseCommandLine(char *argv[], char args[][64]) {
         unsigned int out = 0;
         while (i < length && (commandLine[i] == ' ' || commandLine[i] == '\t')) ++i;
         if (i == length) break;
-        if (argc == 4) return -1;
+        if (argc == MAX_ARGS) return -1;
         if (commandLine[i] == '"') {
             ++i;
             while (i < length && commandLine[i] != '"') {
@@ -116,19 +160,263 @@ static int parseCommandLine(char *argv[], char args[][64]) {
     return (int)argc + 1;
 }
 
+// ---- logging: the screen, and one write per line to the log file ----
+
+static char *logPath = NULL;
+static char line[128];
+
+static void logLine(void) {
+    unsigned int n = strlen(line);
+    puts(line);
+    if (logPath == NULL) return;
+    line[n] = (char)0x9B;
+    closeFile(LOG_CHANNEL);
+    if (openFile(LOG_CHANNEL, logPath, 8) == 1)
+        writeBytes(LOG_CHANNEL, (unsigned char *)line, n + 1);
+    closeFile(LOG_CHANNEL);
+    line[n] = '\0';
+}
+
+// ---- CRC-16/CCITT, as tools/cmphalt_ref.py's binascii.crc_hqx(b, 0xFFFF) ----
+
+static unsigned int crcTable[256];
+
+static void crcInit(void) {
+    unsigned int i, c;
+    unsigned char k;
+    for (i = 0; i < 256; ++i) {
+        c = i << 8;
+        for (k = 0; k < 8; ++k) c = (c & 0x8000) ? (unsigned int)((c << 1) ^ 0x1021) : (unsigned int)(c << 1);
+        crcTable[i] = c;
+    }
+}
+
+// ---- a full pass over both files ----
+
+typedef struct {
+    unsigned long len[2];
+    unsigned char openStatus[2], readStatus[2];   // 1: fine
+    unsigned long ndiff, firstDiff, lastDiff;     // over the bytes both files have
+    unsigned int nruns;
+    unsigned long runStart[MAX_RUNS], runLen[MAX_RUNS];
+    // The pattern word (D1:A: the word at offset 2n holds n) at each run's
+    // start, its even offset, in each file: a word m is offset 2m's data.
+    unsigned int runWord[2][MAX_RUNS];
+    unsigned char runWordOk[MAX_RUNS];
+    unsigned char ndetail;
+    unsigned long detailOff[MAX_DETAIL];
+    unsigned char detailA[MAX_DETAIL], detailB[MAX_DETAIL];
+    unsigned int nbad[2];                         // blocks unlike the reference
+    unsigned char bad[2][MAX_BAD];
+} Scan;
+
+static void badBlock(Scan *s, unsigned char k, unsigned long block) {
+    if (s->nbad[k] < MAX_BAD) s->bad[k][s->nbad[k]] = block > 255 ? 255 : (unsigned char)block;
+    ++s->nbad[k];
+}
+
+static void blockDone(Scan *s, unsigned char k, unsigned long block, unsigned int crc) {
+    if (block >= REF_BLOCKS || refCrc[block] != crc) badBlock(s, k, block);
+}
+
+static void scan(Scan *s, char *path[2], unsigned char *buf[2]) {
+    static const unsigned char channel[2] = {FIRST_CHANNEL, SECOND_CHANNEL};
+    unsigned char open[2], k, r;
+    unsigned long pos[2] = {0, 0};
+    unsigned int crc[2] = {0xFFFF, 0xFFFF};
+    unsigned int cnt[2], i, n;
+
+    memset(s, 0, sizeof(*s));
+    for (k = 0; k < 2; ++k) {
+        closeFile(channel[k]);
+        s->openStatus[k] = openFile(channel[k], path[k], 4);
+        s->readStatus[k] = 1;
+        open[k] = s->openStatus[k] == 1;
+    }
+    while (open[0] || open[1]) {
+        unsigned char eof[2] = {0, 0};
+        for (k = 0; k < 2; ++k) {
+            cnt[k] = 0;
+            if (!open[k]) continue;
+            r = readBytes(channel[k], buf[k], IO_BUFFER_SIZE, &cnt[k]);
+            if (r == 136) eof[k] = 1;
+            else if (r != 1) { s->readStatus[k] = r; eof[k] = 1; cnt[k] = 0; }
+        }
+        // Both read the same lengths from the same position until one ends.
+        if (pos[0] == pos[1]) {
+            n = cnt[0] < cnt[1] ? cnt[0] : cnt[1];
+            for (i = 0; i < n; ++i) {
+                unsigned char a = buf[0][i], b = buf[1][i];
+                unsigned long off;
+                if (a == b) continue;
+                off = pos[0] + i;
+                if (s->ndiff == 0) s->firstDiff = off;
+                if (s->ndiff == 0 || off - s->lastDiff >= RUN_GAP) {
+                    if (s->nruns < MAX_RUNS) {
+                        unsigned int w = i & ~1U;
+                        s->runStart[s->nruns] = off;
+                        s->runLen[s->nruns] = 0;
+                        if (w + 1 < n) {
+                            s->runWord[0][s->nruns] = buf[0][w] | (unsigned int)(buf[0][w + 1] << 8);
+                            s->runWord[1][s->nruns] = buf[1][w] | (unsigned int)(buf[1][w + 1] << 8);
+                            s->runWordOk[s->nruns] = 1;
+                        }
+                    }
+                    ++s->nruns;
+                }
+                if (s->nruns <= MAX_RUNS) s->runLen[s->nruns - 1] = off - s->runStart[s->nruns - 1] + 1;
+                s->lastDiff = off;
+                ++s->ndiff;
+                if (s->ndetail < MAX_DETAIL) {
+                    s->detailOff[s->ndetail] = off;
+                    s->detailA[s->ndetail] = a;
+                    s->detailB[s->ndetail] = b;
+                    ++s->ndetail;
+                }
+            }
+        }
+        for (k = 0; k < 2; ++k) {
+            unsigned int c = crc[k];
+            unsigned char *p = buf[k];
+            unsigned long off = pos[k];
+            for (i = 0; i < cnt[k]; ++i, ++off) {
+                c = (unsigned int)(c << 8) ^ crcTable[(unsigned char)((c >> 8) ^ p[i])];
+                if ((off & (BLOCK - 1)) == BLOCK - 1) { blockDone(s, k, off / BLOCK, c); c = 0xFFFF; }
+            }
+            crc[k] = c;
+            pos[k] = off;
+            if (eof[k]) {
+                open[k] = 0;
+                if (pos[k] & (BLOCK - 1)) blockDone(s, k, pos[k] / BLOCK, crc[k]);
+                closeFile(channel[k]);
+            }
+        }
+    }
+    for (k = 0; k < 2; ++k) {
+        s->len[k] = pos[k];
+        {   // the blocks it lacks altogether
+            unsigned long b = (pos[k] + BLOCK - 1) / BLOCK;
+            for (; b < REF_BLOCKS; ++b) badBlock(s, k, b);
+        }
+    }
+}
+
+static int appendf(char *out, unsigned int size, const char *fmt, unsigned long a,
+                   unsigned long b, unsigned long c, unsigned long d) {
+    unsigned int len = strlen(out);
+    if (len + 24 >= size) return 0;
+    sprintf(out + len, fmt, a, b, c, d);
+    return 1;
+}
+
+static void logScan(int pass, Scan *s, char *path[2]) {
+    unsigned char k;
+    unsigned int i;
+    sprintf(line, "pass%d: len %lu/%lu (ref %lu), %lu bytes differ in %u runs",
+            pass, s->len[0], s->len[1], REF_LEN, s->ndiff, s->nruns);
+    if (s->ndiff) appendf(line, sizeof(line), ", off %lu-%lu", s->firstDiff, s->lastDiff, 0, 0);
+    logLine();
+    for (k = 0; k < 2; ++k)
+        if (s->openStatus[k] != 1 || s->readStatus[k] != 1) {
+            sprintf(line, "pass%d: %s open status %u, read status %u", pass, path[k],
+                    s->openStatus[k], s->readStatus[k]);
+            logLine();
+        }
+    if (s->nruns) {
+        sprintf(line, "pass%d runs (off+span):", pass);
+        for (i = 0; i < s->nruns && i < MAX_RUNS; ++i)
+            appendf(line, sizeof(line), " %lu+%lu", s->runStart[i], s->runLen[i], 0, 0);
+        logLine();
+        for (i = 0; i < s->nruns && i < MAX_RUNS; ++i) {
+            unsigned long even = s->runStart[i] & ~1UL;
+            if (!s->runWordOk[i]) continue;
+            sprintf(line, "pass%d run %lu: word @%lu wants %lu, first %u (@%lu), second %u (@%lu)",
+                    pass, s->runStart[i], even, even / 2, s->runWord[0][i],
+                    2UL * s->runWord[0][i], s->runWord[1][i], 2UL * s->runWord[1][i]);
+            logLine();
+        }
+        sprintf(line, "pass%d bytes (off:first/second^xor):", pass);
+        for (i = 0; i < s->ndetail; ++i)
+            appendf(line, sizeof(line), " %lu:%02lX/%02lX^%02lX", s->detailOff[i], s->detailA[i],
+                    s->detailB[i], (unsigned long)(s->detailA[i] ^ s->detailB[i]));
+        logLine();
+    }
+    for (k = 0; k < 2; ++k) {
+        if (s->nbad[k] == 0) {
+            sprintf(line, "pass%d: %s matches the reference", pass, path[k]);
+        } else {
+            sprintf(line, "pass%d: %s unlike the reference in %u blocks:", pass, path[k], s->nbad[k]);
+            for (i = 0; i < s->nbad[k] && i < MAX_BAD; ++i)
+                appendf(line, sizeof(line), " %lu", s->bad[k][i], 0, 0, 0);
+        }
+        logLine();
+    }
+}
+
+// ---- re-seek: the chunk that differed, read again where it was ----
+
+static unsigned char savedWindow[2][WINDOW];
+
+static const char *reseekOne(unsigned char channel, unsigned long chunkStart, unsigned char *buf,
+                             unsigned int count, unsigned int windowAt, unsigned char *saved,
+                             unsigned char *status) {
+    unsigned int got = 0;
+    *status = pointFile(channel, chunkStart);
+    if (*status != 1) return "POINT failed";
+    *status = readBytes(channel, buf, count, &got);
+    if (*status != 1 && *status != 136) return "read failed";
+    if (got < windowAt + WINDOW) return "short read";
+    return memcmp(buf + windowAt, saved, WINDOW) == 0 ? "same" : "CHANGED";
+}
+
+static void reseek(char *path[2], unsigned char *buf[2], unsigned long chunkStart,
+                   unsigned int count, unsigned int index) {
+    unsigned int windowAt = index & ~(WINDOW - 1);
+    unsigned char status[2];
+    const char *what[2];
+    if (windowAt + WINDOW > count) windowAt = count >= WINDOW ? count - WINDOW : 0;
+    memcpy(savedWindow[0], buf[0] + windowAt, WINDOW);
+    memcpy(savedWindow[1], buf[1] + windowAt, WINDOW);
+    what[0] = reseekOne(FIRST_CHANNEL, chunkStart, buf[0], count, windowAt, savedWindow[0], &status[0]);
+    what[1] = reseekOne(SECOND_CHANNEL, chunkStart, buf[1], count, windowAt, savedWindow[1], &status[1]);
+    sprintf(line, "reseek off %lu: %s %s (%u), %s %s (%u)", chunkStart, path[0], what[0], status[0],
+            path[1], what[1], status[1]);
+    logLine();
+    if (what[0][0] != 'P' && what[1][0] != 'P' && what[0][0] != 'r' && what[1][0] != 'r'
+        && what[0][0] != 's' && what[1][0] != 's') {
+        sprintf(line, "reseek: off %lu now %s", chunkStart + index,
+                buf[0][index] == buf[1][index] ? "MATCHES" : "still differs");
+        logLine();
+    }
+    {
+        unsigned int i;
+        sprintf(line, "first read @%lu: ", chunkStart + windowAt);
+        for (i = 0; i < WINDOW; ++i) appendf(line, sizeof(line), "%02lX", savedWindow[0][i], 0, 0, 0);
+        appendf(line, sizeof(line), " / ", 0, 0, 0, 0);
+        for (i = 0; i < WINDOW; ++i) appendf(line, sizeof(line), "%02lX", savedWindow[1][i], 0, 0, 0);
+        logLine();
+    }
+}
+
+static const char *verdict(const Scan *s, unsigned char k, char *text) {
+    if (s->nbad[k] == 0) return "ok";
+    sprintf(text, "%u bad", s->nbad[k]);
+    return text;
+}
+
 int main(void) {
-    enum { IO_BUFFER_SIZE = 1024 };
-    char args[4][64];
-    char *argv[5];
+    char args[MAX_ARGS][64];
+    char *argv[MAX_ARGS + 1];
     int argc = parseCommandLine(argv, args);
-    unsigned char *firstBuffer;
-    unsigned char *secondBuffer;
+    unsigned char *buffer[2];
+    char *path[2];
     unsigned int firstCount;
     unsigned int secondCount;
     unsigned int compareCount;
     unsigned int i;
     unsigned char firstStatus;
     unsigned char secondStatus;
+    unsigned char status;
     unsigned long copies = 1;
     unsigned long copy;
     int result = 0;
@@ -140,30 +428,34 @@ int main(void) {
     char report[256];
     unsigned int reportLength;
 
-    if (argc < 3 || argc > 5) {
-        puts("Usage: CMPHALT first-file second-file [copies [report-file]]");
+    if (argc < 3 || argc > MAX_ARGS + 1) {
+        puts("Usage: CMPHALT first-file second-file [copies [report-file [log-file]]]");
         return 2;
     }
     if (argc >= 4 && !parseCopies(argv[3], &copies)) {
         puts("copies must be a positive decimal integer");
         return 2;
     }
-    firstBuffer = malloc(IO_BUFFER_SIZE);
-    secondBuffer = malloc(IO_BUFFER_SIZE);
-    if (firstBuffer == NULL || secondBuffer == NULL) {
+    if (argc == 6) logPath = argv[5];
+    path[0] = argv[1];
+    path[1] = argv[2];
+    buffer[0] = malloc(IO_BUFFER_SIZE);
+    buffer[1] = malloc(IO_BUFFER_SIZE);
+    if (buffer[0] == NULL || buffer[1] == NULL) {
         puts("Cannot allocate I/O buffers");
-        free(firstBuffer);
-        free(secondBuffer);
+        free(buffer[0]);
+        free(buffer[1]);
         return 2;
     }
-    if (openFile(FIRST_CHANNEL, argv[1], 4) != 1) {
-        sprintf(report, "Cannot open first file: %s", argv[1]);
+    crcInit();
+    if ((status = openFile(FIRST_CHANNEL, argv[1], 4)) != 1) {
+        sprintf(report, "Cannot open first file: %s (status %u)", argv[1], status);
         result = 1;
         reportReady = 1;
         goto done;
     }
-    if (openFile(SECOND_CHANNEL, argv[2], 4) != 1) {
-        sprintf(report, "Cannot open second file: %s", argv[2]);
+    if ((status = openFile(SECOND_CHANNEL, argv[2], 4)) != 1) {
+        sprintf(report, "Cannot open second file: %s (status %u)", argv[2], status);
         closeFile(FIRST_CHANNEL);
         result = 1;
         reportReady = 1;
@@ -177,9 +469,10 @@ int main(void) {
             break;
         }
         for (;;) {
-            firstStatus = readBytes(FIRST_CHANNEL, firstBuffer, IO_BUFFER_SIZE, &firstCount);
+            firstStatus = readBytes(FIRST_CHANNEL, buffer[0], IO_BUFFER_SIZE, &firstCount);
             if (firstStatus != 1 && firstStatus != 136) {
-                puts("Error reading first file");
+                sprintf(line, "Error reading %s: status %u at off %lu", argv[1], firstStatus, position);
+                logLine();
                 result = 2;
                 break;
             }
@@ -189,22 +482,32 @@ int main(void) {
                 result = 2;
                 break;
             }
-            secondStatus = readBytes(SECOND_CHANNEL, secondBuffer, firstCount, &secondCount);
+            secondStatus = readBytes(SECOND_CHANNEL, buffer[1], firstCount, &secondCount);
             if (secondStatus != 1 && secondStatus != 136) {
-                puts("Error reading second file");
+                sprintf(line, "Error reading %s: status %u at off %lu", argv[2], secondStatus, position);
+                logLine();
                 result = 2;
                 break;
             }
             compareCount = firstCount < secondCount ? firstCount : secondCount;
             for (i = 0; i < compareCount; ++i) {
-                if (firstBuffer[i] != secondBuffer[i]) {
+                if (buffer[0][i] != buffer[1][i]) {
                     result = 1;
                     mismatchPosition = position + i + 1;
                     break;
                 }
             }
+            if (result != 0) {
+                // The bytes as first read, then the same chunk again, while
+                // both files are still open where they were.
+                sprintf(line, "CMPHALT %s %s: differ at off %lu, %02X/%02X", argv[1], argv[2],
+                        position + i, buffer[0][i], buffer[1][i]);
+                logLine();
+                reseek(path, buffer, position, compareCount, i);
+                position += i;
+                break;
+            }
             position += compareCount;
-            if (result != 0) break;
             if (secondCount < firstCount) {
                 result = 1;
                 mismatchPosition = position + 1;
@@ -226,7 +529,7 @@ int main(void) {
     }
 
     if (result == 0) {
-        secondStatus = readBytes(SECOND_CHANNEL, secondBuffer, 1, &secondCount);
+        secondStatus = readBytes(SECOND_CHANNEL, buffer[1], 1, &secondCount);
         if (secondStatus == 1 && secondCount != 0) {
             result = 1;
             mismatchPosition = position + 1;
@@ -241,20 +544,47 @@ int main(void) {
         result = 2;
     }
 
+    if (result == 1) {
+        // Two full passes from fresh opens: does the difference stay put?
+        static Scan pass1, pass2;
+        char v0[12], v1[12];
+        int same;
+        if (eofChannel != 0) {
+            sprintf(line, "CMPHALT %s %s: EOF on %s after %lu bytes", argv[1], argv[2],
+                    eofChannel == FIRST_CHANNEL ? argv[1] : argv[2], position);
+            logLine();
+        }
+        scan(&pass1, path, buffer);
+        logScan(1, &pass1, path);
+        scan(&pass2, path, buffer);
+        same = memcmp(&pass1, &pass2, sizeof(pass1)) == 0;
+        if (same) {
+            strcpy(line, "pass2: the same as pass1");
+            logLine();
+        } else {
+            logScan(2, &pass2, path);
+        }
+        if (eofChannel != 0)
+            sprintf(report, "%s %s differ: EOF on %s after byte %lu", argv[1], argv[2],
+                    eofChannel == FIRST_CHANNEL ? argv[1] : argv[2], position);
+        else
+            sprintf(report, "%s %s differ: byte %lu", argv[1], argv[2], mismatchPosition);
+        reportLength = strlen(report);
+        sprintf(report + reportLength, "; %lu bytes in %u runs off %lu-%lu; passes %s; ref %s %s, %s %s",
+                pass1.ndiff, pass1.nruns, pass1.firstDiff, pass1.lastDiff,
+                same ? "agree" : "DIFFER", argv[1], verdict(&pass1, 0, v0), argv[2], verdict(&pass1, 1, v1));
+        reportReady = 1;
+    }
+
 done:
-    free(firstBuffer);
-    free(secondBuffer);
+    free(buffer[0]);
+    free(buffer[1]);
 
     if (result == 0) {
         puts("MATCH");
     } else if (result == 1) {
-        if (!reportReady && eofChannel != 0)
-            sprintf(report, "%s %s differ: EOF on %s after byte %lu", argv[1], argv[2],
-                    eofChannel == FIRST_CHANNEL ? argv[1] : argv[2], position);
-        else if (!reportReady)
-            sprintf(report, "%s %s differ: byte %lu", argv[1], argv[2], mismatchPosition);
         puts(report);
-        if (argc == 5) {
+        if (argc >= 5) {
             reportLength = strlen(report);
             report[reportLength++] = (char)0x9B;
             logOk = writeFile(FIRST_CHANNEL, argv[4], (unsigned char *)report, reportLength);
