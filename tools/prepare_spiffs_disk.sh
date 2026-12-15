@@ -16,11 +16,11 @@ if [[ ! -s "${hello_exe}" ]]; then
 	printf 'Missing DOS test executable: %s (build it with make -C spiffs .build/hello.exe).\n' "${hello_exe}" >&2
 	exit 1
 fi
-if [[ "${disk_name}" == d2 && ! -s "${corrupt_exe}" ]]; then
+if [[ "${disk_name}" == d1 && ! -s "${corrupt_exe}" ]]; then
 	printf 'Missing file corrupter: %s (build it with make -C spiffs .build/corrupt.EXE).\n' "${corrupt_exe}" >&2
 	exit 1
 fi
-if [[ "${disk_name}" == d2 && ! -s "${cmphalt_exe}" ]]; then
+if [[ "${disk_name}" == d1 && ! -s "${cmphalt_exe}" ]]; then
 	printf 'Missing DOS file comparator: %s (build it with make -C spiffs .build/cmphalt.EXE).\n' "${cmphalt_exe}" >&2
 	exit 1
 fi
@@ -61,21 +61,30 @@ case "${disk_name}" in
 		# binary: tools/cmphalt_pattern.py's pattern (the Makefile builds it).
 		put_file config.sys config.sys true
 		put_file .build/a a false
+		# x.bat's tools: on D1, which x.bat only reads (D2 is single density
+		# on the pool: its room is for A, B and D).
+		put_file "${cmphalt_exe}" cmphalt.exe false
+		put_file "${corrupt_exe}" corrupt.exe false
 		;;
 	d2)
+		# The tools are on D1 since 2026-12-14 (the 22 KB cmphalt left the
+		# pool's 92 KB D2 no room for D2:D): gone from images built before.
+		for old in cmphalt.exe corrupt.exe; do
+			while atr "${disk_image}" ls -1 | grep -Fxi -- "${old}" >/dev/null; do
+				atr "${disk_image}" rm "${old}"
+			done
+		done
 		if [[ "${XBAT_CORRUPT:-}" == 1 ]]; then
 			# The deliberate failure (spiffs/Makefile's XBAT_CORRUPT): the
 			# commented-out CORRUPT.EXE line switched on.
-			sed 's/^;\(D2:CORRUPT\.EXE \)/\1/' x.bat > "${stage_dir}/x.bat"
-			grep -q '^D2:CORRUPT\.EXE ' "${stage_dir}/x.bat" ||
-				{ printf 'XBAT_CORRUPT=1: no ;D2:CORRUPT.EXE line in x.bat\n' >&2; exit 1; }
+			sed 's/^;\(D1:CORRUPT\.EXE \)/\1/' x.bat > "${stage_dir}/x.bat"
+			grep -q '^D1:CORRUPT\.EXE ' "${stage_dir}/x.bat" ||
+				{ printf 'XBAT_CORRUPT=1: no ;D1:CORRUPT.EXE line in x.bat\n' >&2; exit 1; }
 			put_file "${stage_dir}/x.bat" x.bat true
 		else
 			put_file x.bat x.bat true
 		fi
 		put_file "${hello_exe}" hello.exe false
-		put_file "${cmphalt_exe}" cmphalt.exe false
-		put_file "${corrupt_exe}" corrupt.exe false
 		;;
 	llvm_d1)
 		put_file "${hello_exe}" autorun.sys false

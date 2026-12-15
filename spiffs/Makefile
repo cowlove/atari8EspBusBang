@@ -137,10 +137,10 @@ stress-megacart.car.gz: $(MEGACART_CART_BUILD) Makefile
 	gzip -n -c $< > $@.tmp
 	mv $@.tmp $@
 
-d1.atr.gz: $(HELLO_EXE_BUILD) x2.cmd x.cmd x256.cmd x192.cmd config.sys $(PATTERN_A) ../tools/prepare_spiffs_disk.sh
+d1.atr.gz: $(HELLO_EXE_BUILD) $(CMPHALT_EXE) $(CORRUPT_EXE) x2.cmd x.cmd x256.cmd x192.cmd config.sys $(PATTERN_A) ../tools/prepare_spiffs_disk.sh
 	../tools/prepare_spiffs_disk.sh d1
 
-d2.atr.gz: $(HELLO_EXE_BUILD) $(CMPHALT_EXE) $(CORRUPT_EXE) x.bat $(XBAT_CORRUPT_STAMP) ../tools/prepare_spiffs_disk.sh
+d2.atr.gz: $(HELLO_EXE_BUILD) x.bat $(XBAT_CORRUPT_STAMP) ../tools/prepare_spiffs_disk.sh
 	XBAT_CORRUPT='$(XBAT_CORRUPT)' ../tools/prepare_spiffs_disk.sh d2
 
 llvm_d1.atr.gz: $(HELLO_EXE_BUILD) ../tools/prepare_spiffs_disk.sh

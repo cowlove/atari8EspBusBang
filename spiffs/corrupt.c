@@ -2,7 +2,7 @@
 //
 // Writes one byte into a file in place, for testing what x.bat's compare
 // (CMPHALT) and the failure path record: x.bat has a commented-out line,
-// e.g. "D2:CORRUPT.EXE D2:B 5000 85 $LOGFILE$", that damages a copy partway
+// e.g. "D1:CORRUPT.EXE D2:B 5000 85 $LOGFILE$", that damages a copy partway
 // through its chain (a CIO path: SDX's drive letters such as O: are its
 // command processor's, status 130 here). offset counts from 0, byte 0-255: decimal, or $hex / 0x hex
 // (not $ in a batch file: SDX expands $NAME$ there). The file is opened for update (SpartaDOS: mode
