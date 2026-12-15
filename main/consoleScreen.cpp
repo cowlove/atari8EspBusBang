@@ -78,6 +78,9 @@ DRAM_ATTR int pumpBackoff = 0;
 #if A8BB_SIDECAR
 DRAM_ATTR SidecarStream consoleStream;
 DRAM_ATTR uint32_t seenOpens = 0, seenCloses = 0;
+// Our own open() pending: its session carries the redraw already queued
+// (data written before the Open goes after it), so it needs no second one.
+DRAM_ATTR bool ownOpenPending = false;
 #endif
 
 // Text out. Drops what doesn't fit and marks the overflow.
@@ -302,12 +305,18 @@ IRAM_ATTR void streamHot()
     // one, and the whole screen in it.
     if (consoleStream.closes() != seenCloses) {
         seenCloses = consoleStream.closes();
-        if (!consoleStream.isOpen())
+        if (!consoleStream.isOpen()) {
             consoleStream.open();
+            ownOpenPending = true;
+            state->forceFull = true;
+        }
     }
     if (consoleStream.opens() != seenOpens) {
         seenOpens = consoleStream.opens();
-        state->forceFull = true;
+        if (ownOpenPending)
+            ownOpenPending = false;
+        else
+            state->forceFull = true;   // the Sidecar opened one
     }
     uint8_t input[64];
     while (uint32_t n = consoleStream.read(input, sizeof(input)))
@@ -356,6 +365,7 @@ CONSOLE_COLD void consoleScreenBegin()
             consoleStream.init(static_cast<uint8_t>(SidecarChannel::Console), rx, kRxBytes, tx, kTxBytes);
             sidecarHost.sidecar().attachStream(consoleStream);
             consoleStream.open();
+            ownOpenPending = true;   // forceFull is set: the first update redraws
             useStream = true;
             return;
         }
