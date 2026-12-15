@@ -1,10 +1,9 @@
 // csim: the Sidecar's network (sidecar/main/sidecarNet.h). No WiFi; the
 // web server is real, on a host port (csim_httpd.cpp, config.httpServerPort:
 // 8080 in csim, CSIM_HTTP_PORT=<n> to change it, 0 for none), serving the
-// Sidecar's pages (sidecar/main/sidecarWeb.cpp). No telnet server: a
-// session opened from the Sidecar's console (CSIM_SIDECAR_CMD="telnet
-// open") prints main's screen text here, so the Telnet stream runs end to
-// end.
+// Sidecar's pages (sidecar/main/sidecarWeb.cpp). No telnet server: the
+// Console stream's text shows as the Sidecar's ATARI: lines (LOG_SCREEN),
+// and "telnet send <line>" types at main.
 
 #include "sidecarNet.h"
 
@@ -51,14 +50,12 @@ void sidecarNetUp()
     printf("Sidecar net: no network in csim\n");
 }
 
-void sidecarNetPoll(SidecarStream &telnet)
+void sidecarNetPoll()
 {
     csimHttpdPoll();
-    uint8_t buf[128];
-    while (const uint32_t n = telnet.read(buf, sizeof(buf))) {
-        fwrite(buf, 1, n, stdout);
-    }
 }
+
+void sidecarNetConsoleOutput(const uint8_t *, size_t) {}
 
 bool sidecarNetConnected()
 {

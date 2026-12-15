@@ -136,7 +136,7 @@ static IRAM_ATTR __attribute__((noinline)) void core0LoopCacheTrapped() {
 #include "libsmb2.h"
 #include "libsmb2-raw.h"
 #include "hostSio.h"
-#include "telnetScreen.h"
+#include "consoleScreen.h"
 #include "diskFlash.h"
 #include "diskStitch.h"
 #include "procFsNodes.h"
@@ -2598,7 +2598,7 @@ struct DRAM_ATTR {
     }
 } simulatedKeyInput;
 
-void putKeys(const char *s, int len) { 
+IRAM_ATTR void putKeys(const char *s, int len) { 
     simulatedKeyInput.putKeys(s, len);
 }
 void putKey(char c) { 
@@ -4293,6 +4293,7 @@ void IFLASH_ATTR threadFunc(void *) {
     fakeSioReport();
 #endif
     LOG("pbi_init_complete %d, halts %d, resume6502() timeouts %u\n", pbiROM[0x20], haltCount, resumeTimeouts);
+    consoleScreenReport();
     LOG("halts: held <20/<100/<300/<1000/>=1000 us %u/%u/%u/%u/%u; longest %u us (%u handling) at $%04x after core 0's %s %04x, %u s\n",
         (unsigned)haltLatTotal[0], (unsigned)haltLatTotal[1], (unsigned)haltLatTotal[2], (unsigned)haltLatTotal[3],
         (unsigned)haltLatTotal[4], (unsigned)haltLatMaxAll.us, (unsigned)haltLatMaxAll.handledUs,
@@ -5711,7 +5712,7 @@ void setup() {
     // Off while soak testing the struct logs' removal (809b496) on test
     // devices 5 and 6; structLogsInit() turns them on.
     structLogsInit();
-    telnetScreenBegin();   // the Sidecar's telnet client, over the link (no-op without it)
+    consoleScreenBegin();   // the console stream: the Sidecar's, else the standalone screen log
     screenshotStreamBegin();   // screenshots for the Sidecar (SidecarMainFlag::Screenshot)
     // WiFi's driver memory now, before the heap report, the ROM DRAM
     // reclaim guard and core 1, and before AUTO memory

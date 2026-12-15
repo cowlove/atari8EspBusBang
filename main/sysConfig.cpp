@@ -61,13 +61,13 @@ void SysConfig::applyBuildOverrides() {
     if (const char *port = getenv("CSIM_HTTP_PORT"))
         httpServerPort = atoi(port);
 #endif
-// Both off by default (log size):
 #if defined(SCREEN_TEXT_LOG) && SCREEN_TEXT_LOG
-    // -DSCREEN_TEXT_LOG=1: the screen's text as it changes (ATARI: lines).
+    // -DSCREEN_TEXT_LOG=1: the screen's text as it changes (ATARI: lines),
+    // whatever the configuration says (DEFAULT.cfg has them on).
     logScreen = true;
 #endif
 #if defined(SCREEN_DUMP_LOG) && SCREEN_DUMP_LOG
-    // -DSCREEN_DUMP_LOG=1: the periodic screen dump (SCREENY, every 90 s
+    // Off by default (log size): -DSCREEN_DUMP_LOG=1: the periodic screen dump (SCREENY, every 90 s
     // unless a configuration says otherwise); also the exit report's
     // graphics screenshot (main.cpp).
     if (serialScreenDumpSec <= 0)

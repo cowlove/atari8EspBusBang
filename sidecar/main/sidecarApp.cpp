@@ -37,6 +37,7 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include "atari_console_log.h"   // the ATARI: log (consolePoll())
 #include "sidecar_sha256.h"   // console "hash"
 #include "sidecarMainFiles.h"   // main's files: the console and the web pages
 #include "sidecar_file_server.h"   // our files, for main
@@ -575,12 +576,20 @@ void printMainOut()
     funlockfile(stdout);
 }
 
-// The telnet server's client, passed through to main (SidecarChannel::
-// Telnet): sidecarTelnet.cpp produces and consumes it, the service loop
-// pumps it over the link.
-constexpr uint32_t kTelnetRxBytes = 1024, kTelnetTxBytes = 1024;
-uint8_t telnetRx[kTelnetRxBytes], telnetTx[kTelnetTxBytes];
-SidecarStream telnetStream;
+// The Atari's console from main (SidecarChannel::Console, main/
+// consoleScreen.h; main opens it at its boot): the screen's new text,
+// read by the service loop (consolePoll()) into the ATARI: log
+// (LOG_SCREEN) and the telnet client; the client's keys (sidecarTelnet.cpp)
+// go back on it, pumped by the service loop.
+constexpr uint32_t kConsoleRxBytes = 4096, kConsoleTxBytes = 1024;
+uint8_t consoleRx[kConsoleRxBytes], consoleTx[kConsoleTxBytes];
+SidecarStream consoleStream;
+void consoleLogPrint(const char *line, void *)
+{
+    printf("%s\n", line);
+}
+AtariConsoleLog consoleLog(consoleLogPrint, nullptr);
+uint32_t consoleSeenOpens = 0;
 // Screenshots from main (SidecarChannel::Screenshot, SidecarMainFlag::Screenshot):
 // one session each, main pumping it back to back from its cold PBI handler;
 // collected here (screenshotPoll()) and kept whole once the session closes,
@@ -593,7 +602,7 @@ std::string shotBuilding, shotLatest;
 uint32_t shotSeq = 0, shotSeenOpens = 0, shotSeenCloses = 0;
 std::mutex shotMutex;   // shotLatest/shotSeq: the web server's task reads them
 SidecarFileServer sidecarFiles;   // our files for main (sidecar_file_server.h)
-int64_t telnetPumpAfter = 0;   // after a failed pump: try again from here
+int64_t consolePumpAfter = 0;   // after a failed pump: try again from here
 
 // Boot configurations (main/sysConfig.h: bootConfigFiles): this app owns
 // them, in its spiffs' config/, and serves the chosen one to main as the
@@ -3867,21 +3876,15 @@ void sidecarAppCommand(const char *line)
     } else if (strcmp(line, "net") == 0) {
         sidecarNetReport();
     } else if (strcmp(line, "telnet") == 0) {
-        printf("Sidecar telnet stream: %s, opens %u, closes %u, rx %u (dropped %u), tx %u, queued %u\n",
-               telnetStream.isOpen() ? "open" : "closed", (unsigned)telnetStream.opens(),
-               (unsigned)telnetStream.closes(), (unsigned)telnetStream.rxBytes(),
-               (unsigned)telnetStream.rxDropped(), (unsigned)telnetStream.txBytes(),
-               (unsigned)telnetStream.txQueued());
-    } else if (strcmp(line, "telnet open") == 0) {
-        // A telnet session from the console (no network needed): main's
-        // screen text comes back here.
-        telnetStream.open();
-    } else if (strcmp(line, "telnet close") == 0) {
-        telnetStream.close();
+        printf("Sidecar console stream: %s, opens %u, closes %u, rx %u (dropped %u), tx %u, queued %u\n",
+               consoleStream.isOpen() ? "open" : "closed", (unsigned)consoleStream.opens(),
+               (unsigned)consoleStream.closes(), (unsigned)consoleStream.rxBytes(),
+               (unsigned)consoleStream.rxDropped(), (unsigned)consoleStream.txBytes(),
+               (unsigned)consoleStream.txQueued());
     } else if (strncmp(line, "telnet send ", 12) == 0) {
         // Type a line at main (a newline at the end: the Atari's EOL).
         const std::string text = std::string(line + 12) + "\n";
-        const uint32_t n = telnetStream.write(reinterpret_cast<const uint8_t *>(text.data()), text.size());
+        const uint32_t n = consoleStream.write(reinterpret_cast<const uint8_t *>(text.data()), text.size());
         printf("Sidecar telnet: queued %u of %u bytes\n", (unsigned)n, (unsigned)text.size());
     } else if (strcmp(line, "link") == 0) {
         printf("Sidecar: link v2: served %u, preempted %u, version mismatches %u\n",
@@ -4042,9 +4045,9 @@ void sidecarAppBegin()
     sio.setBareRoots({ "/sd", "/spiffs" });
 #endif
     sio.setNetworkUp(sidecarNetUp);   // smb: mounts: WiFi with the profile's settings
-    telnetStream.init(static_cast<uint8_t>(SidecarChannel::Telnet), telnetRx, kTelnetRxBytes, telnetTx,
-                      kTelnetTxBytes);
-    service.attachStream(telnetStream);
+    consoleStream.init(static_cast<uint8_t>(SidecarChannel::Console), consoleRx, kConsoleRxBytes, consoleTx,
+                      kConsoleTxBytes);
+    service.attachStream(consoleStream);
     screenshotStream.init(static_cast<uint8_t>(SidecarChannel::Screenshot), shotRx, kShotRxBytes, shotTx,
                           kShotTxBytes);
     service.attachStream(screenshotStream);
@@ -4077,12 +4080,13 @@ void sidecarAppBegin()
     net.wifi = config.enableWifi;
     net.mdns = config.enableMdns;
     net.telnetPort = config.telnetServerPort;
+    net.telnetReadonly = config.telnetServerReadonly;
     net.httpPort = config.httpServerPort;
     net.connectDelaySec = config.wifiConnectDelay > 0 ? config.wifiConnectDelay : 0;
     net.ssid = config.wifiSSID;
     net.password = config.wifiPassword;
     net.hostname = config.wifiHostname;
-    sidecarNetConfigure(net, telnetStream);
+    sidecarNetConfigure(net, consoleStream);
 #ifdef SLOT_TUNE
     // -DSLOT_TUNE=0 (boot_sidecar.sh SIDECAR_DEFINES): slot tuning off from boot.
     i2slink_test_slot_tune(service.link(), SLOT_TUNE != 0);
@@ -4628,6 +4632,25 @@ static void runWebCommands()
     }
 }
 
+// The Console stream's text: the ATARI: log (LOG_SCREEN) and the telnet
+// client. A new session (main booted) starts the log's line afresh.
+void consolePoll()
+{
+    const uint32_t nowMs = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+    if (consoleStream.opens() != consoleSeenOpens) {
+        consoleSeenOpens = consoleStream.opens();
+        consoleLog.reset();
+    }
+    uint8_t buf[512];
+    while (const uint32_t n = consoleStream.read(buf, sizeof(buf))) {
+        if (config.logScreen)
+            consoleLog.feed(buf, n, nowMs);
+        sidecarNetConsoleOutput(buf, n);
+    }
+    if (config.logScreen)
+        consoleLog.poll(nowMs);
+}
+
 void screenshotPoll()
 {
     if (screenshotStream.opens() != shotSeenOpens) {
@@ -4717,11 +4740,12 @@ void sidecarAppPoll()
     }
     // The telnet stream: one frame per pass (main serves our commands in its
     // link poll); after a miss, wait before trying again.
-    if (telnetStream.pending() && esp_timer_get_time() >= telnetPumpAfter &&
-        !telnetStream.pump(service, 300000)) {
-        telnetPumpAfter = esp_timer_get_time() + 100000;
+    if (consoleStream.pending() && esp_timer_get_time() >= consolePumpAfter &&
+        !consoleStream.pump(service, 300000)) {
+        consolePumpAfter = esp_timer_get_time() + 100000;
     }
-    sidecarNetPoll(telnetStream);
+    consolePoll();
+    sidecarNetPoll();
     screenshotPoll();
     runServiceJob();   // the web pages' work for main's files (sidecarRunInServiceLoop())
 #ifndef CSIM

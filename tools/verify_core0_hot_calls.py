@@ -73,6 +73,7 @@ ROM_ALLOWED = {
     "memcpy",
     "memset",
     "memmove",
+    "memcmp",      # the console stream's screen compares (consoleScreen.cpp, screenScrape.cpp)
     "esp_rom_crc32_le",
     "_xtos_set_intlevel",
     "strlen",

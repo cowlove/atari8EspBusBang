@@ -81,7 +81,7 @@ struct BootConfig {
     bool enableMdns = false;
     int serialStatusSec = 6;
     int serialScreenDumpSec = 0;   // off by default: -DSCREEN_DUMP_LOG=1 (applyBuildOverrides())
-    bool logScreen = false;        // off by default: -DSCREEN_TEXT_LOG=1
+    bool logScreen = false;        // ATARI: lines (DEFAULT.cfg: on; -DSCREEN_TEXT_LOG=1 forces it)
     string wifiSSID = "ClemmyNet";
     string wifiPassword = "clementine is a cat";
     string wifiHostname = "busbang-$MAC";

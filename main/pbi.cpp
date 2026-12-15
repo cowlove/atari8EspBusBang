@@ -59,7 +59,7 @@
 #include "led.h"
 #include "util.h"
 #include "hotCacheTrap.h"
-#include "telnetScreen.h"
+#include "consoleScreen.h"
 #include "arduinoLite.h"
 #if A8BB_SIDECAR
 #include "sidecarHost.h"
@@ -535,14 +535,11 @@ void handleSerialIO(PbiIocb *pbiRequest) {
         LOG("copy in/out result=0x%02x, addr 0x%04x len %d\n", 
             pbiRequest->result, pbiRequest->copybuf, pbiRequest->copylen);     
     }
+    // The console stream's text (consoleScreen.h), kept since the last cold
+    // call when there's no Sidecar to send it to: ATARI: lines.
     if (config.logScreen) {
-        DRAM_ATTR static int lastScreenLogSample = -1;
-        if (elapsedSec != lastScreenLogSample) {
-            usbConsoleBeforePrint();
-            logNewAtariScreenLines();
-            lastScreenLogSample = elapsedSec;
-            fflush(stdout);
-        }
+        usbConsoleBeforePrint();
+        consoleScreenCold();
     }
 #ifdef FAKE_SIO
     fakeSioFlush();   // what fakeSioPoll() queued: printing is safe here
@@ -1048,7 +1045,6 @@ __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
         SCOPED_BLINK_LED(0,0,20);
         if (wifiInitialized || (config.wifiConnectDelay > 0 && elapsedSec > config.wifiConnectDelay))
             wifiRun();
-        telnetScreenRun();   // the Sidecar's telnet client (a no-op without the link)
         if (screenshotRequested) {   // the Sidecar's SetFlags Screenshot
             screenshotRequested = 0;
             screenshotToSidecar();
@@ -1087,7 +1083,7 @@ __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
 DRAM_ATTR int enableBusInTicks = 0;
 // IRQs finished hot (2026-12-13): the periodic PBI interrupt (INTERRUPT_HZ)
 // goes cold only when its cold work is waiting: a safe reboot, a screenshot,
-// a telnet client (telnetScreenRun()), main's own WiFi. Otherwise it is
+// main's own WiFi. Otherwise it is
 // cleared and completed hot, without the detach-safe reissue: a detach
 // shows ANTIC the Atari's own RAM, where what main wrote itself (disk
 // sectors) and serves alone (cartridges, its banks) isn't: glitches 5 times
@@ -1096,7 +1092,7 @@ static IRAM_ATTR bool irqNeedsCold() {
 #if CONFIG_A8BB_WIFI
     if (config.enableWifi) return true;
 #endif
-    return rebootRequested || screenshotRequested || telnetScreenWantsCold();
+    return rebootRequested || screenshotRequested;
 }
 PbiIocb *lastPbiReq;
 DRAM_ATTR int requestLeaveHalted = 0;
@@ -1156,6 +1152,11 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
     // detaches it; the 6502 is in the stack-resident wait loop, so the
     // sample sees board and native cycles both.
     PROFILE_BUS();
+    // The console stream (consoleScreen.h): the screen's new text, the
+    // telnet client's keys. Hot, either way the IRQ goes: the 6502 waits in
+    // the driver, and the live map is still in.
+    if (pbiRequest->cmd == 8)
+        consoleScreenHot();
     if (pbiRequest->cmd == 8 && !irqNeedsCold()) {   // an IRQ with no cold work: done hot
         clearInterrupt();
         pbiInterruptCount++;

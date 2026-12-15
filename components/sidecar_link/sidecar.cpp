@@ -557,7 +557,9 @@ IRAM_ATTR uint8_t SidecarStream::handleCommand(const SidecarStreamBody &command,
     return static_cast<uint8_t>(SidecarStreamStatus::Ok);
 }
 
-bool SidecarStream::pump(SidecarPeer &peer, uint32_t timeoutUs)
+// IRAM: main pumps its Console stream from the PBI interrupt, hot
+// (main/consoleScreen.cpp).
+IRAM_ATTR bool SidecarStream::pump(SidecarPeer &peer, uint32_t timeoutUs)
 {
     const bool opening = requestOpen_.load();
     uint8_t flags = 0;

@@ -302,7 +302,11 @@ struct __attribute__((packed)) SidecarFileHashBody {
 // (SidecarStream, sidecar_stream.h). A generic pipe with minimal control:
 // what a channel's bytes mean is up to the two apps.
 enum class SidecarChannel : uint8_t {
-    Telnet = 1,   // the Sidecar's telnet server: client keys to main, main's screen text back
+    // The Atari's console (2026-12-15; was Telnet): main's new screen text to
+    // the Sidecar, always open (main/consoleScreen.h; the Sidecar logs it as
+    // ATARI: lines and passes it to its telnet client), the telnet client's
+    // keys back to main.
+    Console = 1,
     Screenshot = 2,   // main to the Sidecar: one screenshot a session (SidecarMainFlag::Screenshot)
 };
 static constexpr uint8_t kSidecarStreamChannels = 4;   // channel numbers 0..3

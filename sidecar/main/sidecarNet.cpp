@@ -127,7 +127,7 @@ void netTask(void *)
     xEventGroupWaitBits(netEvents, kConnectedBit, pdFALSE, pdFALSE, portMAX_DELAY);
     startWebServer();
     if (settings.telnetPort != 0 && telnetStream) {
-        sidecarTelnetStart(*telnetStream, settings.telnetPort);
+        sidecarTelnetStart(*telnetStream, settings.telnetPort, settings.telnetReadonly);
     }
     if (settings.mdns) {
         startMdns();
@@ -138,13 +138,13 @@ void netTask(void *)
 
 }  // namespace
 
-void sidecarNetConfigure(const SidecarNetSettings &s, SidecarStream &telnet)
+void sidecarNetConfigure(const SidecarNetSettings &s, SidecarStream &console)
 {
     if (configured)
         return;   // once per Sidecar boot: WiFi keeps running across main's reboots
     configured = true;
     settings = s;
-    telnetStream = &telnet;
+    telnetStream = &console;
     uint8_t mac[6] = {};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     char macString[13];
@@ -186,15 +186,11 @@ void sidecarNetUp()
     }
 }
 
-void sidecarNetPoll(SidecarStream &telnet)
+void sidecarNetPoll() {}
+
+void sidecarNetConsoleOutput(const uint8_t *data, size_t len)
 {
-    if (sidecarTelnetRunning())
-        return;   // its task drains the stream
-    uint8_t buf[128];
-    while (const uint32_t n = telnet.read(buf, sizeof(buf))) {
-        fwrite(buf, 1, n, stdout);
-    }
-    fflush(stdout);
+    sidecarTelnetOutput(data, len);
 }
 
 bool sidecarNetConnected()

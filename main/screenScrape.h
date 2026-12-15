@@ -11,7 +11,6 @@ enum class AtariScreenReadResult {
     AddressOutOfRange,
     NotMapped,
     InvalidCursor,
-    Unstable
 };
 
 struct AtariScreenSnapshot {
@@ -27,9 +26,7 @@ struct AtariScreenAlignment {
     bool confident;
 };
 
-AtariScreenReadResult readAtariScreen(AtariScreenSnapshot &snapshot);
 AtariScreenAlignment findAtariScreenAlignment(const AtariScreenSnapshot &previous,
                                                const AtariScreenSnapshot &current);
 bool atariScreenNeedsFullResync(const AtariScreenSnapshot &previous,
                                 const AtariScreenSnapshot &current);
-void logNewAtariScreenLines();

@@ -16,6 +16,12 @@ entries:
     # FAKE_SIO fakeSio.cpp compiles to nothing.
     fakeSio (noflash)
     fakeSio:fakesio_cold (default)
+    # The console stream (consoleScreen.h) runs hot, from the PBI
+    # interrupt: its code and constants in internal RAM, but for what only
+    # runs cold (CONSOLE_COLD: setup, the standalone log's printing).
+    consoleScreen (noflash)
+    consoleScreen:console_cold (default)
+    screenScrape (noflash)
     # LOGHOT()'s formatter (nanoprintf) runs hot: internal RAM. Unconditional
     # (a fragment sees only Kconfig, and A8BB_LOG_VIA_SIDECAR is a CMake
     # option): without it a8logFmt.cpp compiles to nothing.

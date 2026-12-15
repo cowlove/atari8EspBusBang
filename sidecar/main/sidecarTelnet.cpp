@@ -1,15 +1,20 @@
 // The Sidecar's telnet server: see sidecarTelnet.h. Moved here from main's
-// telnet.cpp; the screen half stayed on main (main/telnetScreen.cpp).
+// telnet.cpp; main makes the screen's text (main/consoleScreen.cpp) and
+// sends it on the Console stream, always open; the service loop reads it
+// (sidecarApp.cpp's consolePoll()) and hands it here.
 //
-// Threads: the RFC 2217 server's task runs the callbacks (stream producer:
-// open(), write(), close()); this file's task drains what main sent
-// (stream consumer: read()); the Sidecar's service task pumps the stream
-// over the link (sidecarApp.cpp).
+// Threads: the RFC 2217 server's task runs the callbacks (the client's
+// keys into the stream: its producer); the service task calls
+// sidecarTelnetOutput(). The backlog (what a new client sees first) is
+// shared between them under a mutex.
 
 #include "sidecarTelnet.h"
 
 #include "a8log.h"
+#include <cstring>
+#include <mutex>
 #include <stdio.h>
+#include <string>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "rfc2217_server.h"
@@ -19,26 +24,95 @@ namespace {
 
 rfc2217_server_t server;
 SidecarStream *stream = nullptr;
+bool readonly = false;
 volatile bool clientConnected = false;
 bool discardNextInputByte = false;   // the first byte after a connect isn't the client's typing (as main had it)
 uint32_t connects = 0, bytesIn = 0, bytesOut = 0;
+
+// The newest console text, for a client that connects: the screen's recent
+// lines without asking main to redraw (a redraw would show in the log too).
+constexpr size_t kBacklogBytes = 2048;
+char backlog[kBacklogBytes];
+size_t backlogHead = 0;   // free-running
+std::mutex backlogMutex;
+
+// The client's typed line, logged as TELNET: <line> at its end.
+constexpr size_t kInputLineMax = 96;
+char inputLine[kInputLineMax + 1];
+size_t inputLineLength = 0;
+bool inputSawCarriageReturn = false;
+
+void logInputBytes(const uint8_t *data, size_t len)
+{
+    for (size_t i = 0; i < len; ++i) {
+        const uint8_t ch = data[i];
+        if (ch == '\n' && inputSawCarriageReturn) {
+            inputSawCarriageReturn = false;
+            continue;
+        }
+        inputSawCarriageReturn = false;
+        if (ch == '\r' || ch == '\n' || ch == 0x9b) {
+            inputLine[inputLineLength] = '\0';
+            LOG("TELNET: %s\n", inputLine);
+            inputLineLength = 0;
+            inputSawCarriageReturn = ch == '\r';
+        } else if (ch == '\b' || ch == 0x7f) {
+            if (inputLineLength > 0)
+                --inputLineLength;
+        } else if (ch >= 0x20 && ch <= 0x7e) {
+            if (inputLineLength == kInputLineMax)
+                inputLineLength = 0;
+            inputLine[inputLineLength++] = static_cast<char>(ch);
+        }
+    }
+}
+
+// The stream's text as a terminal wants it: '\f' (a full redraw follows)
+// as a new line.
+void sendToClient(const char *data, size_t len)
+{
+    size_t start = 0;
+    for (size_t i = 0; i < len; ++i) {
+        if (data[i] != '\f')
+            continue;
+        if (i > start)
+            rfc2217_server_send_data(server, reinterpret_cast<const uint8_t *>(data) + start, i - start);
+        rfc2217_server_send_data(server, reinterpret_cast<const uint8_t *>("\r\n"), 2);
+        start = i + 1;
+    }
+    if (start < len)
+        rfc2217_server_send_data(server, reinterpret_cast<const uint8_t *>(data) + start, len - start);
+}
 
 void onConnected(void *)
 {
     if (clientConnected)
         return;
-    clientConnected = true;
     discardNextInputByte = true;
     ++connects;
+    inputLineLength = 0;
     LOG("Sidecar telnet: client connected\n");
-    stream->open();
+    const char *hello = readonly ? "\r\nCONNECTED! READ ONLY\r\n" : "\r\nCONNECTED! READ/WRITE\r\n";
+    std::lock_guard<std::mutex> lock(backlogMutex);
+    rfc2217_server_send_data(server, reinterpret_cast<const uint8_t *>(hello), strlen(hello));
+    // The backlog from its first whole line on.
+    const size_t have = backlogHead < kBacklogBytes ? backlogHead : kBacklogBytes;
+    std::string text;
+    text.reserve(have);
+    for (size_t i = backlogHead - have; i != backlogHead; ++i)
+        text += backlog[i % kBacklogBytes];
+    const size_t first = have == backlogHead ? 0 : text.find('\n');
+    if (first != std::string::npos) {
+        const size_t from = have == backlogHead ? 0 : first + 1;
+        sendToClient(text.data() + from, text.size() - from);
+    }
+    clientConnected = true;
 }
 
 void onDisconnected(void *)
 {
     clientConnected = false;
     LOG("Sidecar telnet: client disconnected\n");
-    stream->close();
 }
 
 void onData(void *, const uint8_t *data, size_t len)
@@ -51,6 +125,9 @@ void onData(void *, const uint8_t *data, size_t len)
         --len;
     }
     bytesIn += len;
+    logInputBytes(data, len);
+    if (readonly)
+        return;
     while (len > 0) {
         const uint32_t n = stream->write(data, len);   // full: wait for the service loop to send some
         data += n;
@@ -60,43 +137,26 @@ void onData(void *, const uint8_t *data, size_t len)
     }
 }
 
-// What main sends: to the client, or the console without one. And a
-// session main or the link closed while the client is still here (main
-// rebooted): open a new one, at most once a second.
-void telnetTask(void *)
+}  // namespace
+
+void sidecarTelnetOutput(const uint8_t *data, size_t len)
 {
-    uint32_t seenCloses = stream->closes();
-    TickType_t lastReopen = 0;
-    uint8_t buf[256];
-    for (;;) {
-        if (const uint32_t n = stream->read(buf, sizeof(buf))) {
-            bytesOut += n;
-            if (clientConnected) {
-                rfc2217_server_send_data(server, buf, n);
-            } else {
-                fwrite(buf, 1, n, stdout);
-                fflush(stdout);
-            }
-            continue;
-        }
-        if (stream->closes() != seenCloses) {
-            seenCloses = stream->closes();
-            if (clientConnected && !stream->isOpen() && xTaskGetTickCount() - lastReopen > pdMS_TO_TICKS(1000)) {
-                lastReopen = xTaskGetTickCount();
-                stream->open();
-            }
-        }
-        vTaskDelay(pdMS_TO_TICKS(10));
+    if (!stream)
+        return;
+    std::lock_guard<std::mutex> lock(backlogMutex);
+    for (size_t i = 0; i < len; ++i)
+        backlog[backlogHead++ % kBacklogBytes] = static_cast<char>(data[i]);
+    if (clientConnected) {
+        bytesOut += len;
+        sendToClient(reinterpret_cast<const char *>(data), len);
     }
 }
 
-}  // namespace
-
-void sidecarTelnetStart(SidecarStream &s, uint16_t port)
+void sidecarTelnetStart(SidecarStream &s, uint16_t port, bool readOnly)
 {
     if (stream)
         return;
-    stream = &s;
+    readonly = readOnly;
     rfc2217_server_config_t config = {
         .ctx = nullptr,
         .on_client_connected = onConnected,
@@ -114,8 +174,8 @@ void sidecarTelnetStart(SidecarStream &s, uint16_t port)
         LOG("Sidecar telnet: server failed to start\n");
         return;
     }
-    xTaskCreatePinnedToCore(telnetTask, "telnet", 3072, nullptr, tskIDLE_PRIORITY + 5, nullptr, 0);
-    LOG("Sidecar telnet: server on port %u\n", (unsigned)port);
+    stream = &s;
+    LOG("Sidecar telnet: server on port %u%s\n", (unsigned)port, readonly ? " (read only)" : "");
 }
 
 bool sidecarTelnetRunning()

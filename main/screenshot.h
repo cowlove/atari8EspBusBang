@@ -16,7 +16,7 @@ void dumpScreenshotTo(const char *tag, void (*sink)(const char *text, size_t len
 // screenshotRequested (core0Loop(), after the link poll), and the cold PBI
 // handler's next IRQ call sends one (screenshotToSidecar(): dumpScreenshot()'s
 // text, one session on the Screenshot stream channel). No-ops without the
-// Sidecar. screenshotStreamBegin(): at setup, beside telnetScreenBegin().
+// Sidecar. screenshotStreamBegin(): at setup, beside consoleScreenBegin().
 extern volatile int screenshotRequested;
 void screenshotStreamBegin();
 void screenshotToSidecar();
