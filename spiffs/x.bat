@@ -1,10 +1,10 @@
 ECHO ON
 TIME /T
 DATE /T
-ECHO X.BAT V1.2
+ECHO X.BAT V1.3
 MEM
 TYPE D1:CONFIG.SYS
-CAR:RAMDISK.SYS O: 8
+CAR:RAMDISK.SYS H: 8
 ECHO ENTER "J:":DOS >>X
 ECHO BASIC <<X
 ERASE D2:RUNTIME.COM
@@ -26,28 +26,34 @@ COPY D1:A D2:A
 COPY D2:A D2:B
 ; The failure path's test: one byte of D2:B damaged, so D2:A (and D2:D after
 ; it) differ from D1:A, and the D2 image the Sidecar saves holds it. A D2:
-; file: SDX's drive letters (O:) are the command processor's, not CIO
-; devices. Decimal: $ is SDX's variable marker in a batch file. The tools
+; file. Decimal: $ is SDX's variable marker in a batch file. The tools
 ; are on D1: (read only here); D2: keeps its room for A, B and D.
 ;D1:CORRUPT.EXE D2:B 5000 85 $LOGFILE$
 COPY D2:B D2:A
 DIR D2:
 ECHO BASIC <<X
 ECHO RAMDISK COPIES 
-COPY D2:A O:A
-COPY O:A O:B
-COPY O:B O:C
-COPY O:C D2:D
+; The RAMDISK is H: (D8:), not O:, so programs reach it: CIO knows
+; D1:-D9: only. cmphalt checks every copy in it.
+COPY D2:A D8:A
+COPY D8:A D8:B
+; The RAMDISK copy damaged instead (XBAT_CORRUPT=D8).
+;D1:CORRUPT.EXE D8:B 7000 85 $LOGFILE$
+COPY D8:B D8:C
+COPY D8:C D2:D
 ECHO BASIC <<X
-DIR O:
+DIR D8:
 D1:CMPHALT.EXE D1:A D2:A 1 $HALTFILE$ $LOGFILE$
+D1:CMPHALT.EXE D1:A D8:A 1 $HALTFILE$ $LOGFILE$
+D1:CMPHALT.EXE D1:A D8:B 1 $HALTFILE$ $LOGFILE$
+D1:CMPHALT.EXE D1:A D8:C 1 $HALTFILE$ $LOGFILE$
 D1:CMPHALT.EXE D1:A D2:D 1 $HALTFILE$ $LOGFILE$
 ECHO BASIC <<X
 ERASE D2:A
 ERASE D2:B
-ERASE O:A
-ERASE O:B
-ERASE O:C
+ERASE D8:A
+ERASE D8:B
+ERASE D8:C
 ECHO BASIC <<X
 SET SMBMOUNT=D4:
 ECHO SMB COPIES

@@ -74,12 +74,14 @@ case "${disk_name}" in
 				atr "${disk_image}" rm "${old}"
 			done
 		done
-		if [[ "${XBAT_CORRUPT:-}" == 1 ]]; then
+		if [[ -n "${XBAT_CORRUPT:-}" ]]; then
 			# The deliberate failure (spiffs/Makefile's XBAT_CORRUPT): the
-			# commented-out CORRUPT.EXE line switched on.
-			sed 's/^;\(D1:CORRUPT\.EXE \)/\1/' x.bat > "${stage_dir}/x.bat"
-			grep -q '^D1:CORRUPT\.EXE ' "${stage_dir}/x.bat" ||
-				{ printf 'XBAT_CORRUPT=1: no ;D1:CORRUPT.EXE line in x.bat\n' >&2; exit 1; }
+			# commented-out CORRUPT.EXE line for that drive switched on (1 or
+			# D2: D2:B; D8: the RAMDISK's D8:B).
+			cdrv=${XBAT_CORRUPT}; [[ $cdrv == 1 ]] && cdrv=D2
+			sed "s/^;\(D1:CORRUPT\.EXE ${cdrv}:\)/\1/" x.bat > "${stage_dir}/x.bat"
+			grep -q "^D1:CORRUPT\.EXE ${cdrv}:" "${stage_dir}/x.bat" ||
+				{ printf 'XBAT_CORRUPT=%s: no ;D1:CORRUPT.EXE %s: line in x.bat\n' "$XBAT_CORRUPT" "$cdrv" >&2; exit 1; }
 			put_file "${stage_dir}/x.bat" x.bat true
 		else
 			put_file x.bat x.bat true

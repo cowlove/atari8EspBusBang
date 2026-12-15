@@ -58,9 +58,9 @@ STRESS_CFLAGS ?=
 STRESS_CFLAGS_STAMP := $(BUILD_DIR)/stress.cflags
 $(shell mkdir -p $(BUILD_DIR); printf '%s\n' '$(STRESS_CFLAGS)' | cmp -s - $(STRESS_CFLAGS_STAMP) 2>/dev/null || printf '%s\n' '$(STRESS_CFLAGS)' > $(STRESS_CFLAGS_STAMP))
 
-# XBAT_CORRUPT=1 (the environment, e.g. in front of a boot.sh line, as
-# STRESS_CFLAGS): d2's x.bat with its CORRUPT.EXE line on, a deliberate
-# failure of the compare (tools/prepare_spiffs_disk.sh). Stamped the same
+# XBAT_CORRUPT=1 or D2, or D8 (the environment, e.g. in front of a boot.sh
+# line, as STRESS_CFLAGS): d2's x.bat with that drive's CORRUPT.EXE line on
+# (D2:B, or the RAMDISK's D8:B), a deliberate failure of the compare (tools/prepare_spiffs_disk.sh). Stamped the same
 # way, so switching it rebuilds d2.
 XBAT_CORRUPT ?=
 XBAT_CORRUPT_STAMP := $(BUILD_DIR)/xbat.corrupt
