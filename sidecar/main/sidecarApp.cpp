@@ -61,6 +61,7 @@ const mainFlasher::Image kMainFirmware[] = {
 #ifndef CSIM
 #include "freertos/semphr.h"   // sidecarRunInServiceLoop()
 #include "esp_task_wdt.h"     // the service loop's watchdog
+#include "esp_system.h"        // esp_system_abort(): the watchdog hook
 #endif
 
 // The service loop's watchdog (sidecarApp.h). Before it (2026-12-15) a
@@ -106,6 +107,19 @@ struct WatchdogOff {
 #endif
 };
 }  // namespace
+
+#ifndef CSIM
+// IDF's watchdog ISR, with only the other core's task late, sends that
+// core an abort interrupt and spins until it takes it: a service loop
+// hung with core 1's interrupts masked never does, and core 0 hung too
+// (WDT_TEST.cfg, .9, 2026-12-15). This hook runs first, on core 0: abort
+// from here; the panic handler stalls core 1 without its interrupts, and
+// the core dump has both cores. (It watches only the service task.)
+extern "C" IRAM_ATTR void esp_task_wdt_isr_user_handler(void)
+{
+    esp_system_abort("Sidecar service loop watchdog: no pass in 120 s");
+}
+#endif
 
 void sidecarWatchdogBegin(TaskHandle_t serviceTask)
 {
