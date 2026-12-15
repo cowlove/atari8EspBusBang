@@ -128,7 +128,7 @@ const vector<ProcFsFile> procFsNodes = {
         .write = [](const string &s) {
             printf("LOG: HALT written '%s'\n", s.c_str());
             exitReason = "Sidecar ProcFS HALT file written :" + s;
-            exitFlag = -5;
+            exitFlag = -8;
         },
     },
 #endif
