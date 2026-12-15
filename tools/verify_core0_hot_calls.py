@@ -78,6 +78,7 @@ ROM_ALLOWED = {
     "strlen",
     "__ashldi3",   # libgcc 64-bit shifts (nanoprintf's ll formatting)
     "__lshrdi3",
+    "__udivdi3",   # libgcc 64-bit division (the io: line's SIO mean, ioStatusLine())
 }
 # Instructions whose first register operand is read, not written: stores,
 # branches, calls, jumps and special-register writes.

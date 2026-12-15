@@ -159,6 +159,7 @@ cleanup_sidecar_boot() {
 	# gone) would make the exit trap replace the script's status with 1.
 	if [[ -n "${helper_pid}" ]]; then kill "${helper_pid}" 2>/dev/null || true; fi
 	if [[ -n "${power_pid}" ]]; then kill "${power_pid}" 2>/dev/null || true; fi
+	if [[ -n "${watch_pid:-}" ]]; then kill "${watch_pid}" 2>/dev/null || true; fi
 	rm -f -- "${sc_log}"
 }
 trap 'cleanup_sidecar_boot; boot_power_off_at_exit' EXIT   # boot.sh's: the Atari off
@@ -177,8 +178,8 @@ main_app_ere='main app [0-9a-f]+( is the staged app: current|; no app staged)'
 ./tools/power_on_when_up.sh "${sc_log}" 120 "${main_app_ere}" &
 power_pid=$!
 
-# The Sidecar's console never goes idle (its per-second stats), so -t's
-# run time bounds the wait as well as cat_until's idle timeout.
+# cat_until's idle timeout (CAT_TIMEOUT, 180 s) ends a run whose console
+# goes quiet; -t's run time (plus 600 s) bounds the whole wait.
 # After main's DONE, read on (-a/-w: the same reader, so nothing printed
 # meanwhile is lost) to the Sidecar sampler's last report: main stops the
 # sampler just before its exit report (SampleControl), and the Sidecar
@@ -201,6 +202,33 @@ if [[ -n "${BRINGUP:-}" ]]; then
 	[[ "${BRINGUP}" == erase ]] && bringup_cmd+=(--erase)
 	bringup_cmd+=("${SIDECAR_PORT}")
 fi
+# A second idle check, on the log's growth instead of bash's read timer
+# (2026-12-15): on .6 the Sidecar's console went silent for 5.5 hours and
+# cat_until's 180 s idle timeout never fired (cause unknown); the run
+# ended only at the overall limit, with no DONE. Silent CAT_TIMEOUT + 60 s:
+# a DONE -20 and the reader stopped (the port's cat killed: EOF ends the
+# pipeline).
+capture_watch() {
+	local last=-1 still=0 size
+	while sleep 10; do
+		size="$(stat -c %s "${sc_log}" 2>/dev/null)" || return 0
+		if [[ "${size}" != "${last}" ]]; then
+			last="${size}"
+			still=0
+			continue
+		fi
+		still=$((still + 10))
+		if ((still >= CAT_TIMEOUT + 60)); then
+			printf 'DONE %-10s -20 Capture timeout: the Sidecar'"'"'s console silent for %d s (the log watcher: the reader never timed out)\n' \
+				"$((SECONDS - capture_start))" "${still}"
+			pkill -f "^cat ${SIDECAR_PORT}\$" 2>/dev/null || true
+			return 0
+		fi
+	done
+}
+capture_start=${SECONDS}
+capture_watch &
+watch_pid=$!
 cat_status=0
 ( if ((${#bringup_cmd[@]})); then timeout 10 stty -F "${SIDECAR_PORT}" -echo raw && "${bringup_cmd[@]}" || exit; fi
 while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then timeout 10 stty -F "${SIDECAR_PORT}" -echo raw || exit; cat "${SIDECAR_PORT}" || exit; fi; done) \
@@ -210,6 +238,14 @@ while sleep .1; do if [[ -c "${SIDECAR_PORT}" ]]; then timeout 10 stty -F "${SID
 		-r '^Sidecar: main booted: ' -R "${main_boot_timeout}" \
 		"^(\[[0-9]{5}\] )?(DONE)|(Rebooting)|MAIN_UPDATE_FAILED|^BRINGUP_FAILED" \
 		"${SIDECAR_PORT}" || cat_status=$?
+kill "${watch_pid}" 2>/dev/null || true
+watch_pid=""
+# The overall limit (timeout's 124, as cat_until's idle timeout, which
+# prints its own DONE): a DONE line here, so the run counts as a failure.
+if ((cat_status == 124 && ${#overall[@]} && SECONDS - capture_start >= RUN_SEC + 600 - 5)); then
+	printf 'DONE %-10s -20 Capture timeout: the run'"'"'s overall limit (%d s) without a DONE\n' \
+		"$((SECONDS - capture_start))" "$((RUN_SEC + 600))"
+fi
 # main's run is over: the Atari off now, not after the core fetch (boot.sh).
 if [[ -n "${power_pid}" ]]; then kill "${power_pid}" 2>/dev/null || true; fi
 power_pid=""

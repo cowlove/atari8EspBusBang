@@ -5667,7 +5667,11 @@ void setup() {
         LOG("address pads (U pull-up, D pull-down, i input, o output, d drive, f function):%s\n", line);
     }
 #endif
-    LOG("die temperature: %s C (main's, at boot)\n", dieTempText().c);
+    {
+        extern DieTempText ioDieTemp;   // pbi.cpp: the io: line's, from here until its first cold refresh
+        ioDieTemp = dieTempText();
+        LOG("die temperature: %s C (main's, at boot)\n", ioDieTemp.c);
+    }
 #if (defined(TEST_CORE1_FAULT) || defined(TEST_CORE1_HANG)) && !defined(CSIM)
     testCore1Armed = esp_reset_reason() != ESP_RST_PANIC;
     LOG("TEST_CORE1_%s: core 1 %s after %d s%s\n",

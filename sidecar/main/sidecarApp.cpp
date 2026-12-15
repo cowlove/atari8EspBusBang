@@ -60,7 +60,72 @@ const mainFlasher::Image kMainFirmware[] = {
 #endif
 #ifndef CSIM
 #include "freertos/semphr.h"   // sidecarRunInServiceLoop()
+#include "esp_task_wdt.h"     // the service loop's watchdog
 #endif
+
+// The service loop's watchdog (sidecarApp.h). Before it (2026-12-15) a
+// hung service loop on .6 went unnoticed for 5.5 hours: no link service,
+// no batch, no link watchdog, no console. Long jobs inside one pass stay
+// well under the timeout (a whole core fetch ~20 s, the Sidecar's own OTA
+// write, SPIFFS garbage collection); the console's flash and sdformat
+// commands, which can take minutes, run with it off (WatchdogOff).
+namespace {
+#ifndef CSIM
+constexpr uint32_t kServiceWatchdogMs = 120000;
+bool serviceWatchdogOn = false;
+int64_t serviceWatchdogFedUs = 0;
+#endif
+void serviceWatchdogFeed()
+{
+#ifndef CSIM
+    if (!serviceWatchdogOn) return;
+    const int64_t now = esp_timer_get_time();
+    if (now - serviceWatchdogFedUs < 1000000) return;
+    serviceWatchdogFedUs = now;
+    esp_task_wdt_reset();
+#endif
+}
+// The watchdog off for one long console command, back on after it.
+struct WatchdogOff {
+#ifndef CSIM
+    bool was = serviceWatchdogOn;
+    WatchdogOff()
+    {
+        if (was) {
+            esp_task_wdt_delete(nullptr);
+            serviceWatchdogOn = false;
+        }
+    }
+    ~WatchdogOff()
+    {
+        if (was && esp_task_wdt_add(nullptr) == ESP_OK) {
+            serviceWatchdogOn = true;
+            serviceWatchdogFedUs = esp_timer_get_time();
+        }
+    }
+#endif
+};
+}  // namespace
+
+void sidecarWatchdogBegin(TaskHandle_t serviceTask)
+{
+#ifndef CSIM
+    // Started here, on core 0 (app_main()): the watchdog's interrupt goes
+    // to the core that starts it, and a hang on core 1 with interrupts
+    // masked there (a spinlock) would mask its own watchdog too.
+    const esp_task_wdt_config_t cfg = {
+        .timeout_ms = kServiceWatchdogMs,
+        .idle_core_mask = 0,   // the idle tasks unwatched: the service loop never yields
+        .trigger_panic = true,
+    };
+    esp_err_t err = esp_task_wdt_init(&cfg);
+    if (err == ESP_OK) err = esp_task_wdt_add(serviceTask);
+    serviceWatchdogOn = err == ESP_OK;
+    serviceWatchdogFedUs = esp_timer_get_time();
+    printf("Sidecar: service loop watchdog %s (%u s without a pass: a panic and a core)\n",
+           serviceWatchdogOn ? "on" : esp_err_to_name(err), (unsigned)(kServiceWatchdogMs / 1000));
+#endif
+}
 #ifndef CSIM
 #include "psa/crypto.h"   // SHA-256 of a fetched core dump
 #ifndef CSIM
@@ -238,10 +303,20 @@ void diskSnapshotTake(const char *why)
     diskSnapshotHeld = true;
     snprintf(diskSnapshotWhy, sizeof(diskSnapshotWhy), "%s", why);
     std::string taken;
+    // A line before each step, flushed (2026-12-15): at .6's failure with
+    // a gzipped ATR mounted (Castle Wolfenstein) the console went silent
+    // around main's failure exit (not one line of its report), for hours;
+    // if this copy is ever where the loop stops, these lines show it.
+    printf("DISK_SNAPSHOT taking (%s)\n", why);
+    fflush(stdout);
+    const int64_t t0 = esp_timer_get_time();
     for (int d = 0; d < Sio::kDrives; ++d) {
         DiskImage *disk = sio.disk(d);
         if (disk == nullptr || !disk->isAtrImage() || !disk->valid()) continue;
         const size_t imageBytes = disk->imageSize();
+        printf("DISK_SNAPSHOT D%d: %d sectors of %d bytes, %u bytes: copying\n", d + 1, disk->sectorCount(),
+               disk->sectorSize(), (unsigned)imageBytes);
+        fflush(stdout);
         DiskSnapshot &s = diskSnapshots[d];
         s.data = static_cast<uint8_t *>(heap_caps_calloc(1, 16 + imageBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (s.data == nullptr) {
@@ -269,7 +344,8 @@ void diskSnapshotTake(const char *why)
         s.size = at;
         taken += " D" + std::to_string(d + 1);
     }
-    printf("DISK_SNAPSHOT taken (%s):%s\n", why, taken.empty() ? " no ATR images mounted" : taken.c_str());
+    printf("DISK_SNAPSHOT taken (%s):%s, %d ms\n", why, taken.empty() ? " no ATR images mounted" : taken.c_str(),
+           static_cast<int>((esp_timer_get_time() - t0) / 1000));
 }
 
 void diskSnapshotWrite()
@@ -3733,6 +3809,7 @@ void sidecarAppCommand(const char *line)
         printf("Sidecar: diagnostic flags %02x staged for main's next boot report; reset main to "
                "apply them\n", nextBootFlags | 0x01);
     } else if (strncmp(line, "lockstress ", 11) == 0) {
+        [[maybe_unused]] WatchdogOff off;   // runs as long as it's asked to
         char mode[8] = {};
         int seconds = 30;
         if (sscanf(line + 11, "%7s %d", mode, &seconds) >= 1 &&
@@ -3868,9 +3945,23 @@ void sidecarAppCommand(const char *line)
         listCommand(line[2] ? line + 3 : "/sd");
     } else if (strncmp(line, "hash ", 5) == 0) {
         hashCommand(line + 5);
+    } else if (strcmp(line, "hang yes") == 0 || strcmp(line, "hang masked yes") == 0) {
+        // A test of the service watchdog (WDT_TEST.cfg): the service loop
+        // spins until it fires (120 s), with core 1's interrupts masked for
+        // "masked" (as a hang inside a spinlock would be).
+        const bool masked = strncmp(line, "hang masked", 11) == 0;
+        printf("Sidecar: hang%s: the service loop stops here; its watchdog should fire in %u s\n",
+               masked ? " masked" : "", (unsigned)(kServiceWatchdogMs / 1000));
+        fflush(stdout);
+        if (masked) portDISABLE_INTERRUPTS();
+        for (;;) {
+            asm volatile("nop");
+        }
     } else if (strcmp(line, "flash") == 0 || strncmp(line, "flash ", 6) == 0) {
+        [[maybe_unused]] WatchdogOff off;   // a whole-chip erase or a flash of main: minutes
         flashCommand(line + 5);
     } else if (strcmp(line, "sdformat yes") == 0) {
+        [[maybe_unused]] WatchdogOff off;   // a big card: a minute or more
         sdFormat();
     } else if (strcmp(line, "sdformat") == 0) {
         printf("Sidecar: sdformat erases the SD card (MBR, one FAT32 partition): type \"sdformat yes\"\n");
@@ -4205,6 +4296,7 @@ bool installSelf(const char *path, std::string *why)
         }
         in += n;
         ok = gzipped ? gunzip.push(buf.get(), n) : (writeErr = esp_ota_write(ota, buf.get(), n)) == ESP_OK;
+        serviceWatchdogFeed();   // a slow card or flash: still one pass
     }
     fclose(f);
     if (ok && gzipped && !gunzip.finish()) {
@@ -4558,6 +4650,7 @@ bool sidecarScreenshotLatest(std::string *text, uint32_t *seq)
 
 void sidecarAppPoll()
 {
+    serviceWatchdogFeed();
     // Other periodic Sidecar work goes here, alongside service(). SPIFFS
     // garbage-collects inline, inside a write (seconds, at worst): a long
     // stall the host's SIO wait has to cope with, which is a test worth
@@ -4580,6 +4673,7 @@ void sidecarAppPoll()
         lastMainCommandUs = esp_timer_get_time();   // main's link watchdog: any command main sends
     if (diskSnapshotPending) {   // main's failure DONE: the disks, before anything remounts them
         diskSnapshotPending = false;
+        printMainOut();   // main's report and DONE first: on the console whatever the copy does
         char why[64];
         snprintf(why, sizeof(why), "%s", diskSnapshotWhy);
         diskSnapshotTake(why);

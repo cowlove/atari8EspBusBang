@@ -46,9 +46,11 @@ extern "C" void app_main(void)
     // 4 KB this had (.3, 2026-11-22, a COPY on its SMB D4:). Its headroom
     // is in the Sidecar's startup line, and a warning if it gets low
     // (sidecarApp.cpp, serviceStackCheck()).
+    TaskHandle_t service = nullptr;
     xTaskCreatePinnedToCore(serviceTask, "sidecar", 12 * 1024 + 2 * I2SLINK_PAYLOAD_BYTES, nullptr,
                             tskIDLE_PRIORITY + 10,
-                            nullptr, 1);
+                            &service, 1);
+    sidecarWatchdogBegin(service);   // here: its interrupt on core 0
     // Ready: the link is up and the service task serves it. main boots now.
     printf("Sidecar: ready; main released from reset: it boots now\n");
     mainReset::release();

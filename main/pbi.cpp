@@ -2,6 +2,7 @@
 #include "csim.h"
 #endif
 #include "a8log.h"
+#include "a8log_host.h"   // a8logSidecarRoute(): the hot io: line
 #include "asmDefs.h"
 #define PBIROM_SYMBOLS_ONLY
 #include "pbirom.h"   // PBIROM_<label> addresses
@@ -440,6 +441,95 @@ void usbConsoleReport() {
 static inline void usbConsoleBeforePrint() {}
 #endif
 
+// The io: status line (every SERIAL_STATUS_SEC): cold from handleSerialIO()
+// (handlePbiRequestCold()), and on Sidecar builds hot too, from the periodic
+// PBI IRQ finished hot (handlePbiRequestHot(), ioStatusLineHot()): a quick
+// pick boot that never goes cold printed none at all (2026-12-15, .6). Hot,
+// it goes out by LOGHOT() (DRAM formats, IRAM nanoprintf, the link); the
+// die temperature is a peripheral, read cold only (ioDieTemp).
+DRAM_ATTR DieTempText ioDieTemp = {{'?', 0}};
+DRAM_ATTR static int ioDieTempSec = -999;
+DRAM_ATTR static int ioLastPrint = -999;   // the io: line's last, hot or cold
+DRAM_ATTR static int ioLastIoCount = 0;
+#if A8BB_SIDECAR
+DRAM_ATTR static i2slink_stats_t ioLastLink = {};
+#endif
+// One body, two copies: Hot prints by LOGHOT() (the IRAM copy,
+// ioStatusLineHot()), cold by LOG() (flash; the console when the Sidecar
+// route is off). if constexpr keeps LOG() out of the hot copy.
+#if A8BB_LOG_VIA_SIDECAR
+#define IOLINE(fmt, ...) do { if constexpr (Hot) LOGHOT(fmt, ##__VA_ARGS__); \
+                              else LOG(DRAM_STR(fmt), ##__VA_ARGS__); } while (0)
+#else
+#define IOLINE(fmt, ...) LOG(DRAM_STR(fmt), ##__VA_ARGS__)
+#endif
+template <bool Hot> static inline __attribute__((always_inline)) void ioStatusLineBody() {
+    ioLastPrint = elapsedSec;
+    IOLINE("%02d:%02d:%02d io: %8d (%3d) irq %d (%d hot) "
+        "halt %d evict %d/%d die %s C",
+        elapsedSec/3600, (elapsedSec/60)%60, elapsedSec%60, ioCount,  
+        ioCount - ioLastIoCount, 
+        pbiInterruptCount, pbiIrqHot, haltCount, extMem.evictCount, extMem.swapCount, ioDieTemp.c);
+#if A8BB_SIDECAR
+    // (A macro, not a lambda: a lambda's body could land in flash.)
+#define IOLINE_FAULTS(s) ((s).reads_torn + (s).reads_crc + (s).reads_no_lock + (s).reads_stalled)
+    // Sidecar link reads: NEW payloads and faulted reads, total (since
+    // the last line), with the faults broken down when there are new ones.
+    // TIMEOUT is not a fault: a healthy link with nothing new.
+    if (sidecarHost.sidecar().link()) {
+        i2slink_stats_t link;
+        i2slink_stats(sidecarHost.sidecar().link(), &link);
+        const uint32_t newFaults = IOLINE_FAULTS(link) - IOLINE_FAULTS(ioLastLink);
+        IOLINE(" sidecar new %u (%u) err %u (%u)",
+               (unsigned)link.reads_new, (unsigned)(link.reads_new - ioLastLink.reads_new),
+               (unsigned)IOLINE_FAULTS(link), (unsigned)newFaults);
+        IOLINE(" sio %u fail %u locks %u fb %u", (unsigned)sidecarHost.sioRequests(),
+               (unsigned)sidecarHost.sioFailures(), (unsigned)link.locks,
+               (unsigned)link.locks_fallback);
+        if (sidecarHost.sioRequests())
+            IOLINE(" rt %u/%u us",   // SIO round trip: mean/max
+                (unsigned)(sidecarHost.sioTicks() / sidecarHost.sioRequests() / 240U),
+                (unsigned)(sidecarHost.sioTicksMax() / 240U));
+        IOLINE(" poll %u/%u max %u us",   // bmon-loop polls: served/total, slowest
+            (unsigned)sidecarHost.pollsServed, (unsigned)sidecarHost.polls,
+            (unsigned)(sidecarHost.pollTicksMax / 240U));
+        // Where the polls' time goes: how many found a frame worth
+        // reading (a true hint(): a full read follows, up to a beam
+        // window's wait), and every poll by its duration.
+        IOLINE(" (%u read; us <4/4-15/16-63/64-255/256+ %u/%u/%u/%u/%u)",
+            (unsigned)sidecarHost.sidecar().hintReads(),
+            (unsigned)sidecarHost.pollUs[0], (unsigned)sidecarHost.pollUs[1],
+            (unsigned)sidecarHost.pollUs[2], (unsigned)sidecarHost.pollUs[3],
+            (unsigned)sidecarHost.pollUs[4]);
+        if (newFaults) {
+            IOLINE(" [torn %u crc %u nolock %u stalled %u]",
+                   (unsigned)(link.reads_torn - ioLastLink.reads_torn),
+                   (unsigned)(link.reads_crc - ioLastLink.reads_crc),
+                   (unsigned)(link.reads_no_lock - ioLastLink.reads_no_lock),
+                   (unsigned)(link.reads_stalled - ioLastLink.reads_stalled));
+        }
+        ioLastLink = link;
+    }
+#endif
+    IOLINE("\n");
+    ioLastIoCount = ioCount;
+}
+static void ioStatusLine() { ioStatusLineBody<false>(); }
+
+#if A8BB_LOG_VIA_SIDECAR
+// From handlePbiRequestHot()'s IRQ finished hot: the 6502 waits in the PBI
+// driver (no writes for core 0 to act on, as for the Sidecar's SIO calls),
+// so the link's round trips (~2.5 ms a frame, the line two or three frames)
+// lose nothing core 0 needs from bmon; the driver has NMIs masked meanwhile,
+// as during any disk I/O.
+static IRAM_ATTR __attribute__((noinline)) void ioStatusLineHot() {
+    // Only with the Sidecar route open: LOGHOT() goes nowhere else, and a
+    // line not sent mustn't hold off the cold one.
+    if (a8logSidecarRoute() && elapsedSec - ioLastPrint >= config.serialStatusSec)
+        ioStatusLineBody<true>();
+}
+#endif
+
 void handleSerialIO(PbiIocb *pbiRequest) { 
     if (0 && (pbiRequest->result & (RES_FLAG_NEED_COPYIN | RES_FLAG_COPYOUT)) != 0) { 
         LOG("copy in/out result=0x%02x, addr 0x%04x len %d\n", 
@@ -457,69 +547,20 @@ void handleSerialIO(PbiIocb *pbiRequest) {
 #ifdef FAKE_SIO
     fakeSioFlush();   // what fakeSioPoll() queued: printing is safe here
 #endif
+    // The io: line: ioStatusLine() (above), here at a cold call unless the
+    // hot IRQ printed it lately; the lines after it (halts:, bmon:) on their
+    // own timer, at cold calls only.
     DRAM_ATTR static int lastPrint = -999;
     if (elapsedSec - lastPrint >= config.serialStatusSec) {
         usbConsoleBeforePrint();
         handleSerialInput();
         lastPrint = elapsedSec;
-        DRAM_ATTR static int lastIoCount = 0;
-        // Main's die temperature (dieTemp.h: a peripheral, read only here,
-        // cold), refreshed every 10 s, on every io: line.
-        DRAM_ATTR static int lastDieTempSec = -999;
-        DRAM_ATTR static DieTempText dieTemp = {};
-        if (elapsedSec - lastDieTempSec >= 10) {
-            dieTemp = dieTempText();
-            lastDieTempSec = elapsedSec;
+        if (elapsedSec - ioDieTempSec >= 10) {   // a peripheral: cold only
+            ioDieTemp = dieTempText();
+            ioDieTempSec = elapsedSec;
         }
-        LOG(DRAM_STR("%02d:%02d:%02d io: %8d (%3d) irq %d (%d hot) "
-            "halt %d evict %d/%d die %s C"),
-            elapsedSec/3600, (elapsedSec/60)%60, elapsedSec%60, ioCount,  
-            ioCount - lastIoCount, 
-            pbiInterruptCount, pbiIrqHot, haltCount, extMem.evictCount, extMem.swapCount, dieTemp.c);
-#if A8BB_SIDECAR
-        // Sidecar link reads: NEW payloads and faulted reads, total (since
-        // the last line), with the faults broken down when there are new ones.
-        // TIMEOUT is not a fault: a healthy link with nothing new.
-        if (sidecarHost.sidecar().link()) {
-            DRAM_ATTR static i2slink_stats_t lastLink = {};
-            i2slink_stats_t link;
-            i2slink_stats(sidecarHost.sidecar().link(), &link);
-            auto faults = [](const i2slink_stats_t &s) {
-                return s.reads_torn + s.reads_crc + s.reads_no_lock + s.reads_stalled;
-            };
-            const uint32_t newFaults = faults(link) - faults(lastLink);
-            LOG(DRAM_STR(" sidecar new %u (%u) err %u (%u)"),
-                   (unsigned)link.reads_new, (unsigned)(link.reads_new - lastLink.reads_new),
-                   (unsigned)faults(link), (unsigned)newFaults);
-            LOG(DRAM_STR(" sio %u fail %u locks %u fb %u"), (unsigned)sidecarHost.sioRequests(),
-                   (unsigned)sidecarHost.sioFailures(), (unsigned)link.locks,
-                   (unsigned)link.locks_fallback);
-            if (sidecarHost.sioRequests())
-                LOG(DRAM_STR(" rt %u/%u us"),   // SIO round trip: mean/max
-                    (unsigned)(sidecarHost.sioTicks() / sidecarHost.sioRequests() / 240U),
-                    (unsigned)(sidecarHost.sioTicksMax() / 240U));
-            LOG(DRAM_STR(" poll %u/%u max %u us"),   // bmon-loop polls: served/total, slowest
-                (unsigned)sidecarHost.pollsServed, (unsigned)sidecarHost.polls,
-                (unsigned)(sidecarHost.pollTicksMax / 240U));
-            // Where the polls' time goes: how many found a frame worth
-            // reading (a true hint(): a full read follows, up to a beam
-            // window's wait), and every poll by its duration.
-            LOG(DRAM_STR(" (%u read; us <4/4-15/16-63/64-255/256+ %u/%u/%u/%u/%u)"),
-                (unsigned)sidecarHost.sidecar().hintReads(),
-                (unsigned)sidecarHost.pollUs[0], (unsigned)sidecarHost.pollUs[1],
-                (unsigned)sidecarHost.pollUs[2], (unsigned)sidecarHost.pollUs[3],
-                (unsigned)sidecarHost.pollUs[4]);
-            if (newFaults) {
-                LOG(DRAM_STR(" [torn %u crc %u nolock %u stalled %u]"),
-                       (unsigned)(link.reads_torn - lastLink.reads_torn),
-                       (unsigned)(link.reads_crc - lastLink.reads_crc),
-                       (unsigned)(link.reads_no_lock - lastLink.reads_no_lock),
-                       (unsigned)(link.reads_stalled - lastLink.reads_stalled));
-            }
-            lastLink = link;
-        }
-#endif
-        LOG(DRAM_STR("\n"));
+        if (elapsedSec - ioLastPrint >= config.serialStatusSec)
+            ioStatusLine();
         // Halt latency since the last line (main.cpp, haltLatNote()): halts
         // by how long the 6502 may have been held, and the longest.
         if (haltLatMax.us >= 100) {
@@ -570,7 +611,6 @@ void handleSerialIO(PbiIocb *pbiRequest) {
             LOG("DONE\n");
         }
         fflush(stdout);
-        lastIoCount = ioCount;
     }
     if (config.serialScreenDumpSec > 0 &&
         elapsedSec - lastScreenShot >= config.serialScreenDumpSec) {
@@ -1121,6 +1161,9 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
         pbiInterruptCount++;
         pbiIrqHot++;
         pbiRequest->result |= RES_FLAG_COMPLETE;
+#if A8BB_LOG_VIA_SIDECAR
+        ioStatusLineHot();   // the io: line, though nothing goes cold
+#endif
     } else if (!needSafeWait(pbiRequest)) {   // else it asks for a detach-safe reissue
         // Detach, run the cold part from flash, re-attach (the destructor),
         // all from here: the code on either side of the detach is IRAM.

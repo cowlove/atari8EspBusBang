@@ -18,6 +18,15 @@ void sidecarAppBegin();
 // Sidecar's other periodic work. Never blocks.
 void sidecarAppPoll();
 
+// The service loop's watchdog (2026-12-15): the task watchdog on the
+// service task, fed once a second from sidecarAppPoll(); 120 s without a
+// pass panics the Sidecar (its core in its coredump partition, a reboot,
+// main reset with it). Call from app_main() (core 0: the watchdog's
+// interrupt there) with the service task. csim: none.
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+void sidecarWatchdogBegin(TaskHandle_t serviceTask);
+
 // The Sidecar's link end (stats, csim's end-of-run report).
 i2slink_t *sidecarAppLink();
 // The response-time histogram (SidecarPeer::responseTimes()), printed: csim's end-of-run report.
