@@ -1,7 +1,7 @@
 ECHO ON
 TIME /T
 DATE /T
-ECHO X.BAT V1.3
+ECHO X.BAT V1.4
 MEM
 TYPE D1:CONFIG.SYS
 CAR:RAMDISK.SYS H: 8
@@ -23,12 +23,16 @@ DIR D1:
 ECHO BASIC <<X
 ECHO LOCAL COPIES
 COPY D1:A D2:A
+; Each D2 copy checked as it's made: the first D2:A is overwritten below
+; (kept: part of the old sequence, maybe of the trigger).
+D1:CMPHALT.EXE D1:A D2:A 1 $HALTFILE$ $LOGFILE$
 COPY D2:A D2:B
 ; The failure path's test: one byte of D2:B damaged, so D2:A (and D2:D after
 ; it) differ from D1:A, and the D2 image the Sidecar saves holds it. A D2:
 ; file. Decimal: $ is SDX's variable marker in a batch file. The tools
 ; are on D1: (read only here); D2: keeps its room for A, B and D.
 ;D1:CORRUPT.EXE D2:B 5000 85 $LOGFILE$
+D1:CMPHALT.EXE D1:A D2:B 1 $HALTFILE$ $LOGFILE$
 COPY D2:B D2:A
 DIR D2:
 ECHO BASIC <<X
