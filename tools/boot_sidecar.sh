@@ -246,6 +246,13 @@ if ((cat_status == 124 && ${#overall[@]} && SECONDS - capture_start >= RUN_SEC +
 	printf 'DONE %-10s -20 Capture timeout: the run'"'"'s overall limit (%d s) without a DONE\n' \
 		"$((SECONDS - capture_start))" "$((RUN_SEC + 600))"
 fi
+# The Sidecar's own crash (its panic's Backtrace:, then Rebooting, which ends
+# the reader: no DONE from anyone): a DONE line here, so the run counts as a
+# failure in the tallies. Its core is in its coredump partition (bundled below).
+if grep -aqE '^Backtrace:' "${sc_log}"; then
+	why="$(grep -aE -m1 '^(Guru Meditation Error|abort\(\) was called|Sidecar service loop watchdog)' "${sc_log}" | tr -d '\r' | cut -c1-120)"
+	printf 'DONE %-10s -18 Sidecar crashed: %s\n' "$((SECONDS - capture_start))" "${why:-a panic (Backtrace: on its console)}"
+fi
 # main's run is over: the Atari off now, not after the core fetch (boot.sh).
 if [[ -n "${power_pid}" ]]; then kill "${power_pid}" 2>/dev/null || true; fi
 power_pid=""
