@@ -69,8 +69,8 @@ $(shell printf '%s\n' '$(XBAT_CORRUPT)' | cmp -s - $(XBAT_CORRUPT_STAMP) 2>/dev/
 $(PATTERN_A) $(CMPHALT_REF) &: ../tools/cmphalt_pattern.py | $(BUILD_DIR)
 	python3 -I ../tools/cmphalt_pattern.py $(PATTERN_A) $(CMPHALT_REF)
 
-$(CMPHALT_EXE): Makefile cmphalt.c $(CMPHALT_REF) | $(BUILD_DIR)
-	$(LLVM_MOS_BIN)/mos-atari8-dos-clang -Oz -I$(BUILD_DIR) cmphalt.c -o $@
+$(CMPHALT_EXE): Makefile cmphalt.c cmphalt.ld $(CMPHALT_REF) | $(BUILD_DIR)
+	$(LLVM_MOS_BIN)/mos-atari8-dos-clang -Oz -I$(BUILD_DIR) -T cmphalt.ld cmphalt.c -o $@
 
 $(CORRUPT_EXE): Makefile corrupt.c | $(BUILD_DIR)
 	$(LLVM_MOS_BIN)/mos-atari8-dos-clang -Oz corrupt.c -o $@

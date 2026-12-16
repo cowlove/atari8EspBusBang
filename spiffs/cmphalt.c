@@ -6,7 +6,8 @@
 // still there (x.bat erases its copies only after the compares):
 //   - the failing read itself, before anything reads over it: how many of
 //     its bytes differ, first and last, the runs, how many of them each file
-//     has as zero, and each file's bytes against the pattern (D1:A's:
+//     has as zero and as FILL (never delivered: each read fills its buffer
+//     with FILL first), and each file's bytes against the pattern (D1:A's:
 //     tools/cmphalt_pattern.py, the byte at offset o is (o/2) >> 8*(o&1)),
 //     so the read that went wrong is named; and the buffers' addresses;
 //   - re-seek (POINT) both files to the chunk that differed and read it again
@@ -38,6 +39,13 @@
 #define LOG_CHANNEL 3
 // IOCB_POINT (37, _atarios.h): SpartaDOS takes the file position in aux3-5
 #define IO_BUFFER_SIZE 1024
+// The read buffers sit where they were in .1's failure (2026-12-15): $79E2
+// in the $4000-$7FFF bank window, $7DE4 across $8000 (cmphalt.ld: fixed,
+// whatever the program's size). Each read fills its buffer with FILL first,
+// so bytes a read never delivered show as FILL (the pattern has $A5 only at
+// even offsets, as a word's low byte).
+extern unsigned char cmphalt_buf0[IO_BUFFER_SIZE], cmphalt_buf1[IO_BUFFER_SIZE];
+#define FILL 0xA5
 #define BLOCK 256
 #define WINDOW 16
 #define MAX_RUNS 4
@@ -69,6 +77,7 @@ static unsigned char closeFile(unsigned char channel) {
 static unsigned char readBytes(unsigned char channel, unsigned char *buffer,
                                unsigned int capacity, unsigned int *bytesRead) {
     volatile iocb_t *iocb = &OS.iocb[channel];
+    memset(buffer, FILL, capacity);
     iocb->command = IOCB_GETCHR;
     iocb->buffer = buffer;
     iocb->buflen = capacity;
@@ -224,7 +233,7 @@ static void blockDone(Scan *s, unsigned char k, unsigned long block, unsigned in
     if (block >= REF_BLOCKS || refCrc[block] != crc) badBlock(s, k, block);
 }
 
-static void scan(Scan *s, char *path[2], unsigned char *buf[2]) {
+__attribute__((section(".text.hi"))) static void scan(Scan *s, char *path[2], unsigned char *buf[2]) {
     static const unsigned char channel[2] = {FIRST_CHANNEL, SECOND_CHANNEL};
     unsigned char open[2], k, r;
     unsigned long pos[2] = {0, 0};
@@ -367,7 +376,7 @@ static unsigned char patternByte(unsigned long off) {
 
 static void firstReadExtent(char *path[2], unsigned char *buf[2], unsigned long chunkStart,
                             unsigned int count) {
-    unsigned int i, ndiff = 0, nruns = 0, zero[2] = {0, 0}, unlike[2] = {0, 0};
+    unsigned int i, ndiff = 0, nruns = 0, zero[2] = {0, 0}, fill[2] = {0, 0}, unlike[2] = {0, 0};
     unsigned int first = 0, last = 0;
     unsigned int runStart[MAX_RUNS], runLen[MAX_RUNS];
     for (i = 0; i < count; ++i) {
@@ -379,6 +388,8 @@ static void firstReadExtent(char *path[2], unsigned char *buf[2], unsigned long 
         if (a == b) continue;
         if (a == 0) ++zero[0];
         if (b == 0) ++zero[1];
+        if (a == FILL) ++fill[0];
+        if (b == FILL) ++fill[1];
         if (ndiff == 0 || i - last >= RUN_GAP) {
             if (nruns < MAX_RUNS) { runStart[nruns] = i; runLen[nruns] = 0; }
             ++nruns;
@@ -397,8 +408,10 @@ static void firstReadExtent(char *path[2], unsigned char *buf[2], unsigned long 
             appendf(line, sizeof(line), " %lu+%lu", chunkStart + runStart[i], runLen[i], 0, 0);
         logLine();
     }
-    sprintf(line, "read: zero among them: %s %u, %s %u; unlike the pattern: %s %u, %s %u", path[0], zero[0],
-            path[1], zero[1], path[0], unlike[0], path[1], unlike[1]);
+    sprintf(line, "read: among them zero %s %u, %s %u; fill $%02X %s %u, %s %u", path[0], zero[0],
+            path[1], zero[1], FILL, path[0], fill[0], path[1], fill[1]);
+    logLine();
+    sprintf(line, "read: unlike the pattern: %s %u, %s %u", path[0], unlike[0], path[1], unlike[1]);
     logLine();
     sprintf(line, "read: buffers $%04X (%s), $%04X (%s); first differing at $%04X, $%04X",
             (unsigned int)buf[0], path[0], (unsigned int)buf[1], path[1], (unsigned int)(buf[0] + first),
@@ -492,14 +505,8 @@ int main(void) {
     if (argc == 6) logPath = argv[5];
     path[0] = argv[1];
     path[1] = argv[2];
-    buffer[0] = malloc(IO_BUFFER_SIZE);
-    buffer[1] = malloc(IO_BUFFER_SIZE);
-    if (buffer[0] == NULL || buffer[1] == NULL) {
-        puts("Cannot allocate I/O buffers");
-        free(buffer[0]);
-        free(buffer[1]);
-        return 2;
-    }
+    buffer[0] = cmphalt_buf0;
+    buffer[1] = cmphalt_buf1;
     crcInit();
     if ((status = openFile(FIRST_CHANNEL, argv[1], 4)) != 1) {
         sprintf(report, "Cannot open first file: %s (status %u)", argv[1], status);
@@ -631,8 +638,6 @@ int main(void) {
     }
 
 done:
-    free(buffer[0]);
-    free(buffer[1]);
 
     if (result == 0) {
         puts("MATCH");
