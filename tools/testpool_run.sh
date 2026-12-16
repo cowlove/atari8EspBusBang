@@ -45,6 +45,7 @@ DMAOFF="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DHALT_HOLD_DM
 # analyzers (LA_TRIGGER): 0 flips in 133k holds. .1 (800XL): 38 in 1,144.
 # So the sampler and both analyzers moved to .1 (capture loops in screens
 # la.1 / ascope.1); .3 stays on FLIP as the 600XL control, no analyzers.
+# 2026-12-16: the sampler's board is off .1 (removed by the user): no sampler now.
 FLIP="-DHALT_STRESS=1 -DHALT_HOLD_US=2000 -DHALT_HOLD_EVERY=256 -DEXIT_COREDUMP=0"   # no cores: these fail on purpose (2026-12-11)
 # 2026-12-11: the flipped holds weren't all mid-instruction: $C031/$C97A
 # follow a PHA (the hold at the next opcode fetch). What every flip had in

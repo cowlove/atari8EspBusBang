@@ -6,7 +6,7 @@ Last moved: 2026-11-30, evening: the new 130XE went to .5 and .5's 130XE to .7, 
 
 | Slot | Atari | Main board (version) | Main MAC (`PORT`) | Sidecar MAC (`SIDECAR_PORT`) | Plug (`TAS`) | Notes |
 |---|---|---|---|---|---|---|
-| .1 | 800XL | v1 | FC:01:2C:2D:56:6C | none | tasmota_9575F5 | |
+| .1 | 800XL | v1 | FC:01:2C:2D:56:6C | none | tasmota_9575F5 | the analog sampler (a classic ESP32, `tools/ascope_esp32/`, `ASCOPE`) was here 2026-12-11 to 2026-12-16; the user removed it 2026-12-16: no sampler on any slot now |
 | .2 | 800XL | v1 | E8:F6:0A:CE:2C:B4 | none | tasmota_71D51D | loses a parked 6502 to D5 unless the park is D5-proof (AGENTS.md) |
 | .3 | 600XL | v2 (carrier) | E8:F6:0A:D1:CC:B0 | 7C:4F:AD:BD:0B:FC | tasmota_955168 | its Sidecar samples the bus (REBOOT_TIMELINE) |
 | .4 | 600XL | v2 (carrier) | E8:F6:0A:CE:C0:74 | 98:C3:77:A1:92:14 | tasmota_955870 | |

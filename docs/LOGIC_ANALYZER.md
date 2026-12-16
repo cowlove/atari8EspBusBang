@@ -52,7 +52,7 @@ Channel name files are in `tools/la_names/`, derived from both netlists. The V2 
    - The halted 6502's address output losing A15 (1→0) late in halts of ~0.5-1+ ms, and correct again after the release. Two captures on .8, 2026-12-07; this led to `HALT_HOLD_US` and the halt-latency work.
    - RDY held low through an entire 7.86 ms capture, a hold the firmware's first latency bound missed.
 8. **The adapter is also a test fixture.** `-DBOARD_SELFTEST` (via `tools/board_selftest.sh`) uses it to judge a new main board's pins at the connector: a slow walk at 1 MHz for opens and shorts, and a fast walk at 100 MHz for edge timing and crosstalk.
-9. **An analog companion is ready but barely tried.** `tools/ascope_esp32/` (2026-12-07) is a classic ESP32 as an analog scope: ADC1 through I2S DMA at up to 2 MS/s, round-robin over up to 6 channels, triggered by the analyzers' chain (GPIO16). It has run once on a24's board, with a software trigger and nothing wired. The Pico 2 version (`tools/ascope/`: 3 channels, 500 kS/s) is set aside in its favour. Analog levels (A15's during a halt, RDY's edges, AUDIO) are what the digital capture can't show.
+9. **An analog companion is ready but barely tried** (its board, on .1 from 2026-12-11, was removed 2026-12-16: none on a24 now). `tools/ascope_esp32/` (2026-12-07) is a classic ESP32 as an analog scope: ADC1 through I2S DMA at up to 2 MS/s, round-robin over up to 6 channels, triggered by the analyzers' chain (GPIO16). It has run once on a24's board, with a software trigger and nothing wired. The Pico 2 version (`tools/ascope/`: 3 channels, 500 kS/s) is set aside in its favour. Analog levels (A15's during a halt, RDY's edges, AUDIO) are what the digital capture can't show.
 
 ## The next adapter: goals
 
