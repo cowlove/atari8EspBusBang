@@ -5,6 +5,7 @@
 # symbols) into <prefix>.crash.tgz.
 #
 # Usage: crash_bundle.sh [--sidecar] <port> [run prefix]
+#        crash_bundle.sh --net [run prefix]
 #   <port>        main's serial port; with --sidecar, the Sidecar's (boot.sh
 #                 -sc, where the console is the Sidecar's)
 #   [run prefix]  the stash artifact prefix, e.g.
@@ -28,6 +29,11 @@
 #                          its PSRAM copies of the mounted ATR images) into
 #                          its spiffs: pulled out of the same dump as
 #                          <prefix>.D<n>.atr.gz.
+# With --net (boot_net.sh, no USB: the Sidecar crashed, its files already
+# fetched over the web): <prefix>.sidecar.core.bin decoded against the
+# Sidecar's ELF (stash/elf's, if the core is from another build) into
+# <prefix>.sidecar.coredump_info, and the bundle written, whenever the
+# console shows "DONE ... -19" or the core is there.
 # With --sidecar, a dump of the Sidecar's spiffs (for either) is kept,
 # gzipped, as <prefix>.sidecar.spiffs.bin.gz (left out of the .crash.tgz).
 #
@@ -39,14 +45,23 @@
 set -u
 
 sidecar=false
+net=false
 if [[ "${1:-}" == --sidecar ]]; then
 	sidecar=true
 	shift
+elif [[ "${1:-}" == --net ]]; then
+	net=true
+	shift
 fi
-port="${1:-}"
-prefix="${2:-}"
-if [[ -z "$port" ]]; then
-	printf 'Usage: %s [--sidecar] <port> [run prefix]\n' "$0" >&2
+if $net; then
+	port=""
+	prefix="${1:-}"
+else
+	port="${1:-}"
+	prefix="${2:-}"
+fi
+if [[ -z "$port" ]] && ! $net; then
+	printf 'Usage: %s [--sidecar] <port> [run prefix] | --net [run prefix]\n' "$0" >&2
 	exit 1
 fi
 if [[ -z "$prefix" ]]; then
@@ -59,26 +74,34 @@ if [[ -z "$prefix" ]]; then
 	fi
 fi
 console="$prefix.output"
-if [[ ! -f "$console" ]]; then
+if [[ ! -f "$console" ]] && ! $net; then
 	printf 'crash_bundle: no console output at %s\n' "$console" >&2
 	exit 1
 fi
 backtrace=false
 corefile=""
-grep -aq '^Backtrace:' "$console" && backtrace=true
 snapshots=""
+netcrash=false
+if $net; then
+	{ [[ -f "$prefix.sidecar.core.bin" ]] || grep -aqE '^DONE [0-9.]+ +-19 ' "$console" 2>/dev/null; } && netcrash=true
+	$netcrash || exit 0
+elif grep -aq '^Backtrace:' "$console"; then
+	backtrace=true
+fi
 if $sidecar; then
 	corefile="$(grep -a '^COREFILE_AVAILABLE main ' "$console" | tail -1 | awk '{print $3}')"
 	# "D1 /spiffs/crash/D1.atr" per line: the last write of each drive
 	snapshots="$(grep -aoE '^DISK_SNAPSHOT D[0-9] /[^ ]+' "$console" | awk '{print $2, $3}' | sort -u -k1,1)"
 fi
-if ! $backtrace && [[ -z "$corefile" && -z "$snapshots" ]]; then
+if ! $backtrace && ! $netcrash && [[ -z "$corefile" && -z "$snapshots" ]]; then
 	exit 0
 fi
 
 # Make sure no serial capture still holds the port.
-pkill -f "^cat ${port}$" 2>/dev/null
-sleep 0.5
+if [[ -n "$port" ]]; then
+	pkill -f "^cat ${port}$" 2>/dev/null
+	sleep 0.5
+fi
 
 status=0
 # A board's own core dump partition: read it and decode it.
@@ -106,9 +129,11 @@ read_partition_core() {
 # run's boot finds it, after a rebuild). Then the matching ELF comes from
 # stash/elf (tools/elf_archive.sh, every main build), and is bundled.
 decode_core() {
-	local project="$1" core="$2" info="$3" elf core_sha elf_sha old
+	local project="$1" core="$2" info="$3" elf core_sha elf_sha old kept
 	elf="$project/build/$( [[ "$project" == . ]] && echo atari8EspBusBang || echo sidecar ).elf"
-	if [[ "$project" == . && -f "$elf" ]] && core_sha="$(python3 -I ./tools/core_app_sha.py "$core")"; then
+	# Both apps' ELFs are archived by SHA (elf_archive.sh): the Sidecar's
+	# since 2026-12-15 (boot_net.sh).
+	if [[ -f "$elf" ]] && core_sha="$(python3 -I ./tools/core_app_sha.py "$core")"; then
 		elf_sha="$(sha256sum "$elf" | cut -d' ' -f1)"
 		if [[ "$elf_sha" != "$core_sha"* ]]; then
 			old="$(ls -1t stash/elf/"$core_sha"*.elf.gz 2>/dev/null | head -1)"
@@ -117,9 +142,11 @@ decode_core() {
 					"$core_sha" "$elf" "$elf_sha" "$core_sha" | tee "$info" >&2
 				return
 			fi
+			local kept="$prefix.elf.gz"
+			[[ "$project" == . ]] || kept="$prefix.$project.elf.gz"
 			printf 'CORE_ELF_MISMATCH: the core is from app %s, %s is %.9s: decoding against %s (bundled as %s)\n' \
-				"$core_sha" "$elf" "$elf_sha" "$old" "$prefix.elf.gz" | tee "$info" >&2
-			cp -f -- "$old" "$prefix.elf.gz"
+				"$core_sha" "$elf" "$elf_sha" "$old" "$kept" | tee "$info" >&2
+			cp -f -- "$old" "$kept"
 			gunzip -c -- "$old" > "$prefix.elf.tmp"
 			python -m esp_coredump --chip esp32s3 info_corefile --core "$core" --core-format auto \
 				"$prefix.elf.tmp" >> "$info" 2>&1 ||
@@ -138,6 +165,14 @@ decode_core() {
 	fi
 }
 
+if $netcrash; then
+	if [[ -f "$prefix.sidecar.core.bin" ]]; then
+		printf '\ncrash_bundle: the Sidecar crashed (-net); decoding its core %s\n' "$prefix.sidecar.core.bin"
+		decode_core sidecar "$prefix.sidecar.core.bin" "$prefix.sidecar.coredump_info"
+	else
+		printf '\ncrash_bundle: the Sidecar crashed (-net), no core fetched: bundling the rest\n'
+	fi
+fi
 if $backtrace; then
 	if $sidecar; then
 		printf '\ncrash_bundle: "Backtrace:" in %s: the Sidecar crashed; collecting its core dump\n' "$console"

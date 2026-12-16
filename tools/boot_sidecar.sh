@@ -135,6 +135,7 @@ if [[ -f sidecar/build/CMakeCache.txt ]]; then
 	done
 fi
 idf_build -C sidecar "${SIDECAR_ARGS[@]}" --ccache build
+./tools/elf_archive.sh sidecar/build/sidecar.elf   # for a Sidecar core from this build, later (crash_bundle.sh)
 esptool_flash_build sidecar/build flash_args "${SIDECAR_PORT}"
 
 # 3. Its spiffs, with main's images staged in main/.

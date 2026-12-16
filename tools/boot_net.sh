@@ -28,7 +28,23 @@
 # the capture as <prefix>.core.gz), 7 if main went silent on the link, 8
 # if main sent no boot report within MAIN_BOOT_TIMEOUT s (default 120) of
 # the update, the reset or the Sidecar's restart (its EN reset not
-# reaching main, or main stuck before its link), 2 on bad use; else 0.
+# reaching main, or main stuck before its link), 10 if the Sidecar itself
+# crashed (below), 2 on bad use; else 0.
+#
+# The Sidecar's own crash: its panic's Backtrace never reaches a network
+# console, so the Sidecar says at every start why it started
+# (sidecar/main/resetInfo.h: "SIDECAR_RESET reason=PANIC crash=1 core=..."),
+# and GET /debug/reset says it again. A crash (crash=1, not yet acked) seen
+# at this run's start (a crash since the last run) or in its console (a
+# restart in the middle of it) ends the run: the Sidecar's core (GET
+# /debug/coredump, unless none or stale) as <prefix>.sidecar.core.bin, the
+# console it had before the crash (GET /console/prev) as
+# <prefix>.sidecar.prev.log, "DONE <sec> -19 Sidecar crashed: <why>",
+# crash_bundle.sh --net, exit 10. Then POST /debug/reset/ack: the crash is
+# reported once (erase=1, the core erased, only when it was fetched whole:
+# else it stays, and reads as stale from the Sidecar's next start on). The
+# boot id is also kept in stash/sidecar_crash.reported: a failed ack doesn't
+# report it again either.
 #
 # Expects from boot.sh: NET_HOST, IDF_ARGS, RUN_SEC, CAT_TIMEOUT.
 # Not done here: main's own SPIFFS, bootloader and partition table, the
@@ -46,6 +62,71 @@ if ! ${net_up}; then
 	printf -- '-net: the Sidecar at %s does not answer (GET /files/status)\n' "${NET_URL}" >&2
 	exit 4
 fi
+# The Sidecar's own crash: collect what there is, report it once, exit 10.
+#   $1: when it was seen ("before this run", "during this run")
+sidecar_crash_reported_file=stash/sidecar_crash.reported
+sidecar_boot_id() {
+	curl -sS -f -m 10 -D - -o /dev/null "${NET_URL}/console/out?since=0" 2>/dev/null | tr -d '\r' | sed -n 's/^X-Console-Boot: *//Ip'
+}
+sidecar_crash_collect() {
+	local when="$1" line prefix="${RUN_CAPTURE_PREFIX:-}" core_ok=false why boot attempt
+	line="$(curl -sS -f -m 10 "${NET_URL}/debug/reset" 2>/dev/null | tr -d '\r' | head -1)"
+	[[ -n "${line}" ]] || line="$(grep -a '^SIDECAR_RESET ' "${net_log:-/dev/null}" 2>/dev/null | tail -1 | tr -d '\r')"
+	boot="$(sidecar_boot_id)"
+	printf -- '-net: the Sidecar crashed (%s): %s\n' "${when}" "${line}"
+	[[ -n "${prefix}" ]] || prefix="stash/$(date +%Y%m%d.%H%M%S).sidecar_crash"
+	mkdir -p "$(dirname "${prefix}")"
+	# The console up to the crash (kept across the reset in the Sidecar's DRAM).
+	if curl -sS -f -m 60 -o "${prefix}.sidecar.prev.log" "${NET_URL}/console/prev" 2>/dev/null; then
+		printf -- '-net: the Sidecar'"'"'s console before the crash: %s (%d bytes); its last lines:\n' \
+			"${prefix}.sidecar.prev.log" "$(wc -c < "${prefix}.sidecar.prev.log")"
+		tail -n 40 "${prefix}.sidecar.prev.log" | sed 's/^/SIDECAR_PREV| /'
+	else
+		rm -f -- "${prefix}.sidecar.prev.log"
+		printf -- '-net: no console kept from before the crash\n'
+	fi
+	# The core: only a fresh one (not none, bad or stale); a fetch is the
+	# whole partition, checked by its app SHA note (a core's, not garbage).
+	if [[ "${line}" =~ \ core=[0-9]+( |$) ]]; then
+		for attempt in 1 2 3; do
+			if curl -sS -f -m 120 -o "${prefix}.sidecar.core.bin" "${NET_URL}/debug/coredump" 2>/dev/null &&
+				python3 -I ./tools/core_app_sha.py "${prefix}.sidecar.core.bin" > /dev/null; then
+				core_ok=true
+				break
+			fi
+			printf -- '-net: fetching the Sidecar'"'"'s core failed (attempt %d)\n' "${attempt}" >&2
+			sleep 2
+		done
+		${core_ok} || { rm -f -- "${prefix}.sidecar.core.bin"; printf -- 'SIDECAR_CORE_FETCH_FAILED\n'; }
+	else
+		printf -- '-net: no fresh core to fetch (%s)\n' "$(grep -oE ' core=[^ ]+' <<< "${line}" | cut -c2-)"
+	fi
+	# Reported: acked on the Sidecar, and its boot id kept here.
+	[[ -n "${boot}" ]] && printf '%s\n' "${boot}" > "${sidecar_crash_reported_file}"
+	if ! curl -sS -f -m 30 -o /dev/null -X POST "${NET_URL}/debug/reset/ack?erase=$(${core_ok} && echo 1 || echo 0)" 2>/dev/null; then
+		printf -- '-net: the crash'"'"'s ack failed (reported once all the same: boot id %s)\n' "${boot:-unknown}" >&2
+	fi
+	why="$(sed -nE 's/.* panic="([^"]*)".*/\1/p' <<< "${line}" | cut -c1-120)"
+	[[ -n "${why}" ]] || why="$(sed -nE 's/.*reason=([^ ]+).*/reset reason \1/p' <<< "${line}")"
+	printf 'DONE %-10s -19 Sidecar crashed (%s): %s\n' "${SECONDS}" "${when}" "${why:-unknown}"
+	./tools/crash_bundle.sh --net "${prefix}" || true
+	exit 10
+}
+# A crash not yet reported: crash=1 and acked=0, and not this boot id (a
+# failed ack). An older Sidecar app (no /debug/reset) says nothing.
+sidecar_crash_pending() {
+	local line boot
+	line="$(curl -sS -f -m 10 "${NET_URL}/debug/reset" 2>/dev/null | tr -d '\r' | head -1)"
+	[[ "${line}" == SIDECAR_RESET\ * && "${line}" == *" crash=1 "* && "${line}" == *" acked=0"* ]] || return 1
+	boot="$(sidecar_boot_id)"
+	[[ -n "${boot}" && -f "${sidecar_crash_reported_file}" && "$(cat "${sidecar_crash_reported_file}")" == "${boot}" ]] && return 1
+	return 0
+}
+if sidecar_crash_pending; then
+	./tools/power_off.sh
+	sidecar_crash_collect "before this run"
+fi
+
 # Where the images go: its SD card when it has one (/sd/update: spares the
 # spiffs ~1.2 MB of writes a run, whose garbage collection slowed runs down
 # soak after soak), else its spiffs (a bench pair may have no card).
@@ -95,6 +176,7 @@ if [[ -f sidecar/build/CMakeCache.txt ]]; then
 	done
 fi
 idf_build -C sidecar "${SIDECAR_ARGS[@]}" --ccache build
+./tools/elf_archive.sh sidecar/build/sidecar.elf   # for a Sidecar core from this build, later
 
 # This build's app tokens (the first 4 bytes of the ELF SHA-256 in the app
 # description, offset 0xb0 of the image; little endian, as printed).
@@ -200,6 +282,8 @@ status=4
 main_boot_timeout="${MAIN_BOOT_TIMEOUT:-120}"
 boot_wait_from=${SECONDS}
 headers="${net_tmp}/h"
+console_boot=""   # the Sidecar's boot id (X-Console-Boot): a change is a restart
+sidecar_crashed=false
 while ((SECONDS < deadline)); do
 	if ((boot_wait_from >= 0 && SECONDS - boot_wait_from >= main_boot_timeout)); then
 		status=8
@@ -211,17 +295,25 @@ while ((SECONDS < deadline)); do
 	fi
 	next="$(tr -d '\r' < "${headers}" | sed -n 's/^X-Console-Next: *//Ip')"
 	[[ -n "${next}" ]] || { sleep 1; continue; }
-	if ((next < since)); then
+	boot_id="$(tr -d '\r' < "${headers}" | sed -n 's/^X-Console-Boot: *//Ip')"
+	if [[ -n "${boot_id}" && -n "${console_boot}" && "${boot_id}" != "${console_boot}" ]] || ((next < since)); then
+		console_boot="${boot_id}"
 		printf -- '-net: the Sidecar restarted; its console from the start\n'
 		since=0
 		boot_wait_from=${SECONDS}
 		continue
 	fi
+	[[ -n "${boot_id}" ]] && console_boot="${boot_id}"
 	since="${next}"
 	if [[ -s "${net_tmp}/chunk" ]]; then
 		cat "${net_tmp}/chunk"
 		cat "${net_tmp}/chunk" >> "${net_log}"
 		grep -aq '^Sidecar: main booted: ' "${net_tmp}/chunk" && boot_wait_from=-1
+		# The Sidecar restarted from a crash (an update's restart is reason=SW).
+		if grep -aqE '^SIDECAR_RESET .* crash=1 ' "${net_log}"; then
+			sidecar_crashed=true
+			break
+		fi
 	fi
 	if grep -aqE '^UPDATE_FAILED|MAIN_UPDATE_FAILED' "${net_log}"; then
 		status=3
@@ -252,6 +344,8 @@ done
 kill "${power_pid}" 2>/dev/null || true
 power_pid=""
 boot_power_off_now   # main's run is over: the Atari off now (boot.sh)
+
+${sidecar_crashed} && sidecar_crash_collect "during this run"
 
 if ((status == 3)); then
 	printf -- '-net: the update failed (above)\n' >&2

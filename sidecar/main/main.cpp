@@ -3,6 +3,7 @@
 
 #include "atariReset.h"
 #include "mainReset.h"
+#include "resetInfo.h"
 #include "sidecarApp.h"
 #include "../../main/sysConfig.h"
 #include "sidecarSampler.h"
@@ -22,6 +23,10 @@ static void serviceTask(void *)
 extern "C" void app_main(void)
 {
     sidecarConsoleTeeBegin();   // the web console's copy of everything printed, from here on
+    // Why this start, and the Sidecar's own stored core (resetInfo.h): for
+    // tools/boot_net.sh, which sees a crash only this way.
+    resetInfoBegin();
+    printf("%s\n", resetInfoLine().c_str());
 #ifdef BOOT_TOKEN
     // SIDECAR_DEFINES=-DBOOT_TOKEN=<n>: a new image of this app (testing its "update").
     printf("Sidecar: BOOT_TOKEN %d\n", (int)(BOOT_TOKEN));

@@ -56,6 +56,10 @@ void sidecarConsoleTeeBegin();
 // bytes after `since` already overwritten (skipped).
 size_t sidecarConsoleRead(uint64_t since, char *out, size_t max, uint64_t *next, uint64_t *lost);
 uint64_t sidecarConsoleTotal();
+// The previous boot's console, oldest first, kept across a reset that leaves
+// DRAM as it was (a panic's, a watchdog's, esp_restart()'s; not a power-on
+// or a brownout): its length, 0 if none (csim: always none).
+size_t sidecarConsolePrev(const char **data);
 // Queue one command line from the web; false (with why) if refused: too
 // long, the queue full, or a USB-only command (recv/send).
 bool sidecarConsoleQueue(const std::string &line, std::string *why);

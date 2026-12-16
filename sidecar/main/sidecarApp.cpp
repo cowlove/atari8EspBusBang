@@ -4856,8 +4856,31 @@ void sidecarAppPoll()
 // ---- The web console's output ring: a copy of everything printed. ----
 namespace {
 constexpr size_t kConsoleRingBytes = 64 * 1024;
+#ifndef CSIM
+// On the board the ring lives in .noinit DRAM: a panic's (or a watchdog's)
+// reset leaves it as it was, so the next boot keeps the previous boot's
+// console (sidecarConsolePrev(): GET /console/prev) for the crash's bundle.
+// valid = magic ^ total, written with every append: a header that doesn't
+// match (a power-on's random DRAM) means no previous console.
+struct ConsoleKeep {
+    uint32_t magic;
+    uint32_t valid;
+    uint64_t total;   // bytes ever written, this boot
+    char data[kConsoleRingBytes];
+};
+constexpr uint32_t kConsoleKeepMagic = 0x436f6e73;   // "Cons"
+__NOINIT_ATTR ConsoleKeep consoleKeep;
+char *consoleRing = nullptr;
+uint64_t &consoleTotal = consoleKeep.total;
+inline void consoleKeepSeal() { consoleKeep.valid = consoleKeep.magic ^ static_cast<uint32_t>(consoleKeep.total); }
+#else
 char *consoleRing = nullptr;
 uint64_t consoleTotal = 0;   // bytes ever written
+inline void consoleKeepSeal() {}
+#endif
+// The previous boot's console, oldest first (PSRAM; none in csim).
+char *consolePrev = nullptr;
+size_t consolePrevLen = 0;
 // The ring's lock: a spinlock, not a mutex. printf() can come from anywhere
 // (inside a critical section too), and a FreeRTOS mutex taken there breaks
 // the kernel's state; the critical section here is a short memcpy.
@@ -4885,6 +4908,7 @@ void consoleRingAppend(const char *buf, size_t n)
         done += k;
         consoleTotal += k;
     }
+    consoleKeepSeal();
 }
 
 #ifndef CSIM
@@ -4906,14 +4930,33 @@ int csimTeeClose(void *) { return 0; }
 
 void sidecarConsoleTeeBegin()
 {
-    // Internal RAM, not PSRAM: a copy into PSRAM faults if it ever runs with
-    // the cache off (a flash operation), and the Sidecar has room.
-    consoleRing = static_cast<char *>(heap_caps_malloc(kConsoleRingBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    if (!consoleRing) consoleRing = static_cast<char *>(malloc(kConsoleRingBytes));
 #ifndef CSIM
+    // Internal RAM (.noinit DRAM), not PSRAM: a copy into PSRAM faults if it
+    // ever runs with the cache off (a flash operation). The previous boot's
+    // ring first, if this reset kept it (not a power-on or a brownout): its
+    // bytes oldest first into PSRAM, then the ring starts again.
+    const esp_reset_reason_t reason = esp_reset_reason();
+    if (reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && consoleKeep.magic == kConsoleKeepMagic &&
+        consoleKeep.valid == (kConsoleKeepMagic ^ static_cast<uint32_t>(consoleKeep.total)) && consoleKeep.total > 0) {
+        const uint64_t total = consoleKeep.total;
+        const size_t len = total < kConsoleRingBytes ? static_cast<size_t>(total) : kConsoleRingBytes;
+        consolePrev = static_cast<char *>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (consolePrev) {
+            const size_t start = static_cast<size_t>((total - len) % kConsoleRingBytes);
+            const size_t first = std::min(len, kConsoleRingBytes - start);
+            memcpy(consolePrev, consoleKeep.data + start, first);
+            memcpy(consolePrev + first, consoleKeep.data, len - first);
+            consolePrevLen = len;
+        }
+    }
+    consoleKeep.magic = kConsoleKeepMagic;
+    consoleKeep.total = 0;
+    consoleKeepSeal();
+    consoleRing = consoleKeep.data;
     // picolibc: stdout is one global FILE * for every task.
     console_tee_install(consoleRingAppend);
 #else
+    if (!consoleRing) consoleRing = static_cast<char *>(malloc(kConsoleRingBytes));
     if (!csimRealStdout) {
         fflush(stdout);
         csimRealStdout = fdopen(dup(fileno(stdout)), "w");
@@ -4943,6 +4986,12 @@ size_t sidecarConsoleRead(uint64_t since, char *out, size_t max, uint64_t *next,
     }
     *next = since + n;
     return n;
+}
+
+size_t sidecarConsolePrev(const char **data)
+{
+    *data = consolePrev;
+    return consolePrevLen;
 }
 
 uint64_t sidecarConsoleTotal()

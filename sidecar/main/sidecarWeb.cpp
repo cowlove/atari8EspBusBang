@@ -50,6 +50,14 @@
 //                                 (decode: esp-coredump info_corefile -t raw
 //                                 -c <file> sidecar/build/sidecar.elf; not in
 //                                 csim)
+//   GET  /debug/reset             this start's SIDECAR_RESET line (resetInfo.h):
+//                                 why it started, its stored core, acked
+//   POST /debug/reset/ack[?erase=1]  this start's crash handled (acked=1);
+//                                 erase=1: the stored core erased too.
+//                                 Replies the line after (not in csim)
+//   GET  /console/prev            the previous boot's console, oldest first,
+//                                 kept across a panic's or a watchdog's reset
+//                                 (404 if none; not in csim)
 //   POST /files/rm?p=<spec>       delete it
 //   GET  /files/hash?p=<spec>     {"sha256": hex, "size": n}
 // A spec is a VFS path ("/sd/d1.atr") or "main:" + one of main's
@@ -81,7 +89,9 @@
 #include <unistd.h>
 
 #include "esp_timer.h"
+#include "esp_random.h"   // the console's boot id
 #ifndef CSIM
+#include "resetInfo.h"    // /debug/reset
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_partition.h"
@@ -1020,7 +1030,15 @@ esp_err_t consoleOutHandler(httpd_req_t *req)
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "X-Console-Next", nextStr.c_str());
     httpd_resp_set_hdr(req, "X-Console-Lost", lostStr.c_str());
-    httpd_resp_set_hdr(req, "Access-Control-Expose-Headers", "X-Console-Next, X-Console-Lost");
+    // This boot's id: a client that sees it change knows the Sidecar
+    // restarted (its offsets start again), even once the new console has
+    // grown past the old offset. Made at the first request (the RNG has
+    // its entropy by then: WiFi is up).
+    static uint32_t bootId = 0;
+    if (!bootId) bootId = esp_random() | 1;
+    const std::string bootStr = std::to_string(bootId);
+    httpd_resp_set_hdr(req, "X-Console-Boot", bootStr.c_str());
+    httpd_resp_set_hdr(req, "Access-Control-Expose-Headers", "X-Console-Next, X-Console-Lost, X-Console-Boot");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, buf.get(), static_cast<ssize_t>(n));
 }
@@ -1135,6 +1153,34 @@ esp_err_t debugCoredumpHandler(httpd_req_t *req)
     }
     return httpd_resp_send_chunk(req, nullptr, 0);
 }
+
+esp_err_t debugResetHandler(httpd_req_t *req)
+{
+    ++requests;
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, (resetInfoLine() + "\n").c_str());
+}
+
+esp_err_t debugResetAckHandler(httpd_req_t *req)
+{
+    ++requests;
+    const bool erase = queryParam(req, "erase") == "1";
+    if (!resetInfoAck(erase)) return fail(req, "500 Internal Server Error", "erasing the core failed");
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_sendstr(req, (resetInfoLine() + "\n").c_str());
+}
+
+esp_err_t consolePrevHandler(httpd_req_t *req)
+{
+    ++requests;
+    const char *data = nullptr;
+    const size_t n = sidecarConsolePrev(&data);
+    if (!n) return fail(req, "404 Not Found", "no previous console kept");
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, data, static_cast<ssize_t>(n));
+}
 #endif
 
 }  // namespace
@@ -1164,6 +1210,9 @@ void sidecarWebRegister(httpd_handle_t server)
 #ifndef CSIM
         {.uri = "/debug/abort", .method = HTTP_POST, .handler = debugAbortHandler, .user_ctx = nullptr},
         {.uri = "/debug/coredump", .method = HTTP_GET, .handler = debugCoredumpHandler, .user_ctx = nullptr},
+        {.uri = "/debug/reset", .method = HTTP_GET, .handler = debugResetHandler, .user_ctx = nullptr},
+        {.uri = "/debug/reset/ack", .method = HTTP_POST, .handler = debugResetAckHandler, .user_ctx = nullptr},
+        {.uri = "/console/prev", .method = HTTP_GET, .handler = consolePrevHandler, .user_ctx = nullptr},
 #endif
     };
     for (const httpd_uri_t &page : pages) {
