@@ -32,8 +32,8 @@
 # With --net (boot_net.sh, no USB: the Sidecar crashed, its files already
 # fetched over the web): <prefix>.sidecar.core.bin decoded against the
 # Sidecar's ELF (stash/elf's, if the core is from another build) into
-# <prefix>.sidecar.coredump_info, and the bundle written, whenever the
-# console shows "DONE ... -19" or the core is there.
+# <prefix>.sidecar.coredump_info, and the bundle written (with the core or
+# without: boot_net.sh calls it only for a crash).
 # With --sidecar, a dump of the Sidecar's spiffs (for either) is kept,
 # gzipped, as <prefix>.sidecar.spiffs.bin.gz (left out of the .crash.tgz).
 #
@@ -83,8 +83,7 @@ corefile=""
 snapshots=""
 netcrash=false
 if $net; then
-	{ [[ -f "$prefix.sidecar.core.bin" ]] || grep -aqE '^DONE [0-9.]+ +-19 ' "$console" 2>/dev/null; } && netcrash=true
-	$netcrash || exit 0
+	netcrash=true   # called only for one (boot_net.sh)
 elif grep -aq '^Backtrace:' "$console"; then
 	backtrace=true
 fi
