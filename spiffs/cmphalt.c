@@ -4,6 +4,11 @@
 // the second). On a difference, before writing report-file (x.bat's
 // D3:\HALT, which ends the run), it collects what it can while the state is
 // still there (x.bat erases its copies only after the compares):
+//   - the failing read itself, before anything reads over it: how many of
+//     its bytes differ, first and last, the runs, how many of them each file
+//     has as zero, and each file's bytes against the pattern (D1:A's:
+//     tools/cmphalt_pattern.py, the byte at offset o is (o/2) >> 8*(o&1)),
+//     so the read that went wrong is named; and the buffers' addresses;
 //   - re-seek (POINT) both files to the chunk that differed and read it again
 //     (SDX may answer from its own sector buffers: same bytes there don't
 //     prove the disk holds them);
@@ -353,6 +358,54 @@ static void logScan(int pass, Scan *s, char *path[2]) {
     }
 }
 
+// ---- the failing read: its whole extent, before the re-seek reads over it ----
+
+static unsigned char patternByte(unsigned long off) {
+    unsigned long word = off >> 1;
+    return (unsigned char)((off & 1) ? word >> 8 : word);
+}
+
+static void firstReadExtent(char *path[2], unsigned char *buf[2], unsigned long chunkStart,
+                            unsigned int count) {
+    unsigned int i, ndiff = 0, nruns = 0, zero[2] = {0, 0}, unlike[2] = {0, 0};
+    unsigned int first = 0, last = 0;
+    unsigned int runStart[MAX_RUNS], runLen[MAX_RUNS];
+    for (i = 0; i < count; ++i) {
+        unsigned char a = buf[0][i], b = buf[1][i], want = patternByte(chunkStart + i);
+        if (chunkStart + i < REF_LEN) {
+            if (a != want) ++unlike[0];
+            if (b != want) ++unlike[1];
+        }
+        if (a == b) continue;
+        if (a == 0) ++zero[0];
+        if (b == 0) ++zero[1];
+        if (ndiff == 0 || i - last >= RUN_GAP) {
+            if (nruns < MAX_RUNS) { runStart[nruns] = i; runLen[nruns] = 0; }
+            ++nruns;
+        }
+        if (nruns <= MAX_RUNS) runLen[nruns - 1] = i - runStart[nruns - 1] + 1;
+        if (ndiff == 0) first = i;
+        last = i;
+        ++ndiff;
+    }
+    sprintf(line, "read @%lu+%u: %u bytes differ in %u runs, off %lu-%lu", chunkStart, count, ndiff, nruns,
+            chunkStart + first, chunkStart + last);
+    logLine();
+    if (nruns) {
+        strcpy(line, "read runs (off+span):");
+        for (i = 0; i < nruns && i < MAX_RUNS; ++i)
+            appendf(line, sizeof(line), " %lu+%lu", chunkStart + runStart[i], runLen[i], 0, 0);
+        logLine();
+    }
+    sprintf(line, "read: zero among them: %s %u, %s %u; unlike the pattern: %s %u, %s %u", path[0], zero[0],
+            path[1], zero[1], path[0], unlike[0], path[1], unlike[1]);
+    logLine();
+    sprintf(line, "read: buffers $%04X (%s), $%04X (%s); first differing at $%04X, $%04X",
+            (unsigned int)buf[0], path[0], (unsigned int)buf[1], path[1], (unsigned int)(buf[0] + first),
+            (unsigned int)(buf[1] + first));
+    logLine();
+}
+
 // ---- re-seek: the chunk that differed, read again where it was ----
 
 static unsigned char savedWindow[2][WINDOW];
@@ -503,6 +556,7 @@ int main(void) {
                 sprintf(line, "CMPHALT %s %s: differ at off %lu, %02X/%02X", argv[1], argv[2],
                         position + i, buffer[0][i], buffer[1][i]);
                 logLine();
+                firstReadExtent(path, buffer, position, compareCount);
                 reseek(path, buffer, position, compareCount, i);
                 position += i;
                 break;

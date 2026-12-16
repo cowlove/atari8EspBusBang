@@ -1529,6 +1529,60 @@ struct HaltLong { uint32_t us, unseenUs, handledUs, sec; uint16_t haltAddr, phas
 DRAM_ATTR uint32_t haltLongCount = 0;
 DRAM_ATTR HaltLong haltLongLast = {};
 DRAM_ATTR static bool haltLongPending = false;
+// SWAP_HALT (2026-12-16): the halts likeliest to disturb the held 6502,
+// each logged live (the first kHaltNoteLogs a run, LOGHOT after the
+// resume: in order with the LOG: lines a failing program writes, e.g.
+// cmphalt's) and the last kHaltNoteRing kept for the exit report. Which:
+// a swap halt EVICT_LIGHT didn't light (no held address found, the held
+// address in the bank window, the decode unverified, the byte not main's)
+// or found doubtful after, and any halt held kHaltNoteUs or more. .1's
+// transient zeros in one read of D1:A (2026-12-15, under 1.36M swap halts
+// of ~1.9 ms, 15 of them unlit) couldn't be lined up with any halt.
+enum : uint8_t {
+    kHnLong = 0x01, kHnNoAddr = 0x02, kHnWindow = 0x04, kHnUnverified = 0x08, kHnUnlit = 0x10, kHnDoubtful = 0x20,
+};
+static constexpr uint32_t kHaltNoteUs = 3000;
+static constexpr uint32_t kHaltNoteLogs = 256;
+static constexpr int kHaltNoteRing = 32;
+struct HaltNote { uint32_t idx, sec, us; uint16_t haltAddr, held; uint8_t kind; };
+DRAM_ATTR static HaltNote haltNotes[kHaltNoteRing];
+DRAM_ATTR uint32_t haltNoteCount = 0;
+DRAM_ATTR static bool haltNotePending = false;
+// This halt's EVICT_LIGHT outcome (evictLightBegin()/evictLightEnd()), taken
+// by haltLatNote() after.
+DRAM_ATTR static uint8_t haltNoteKind = 0;
+DRAM_ATTR static uint16_t haltNoteHeld = 0;
+DRAM_ATTR static const char kHnS0[] = " long", kHnS1[] = " no-held-address", kHnS2[] = " in-bank-window",
+                            kHnS3[] = " unverified", kHnS4[] = " unlit", kHnS5[] = " doubtful";
+DRAM_ATTR static const char *const kHaltNoteNames[] = {kHnS0, kHnS1, kHnS2, kHnS3, kHnS4, kHnS5};
+// kind's names into out (DRAM: LOGHOT's %s), no library calls (hot).
+static IRAM_ATTR void haltNoteKindText(uint8_t kind, char *out, int size) {
+    int n = 0;
+    for (int b = 0; b < 6; b++) {
+        if (!(kind & (1u << b))) continue;
+        for (const char *c = kHaltNoteNames[b]; *c && n < size - 1; c++) out[n++] = *c;
+    }
+    out[n] = 0;
+}
+static IRAM_ATTR void haltNoteAdd(uint16_t haltAddr, uint32_t us) {
+    uint8_t kind = haltNoteKind;
+    haltNoteKind = 0;
+    if (us >= kHaltNoteUs) kind |= kHnLong;
+    if (!kind) return;
+    haltNotes[haltNoteCount % kHaltNoteRing] =
+        HaltNote{(uint32_t)haltCount, (uint32_t)elapsedSec, us, haltAddr, haltNoteHeld, kind};
+    haltNoteCount++;
+    if (haltNoteCount <= kHaltNoteLogs) haltNotePending = true;
+}
+static IRAM_ATTR __attribute__((noinline)) void haltNoteReport() {
+    haltNotePending = false;
+    const HaltNote &h = haltNotes[(haltNoteCount - 1) % kHaltNoteRing];
+    DRAM_ATTR static char kinds[96];
+    haltNoteKindText(h.kind, kinds, sizeof(kinds));
+    LOGHOT("SWAP_HALT: %u: halt %u at $%04x held %u us, held address $%04x:%s (%u s)\n", (unsigned)haltNoteCount,
+           (unsigned)h.idx, h.haltAddr, (unsigned)h.us, h.held, kinds, (unsigned)h.sec);
+}
+
 IRAM_ATTR void haltLatNote(uint16_t haltAddr, uint32_t haltIdx) {
     const uint32_t now = XTHAL_GET_CCOUNT();
     const uint32_t handled = (now - haltLatDrainAt) / 240U;   // the write's handling (mmuOnChange())
@@ -1550,6 +1604,7 @@ IRAM_ATTR void haltLatNote(uint16_t haltAddr, uint32_t haltIdx) {
         haltLatMax = HaltLatMax{us, handled, r->phaseAddr, haltAddr, r->phase, (uint32_t)elapsedSec};
     if (us > haltLatMaxAll.us)
         haltLatMaxAll = haltLatMax;
+    haltNoteAdd(haltAddr, us);
     if (us >= kHaltLongUs) {
         haltLongCount++;
         haltLongLast = HaltLong{us, unseen, handled, (uint32_t)elapsedSec, haltAddr, r->phaseAddr, r->phase, approx};
@@ -1762,18 +1817,21 @@ static IRAM_ATTR __attribute__((noinline)) uint16_t evictLightHeld() {
 // ahead (or always: EVICT_LIGHT_ALL).
 static IRAM_ATTR __attribute__((noinline)) void evictLightBegin() {
     evictLight.at = nullptr;
+    haltNoteKind = 0;
 #if !(defined(EVICT_LIGHT_ALL) && EVICT_LIGHT_ALL)
     if (!mmuSwapAhead()) return;
 #endif
     evictLightSwaps++;
     if (!evictLightOn) return;
     const uint16_t h = evictLightHeld();
+    haltNoteHeld = h;
     if (h == 0) {
+        haltNoteKind = kHnNoAddr;
         evictLightNoAddr++;
         for (int i = 0; i < 24; i++) evictLightMiss[i] = evictLightRing[i];
         return;
     }
-    if ((h & 0xc000) == 0x4000) { evictLightWindow++; return; }
+    if ((h & 0xc000) == 0x4000) { evictLightWindow++; haltNoteKind = kHnWindow; return; }
     // Verified before it's lit (a swap's halt has the time): the next
     // kEvictLightVerifyReads reads (~30 us; at most 100 us) watched, h among
     // them kEvictLightVerifyMin times or more (the held 6502 repeats it on
@@ -1788,6 +1846,7 @@ static IRAM_ATTR __attribute__((noinline)) void evictLightBegin() {
         for (unsigned i = v0; i != v1 && i - v0 < 256U; i++)
             if (r0ToAddr(bmonRdArray[i & bmonRdArraySzMask].r0 >> bmonR0Shift) == h) cnt++;
         if (cnt < kEvictLightVerifyMin) {
+            haltNoteKind = kHnUnverified;
             evictLightUnverified++;
             evictLightLastUnverified = h;
             return;
@@ -1799,6 +1858,7 @@ static IRAM_ATTR __attribute__((noinline)) void evictLightBegin() {
     const uint16_t c = blk->ctrl[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU];
     if (!((c & (uint16_t)bus.ctrlExtSel.mask) && (c & (uint16_t)bus.data.mask) && !(c & (uint16_t)bus.ctrlMpd.mask))) {
         evictLightUnlit++;
+        haltNoteKind = kHnUnlit;
         return;
     }
     volatile uint8_t *p = &blk->pages[(page & pageInL1BlockMask) | PAGESEL_RD | PAGESEL_CPU][h & pageOffsetMask];
@@ -1839,6 +1899,7 @@ static IRAM_ATTR __attribute__((noinline)) void evictLightEnd() {
     if (4 * cnt >= n) {
         evictLightConfirmed++;
     } else {
+        haltNoteKind |= kHnDoubtful;
         evictLightDoubtful++;
         evictLightLastDoubt = evictLight.addr;
         evictLightDoubtCnt = cnt;
@@ -2953,6 +3014,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
                 resume6502();
                 if (haltRunOnPending) haltRunOnReport();
                 if (haltLongPending) haltLongReport();
+                if (haltNotePending) haltNoteReport();
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
                 if (haltHoldRunOnPending) haltHoldRunOnReport();
 #endif
@@ -4323,6 +4385,15 @@ void IFLASH_ATTR threadFunc(void *) {
         LOG("\n");
     }
 #endif
+    LOG("SWAP_HALT: %u halts unlit, doubtful or held %u us or more (the first %u logged as they came)\n",
+        (unsigned)haltNoteCount, (unsigned)kHaltNoteUs, (unsigned)kHaltNoteLogs);
+    for (uint32_t i = haltNoteCount > kHaltNoteRing ? haltNoteCount - kHaltNoteRing : 0; i < haltNoteCount; i++) {
+        const HaltNote &h = haltNotes[i % kHaltNoteRing];
+        char kinds[96];
+        haltNoteKindText(h.kind, kinds, sizeof(kinds));
+        LOG("SWAP_HALT: #%u: halt %u at $%04x held %u us, held address $%04x:%s (%u s)\n", (unsigned)(i + 1),
+            (unsigned)h.idx, h.haltAddr, (unsigned)h.us, h.held, kinds, (unsigned)h.sec);
+    }
     if (haltLongCount)
         LOG("HALT_LONG: the last: halt at $%04x held up to %s%u us: unseen %u us (core 0 then in %s %04x), handled %u us (%u s)\n",
             haltLongLast.haltAddr, haltLongLast.approx ? ">=" : "", (unsigned)haltLongLast.us,
