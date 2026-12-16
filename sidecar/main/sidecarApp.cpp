@@ -3816,6 +3816,17 @@ void sidecarAppCommand(const char *line)
     } else if (strcmp(line, "corehold on") == 0 || strcmp(line, "corehold off") == 0) {
         coreHold = strcmp(line, "corehold on") == 0;
         printf("Sidecar: corehold %s\n", coreHold ? "on: new core dumps are left in main" : "off");
+    } else if (strncmp(line, "stall ", 6) == 0) {
+        // A test: the service loop busy for <ms> (at most 60 s, under its
+        // watchdog), no link service, as in a slow SMB read: main's log
+        // frames go unanswered and its route is held, then recovers.
+        const int ms = std::min(atoi(line + 6), 60000);
+        printf("Sidecar: stall: the service loop busy for %d ms\n", ms);
+        fflush(stdout);
+        const int64_t end = esp_timer_get_time() + (int64_t)ms * 1000;
+        while (esp_timer_get_time() < end) {
+        }
+        printf("Sidecar: stall over\n");
     } else if (strcmp(line, "ping") == 0) {
         const int64_t start = esp_timer_get_time();
         const bool answered = sidecarProbe(service, 2000000);
@@ -3984,7 +3995,7 @@ void sidecarAppCommand(const char *line)
         printf("Sidecar: sdformat erases the SD card (MBR, one FAT32 partition): type \"sdformat yes\"\n");
 #endif
     } else {
-        printf("Sidecar: commands: fetch test, fetch core [hash|null], corehold on|off, ping, diag [ota|panic], lockstress peek|read|hint [s], link, net, telnet [open|close|send <text>], sleep <sec>, batch <file>|-abort|-status"
+        printf("Sidecar: commands: fetch test, fetch core [hash|null], corehold on|off, ping, stall <ms>, diag [ota|panic], lockstress peek|read|hint [s], link, net, telnet [send <text>], sleep <sec>, batch <file>|-abort|-status"
 #ifndef CSIM
                ", reset, atari [hold|release|reset [<ms>]], report, sample [on [<cat>]|off|report|totals [<cat>]|clear [<cat>]], sdformat, cp <src> <dst>, gunzip <src> <dst>, ls [dir], rm <path>, hash <path>, flash, update [<dir>], recv <path> <size>, send <path>"
                " (cp/ls/rm/hash paths: \"main:/spiffs/...\" for main's files, in diagnostic mode)"

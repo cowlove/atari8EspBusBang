@@ -34,8 +34,13 @@ DRAM_ATTR int a8logLevel = A8LOG_INFO;
 
 namespace {
 DRAM_ATTR bool sidecarRoute = false;   // the Sidecar takes the text (a8logSidecarStart())
+// The route went off with the link unanswering (a8logSidecarHold()): lines
+// are held in SidecarHost and a frame is retried each second
+// (SidecarHost::logRetry()), which turns the route back on.
+DRAM_ATTR bool sidecarHeld = false;
 bool routeWanted = false;              // it did once: a8logSidecarReopen() may try again
 DRAM_ATTR bool consoleToo = A8BB_LOG_CONSOLE_TOO;
+DRAM_ATTR bool consoleTooOpen = A8BB_LOG_CONSOLE_TOO;   // consoleToo with the route open (a8logSidecarStart())
 #ifndef CSIM
 DRAM_ATTR TaskHandle_t owner = nullptr;   // core 0's task: the only one that sends
 #endif
@@ -55,6 +60,7 @@ bool onOwnerTask()
 }  // namespace
 
 IRAM_ATTR bool a8logSidecarRoute() { return sidecarRoute; }
+IRAM_ATTR bool a8logSidecarHeld() { return sidecarHeld; }
 
 void a8logSidecarStart(bool sidecarCanPrint)
 {
@@ -69,6 +75,7 @@ void a8logSidecarStart(bool sidecarCanPrint)
     owner = xTaskGetCurrentTaskHandle();
 #endif
     consoleToo = console;
+    consoleTooOpen = console;
     sidecarRoute = want && sidecarCanPrint;
     routeWanted = sidecarRoute;
     sidecarHost.logFailuresReset();
@@ -85,8 +92,33 @@ IRAM_ATTR void a8logSidecarStop(const char *why)
         return;
     }
     sidecarRoute = false;
+    sidecarHeld = false;
     stopReason = why;
     consoleToo = true;
+}
+
+// Hot-safe, as Stop.
+IRAM_ATTR void a8logSidecarHold(const char *why)
+{
+    if (!sidecarRoute) {
+        return;
+    }
+    sidecarRoute = false;
+    sidecarHeld = true;
+    stopReason = why;
+    consoleToo = true;
+}
+
+// Hot-safe: from SidecarHost::logRetry(), with a frame answered again.
+IRAM_ATTR void a8logSidecarResume()
+{
+    if (!sidecarHeld) {
+        return;
+    }
+    sidecarHeld = false;
+    sidecarRoute = true;
+    stopReason = nullptr;   // the Sidecar has its own note (logRetry())
+    consoleToo = consoleTooOpen;
 }
 
 void a8logSidecarReopen()
@@ -94,9 +126,16 @@ void a8logSidecarReopen()
     if (!routeWanted || sidecarRoute) {
         return;
     }
+    if (sidecarHeld) {
+        sidecarHost.logRetry(true);   // the held lines first, if it answers
+        if (sidecarRoute) {
+            return;
+        }
+        sidecarHeld = false;
+    }
     stopReason = nullptr;
     sidecarHost.logFailuresReset();
-    consoleToo = A8BB_LOG_CONSOLE_TOO;
+    consoleToo = consoleTooOpen;
     sidecarRoute = true;
     LOG("LOG: the Sidecar route was off (unanswered frames); open again for the exit report\n");
 }
@@ -112,7 +151,7 @@ void a8logFlush()
 // SidecarHost::logHot()).
 extern "C" IRAM_ATTR void a8log_hot(int level, const char *format, ...)
 {
-    if (level > a8logLevel || !sidecarRoute) {
+    if (level > a8logLevel || !(sidecarRoute || sidecarHeld)) {
         return;   // no route: nowhere to go, nothing hot may print here
     }
     va_list args;
@@ -128,10 +167,11 @@ void a8logReport()
         return;
     }
     LOG("LOG: %u SerialOut frames to the Sidecar (mean %u us, max %u us each), %u failed sends, "
-        "%u lines not sent (re-entered)%s\n",
+        "%u lines not sent (re-entered), %u recoveries after a hold (%u held lines not kept)%s\n",
         (unsigned)frames, frames ? (unsigned)(sidecarHost.logTicks() / frames / 240) : 0,
         (unsigned)(sidecarHost.logTicksMax() / 240), (unsigned)sidecarHost.logFailures(),
-        (unsigned)sidecarHost.logReentered(), sidecarRoute ? "" : "; route off");
+        (unsigned)sidecarHost.logReentered(), (unsigned)sidecarHost.logRecoveries(),
+        (unsigned)sidecarHost.logHeldDroppedTotal(), sidecarRoute ? "" : "; route off");
     a8logFlush();
 }
 
@@ -146,9 +186,10 @@ extern "C" int a8log_printf(int level, const char *format, ...)
     if (stopReason) {
         const char *why = stopReason;
         stopReason = nullptr;
-        printf("LOG: Sidecar route off (%s); console only from here\n", why);
+        printf(sidecarHeld ? "LOG: Sidecar route off (%s); lines held, a frame retried each second\n"
+                           : "LOG: Sidecar route off (%s); console only from here\n", why);
     }
-    const bool send = sidecarRoute && onOwnerTask();
+    const bool send = (sidecarRoute || sidecarHeld) && onOwnerTask();
     if (!send || consoleToo) {
         va_list copy;
         va_copy(copy, args);

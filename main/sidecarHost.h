@@ -121,11 +121,20 @@ public:
     // inProgress, and no sending inside another link call): a log line
     // from in there (sidecarHost and below) is not sent (logReentered()).
     // A frame the link doesn't take is dropped; three unanswered in a row
-    // turn the route off (a8logSidecarStop()).
+    // turn the route off with the lines held (a8logSidecarHold(), up to
+    // kLogHeldBytes; more are counted, not kept) and logRetry() tries a
+    // frame each second: answered, the route is back, its held lines sent.
     int log(int level, const char *format, va_list args);
     CORE0_HOTSPOTS_ATTR int logHot(int level, const char *format, va_list args);
     // Send a partial line still in the buffer.
     CORE0_HOTSPOTS_ATTR void logFlush();
+    // While the route is held: once a second (force: now) a frame to the
+    // Sidecar; answered, the route back on (a8logSidecarResume()) and the
+    // held lines sent. Hot-safe; core 0's task only (as logPut()). From
+    // logPut() and from the PBI interrupt's hot path.
+    CORE0_HOTSPOTS_ATTR void logRetry(bool force);
+    uint32_t logRecoveries() const { return logRecoveries_; }
+    uint32_t logHeldDroppedTotal() const { return logHeldDroppedTotal_; }
     uint32_t logFrames() const { return logFrames_; }
     uint32_t logFailures() const { return logFailuresTotal_; }
     void logFailuresReset() { logFailuresInRow_ = 0; }   // the route (re)opened: three tries again
@@ -136,6 +145,8 @@ public:
 private:
     CORE0_HOTSPOTS_ATTR void logPut(const char *text, size_t len, int level);
     CORE0_HOTSPOTS_ATTR void logSendLine();
+    CORE0_HOTSPOTS_ATTR void logHold(const char *text, uint16_t len, uint8_t level);
+    CORE0_HOTSPOTS_ATTR void logRetryBody(bool force);
     // The once-per-boot report to the Sidecar (BootStatus); from begin().
     void sendBootStatus();
 
@@ -160,6 +171,16 @@ private:
     uint8_t logLevel_ = 0;            // the most severe level in logLine_ (0: none)
     uint16_t logLen_ = 0;
     char logLine_[SerialOutCommand::kDataBytes];   // the line being built
+    // The held lines (route held): [level][len lo][len hi][text] each.
+    static constexpr size_t kLogHeldBytes = 3072;
+    uint16_t logHeldLen_ = 0;
+    uint16_t logHeldLines_ = 0;
+    uint32_t logHeldDropped_ = 0;     // lines that didn't fit, this hold
+    uint32_t logHeldDroppedTotal_ = 0;
+    uint32_t logRetryAt_ = 0;         // CCOUNT of the last try
+    uint32_t logRetryTries_ = 0;      // tries this hold
+    uint32_t logRecoveries_ = 0;
+    uint8_t logHeld_[kLogHeldBytes];
 };
 
 extern DRAM_ATTR SidecarHost sidecarHost;

@@ -16,6 +16,13 @@ void a8logSidecarStart(bool sidecarCanPrint);
 // The link failed to take the text: back to the console, until a warm restart
 // or the exit report. Hot-safe.
 void a8logSidecarStop(const char *why);
+// Frames unanswered (a stalled Sidecar, e.g. its service loop in a slow SMB
+// read): the route off, lines held in SidecarHost, a frame tried each second
+// (SidecarHost::logRetry()); answered: a8logSidecarResume(), the held lines
+// sent. Lines meanwhile go to this board's console too. Both hot-safe.
+void a8logSidecarHold(const char *why);
+void a8logSidecarResume();
+bool a8logSidecarHeld();
 // The exit report (cold): open a route that a8logSidecarStop() closed, or the
 // report and DONE never reach the Sidecar, which then takes a finished main
 // for a silent one (-12; 2026-12-14). Still unanswered: it closes again.

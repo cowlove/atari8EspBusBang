@@ -1155,8 +1155,14 @@ CORE0_HOTSPOTS_ATTR void handlePbiRequestHot(PbiIocb *pbiRequest) {
     // The console stream (consoleScreen.h): the screen's new text, the
     // telnet client's keys. Hot, either way the IRQ goes: the 6502 waits in
     // the driver, and the live map is still in.
-    if (pbiRequest->cmd == 8)
+    if (pbiRequest->cmd == 8) {
         consoleScreenHot();
+#if A8BB_LOG_VIA_SIDECAR
+        // A held log route (a stalled Sidecar): its retry, once a second.
+        if (a8logSidecarHeld())
+            sidecarHost.logRetry(false);
+#endif
+    }
     if (pbiRequest->cmd == 8 && !irqNeedsCold()) {   // an IRQ with no cold work: done hot
         clearInterrupt();
         pbiInterruptCount++;

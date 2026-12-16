@@ -4,6 +4,7 @@
 #if A8BB_SIDECAR
 #include "pinDefs.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -593,7 +594,7 @@ CORE0_HOTSPOTS_ATTR void SidecarHost::logPut(const char *text, size_t len, int l
     if (level > 0 && (logLevel_ == 0 || level < logLevel_)) {
         logLevel_ = (uint8_t)level;
     }
-    for (size_t i = 0; i < len && a8logSidecarRoute(); ++i) {
+    for (size_t i = 0; i < len && (a8logSidecarRoute() || a8logSidecarHeld()); ++i) {
         logLine_[logLen_++] = text[i];
         if (text[i] == '\n' || logLen_ == sizeof(logLine_)) {
             logSendLine();
@@ -614,12 +615,19 @@ CORE0_HOTSPOTS_ATTR void SidecarHost::logFlush()
 
 CORE0_HOTSPOTS_ATTR void SidecarHost::logSendLine()
 {
+    if (a8logSidecarHeld()) {
+        logHold(logLine_, logLen_, logLevel_);
+        logLen_ = 0;
+        logLevel_ = 0;
+        logRetryBody(false);
+        return;
+    }
     const uint32_t t0 = XTHAL_GET_CCOUNT();
     const SidecarResult r = sidecar_.serialOut(logLine_, logLen_, logLevel_, kLogTimeoutUs);
     const uint32_t ticks = XTHAL_GET_CCOUNT() - t0;
-    logLen_ = 0;
-    logLevel_ = 0;
     if (r == SidecarResult::Ok) {
+        logLen_ = 0;
+        logLevel_ = 0;
         ++logFrames_;
         logTicks_ += ticks;
         if (ticks > logTicksMax_) {
@@ -631,10 +639,105 @@ CORE0_HOTSPOTS_ATTR void SidecarHost::logSendLine()
     ++logFailuresTotal_;
     // Mismatch: answered, but the Sidecar's console buffer was full: the
     // frame is lost, the link is fine. Unanswered three times in a row: the
-    // route goes off.
+    // route is held (this line with it) and retried each second.
     if (r != SidecarResult::Mismatch && ++logFailuresInRow_ >= 3) {
-        a8logSidecarStop(DRAM_STR("three SerialOut frames in a row unanswered"));
+        a8logSidecarHold(DRAM_STR("three SerialOut frames in a row unanswered"));
+        logRetryAt_ = XTHAL_GET_CCOUNT();
+        logRetryTries_ = 0;
+        logHold(logLine_, logLen_, logLevel_);
     }
+    logLen_ = 0;
+    logLevel_ = 0;
+}
+
+CORE0_HOTSPOTS_ATTR void SidecarHost::logHold(const char *text, uint16_t len, uint8_t level)
+{
+    if (logHeldLen_ + 3u + len > kLogHeldBytes) {
+        ++logHeldDropped_;
+        ++logHeldDroppedTotal_;
+        return;
+    }
+    uint8_t *p = logHeld_ + logHeldLen_;
+    p[0] = level;
+    p[1] = (uint8_t)len;
+    p[2] = (uint8_t)(len >> 8);
+    memcpy(p + 3, text, len);
+    logHeldLen_ += 3 + len;
+    ++logHeldLines_;
+}
+
+// npf_vsnprintf() (IRAM) for the retry's own line.
+static CORE0_HOTSPOTS_ATTR int logFormatHot(char *buf, size_t size, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int n = npf_vsnprintf(buf, size, format, args);
+    va_end(args);
+    return n < 0 ? 0 : n < (int)size ? n : (int)size - 1;
+}
+
+CORE0_HOTSPOTS_ATTR void SidecarHost::logRetry(bool force)
+{
+    if (!a8logSidecarHeld() || logInProgress_ || sidecar_.busy()) {
+        return;
+    }
+    logInProgress_ = true;
+    logRetryBody(force);
+    logInProgress_ = false;
+}
+
+CORE0_HOTSPOTS_ATTR void SidecarHost::logRetryBody(bool force)
+{
+    constexpr uint32_t kRetryTicks = 240u * 1000u * 1000u;   // 1 s of CCOUNT
+    const uint32_t now = XTHAL_GET_CCOUNT();
+    if (!force && now - logRetryAt_ < kRetryTicks) {
+        return;
+    }
+    logRetryAt_ = now;
+    ++logRetryTries_;
+    char line[128];
+    const int n = logFormatHot(line, sizeof(line),
+        DRAM_STR("LOG: the Sidecar answers again (after %u tries, a second or more apart); %u held lines follow%s\n"),
+        (unsigned)logRetryTries_, (unsigned)logHeldLines_,
+        logHeldDropped_ ? DRAM_STR(", the first ones only: more didn't fit") : DRAM_STR(""));
+    const SidecarResult r = sidecar_.serialOut(line, (uint16_t)n, 0, kLogTimeoutUs);
+    if (r != SidecarResult::Ok && r != SidecarResult::Mismatch) {
+        return;   // still unanswered: held on
+    }
+    a8logSidecarResume();
+    logFailuresInRow_ = 0;
+    ++logRecoveries_;
+    size_t off = 0;
+    while (off < logHeldLen_) {
+        const uint8_t *p = logHeld_ + off;
+        const uint16_t len = (uint16_t)(p[1] | (p[2] << 8));
+        const SidecarResult rl = sidecar_.serialOut(p + 3, len, p[0], kLogTimeoutUs);
+        if (rl != SidecarResult::Ok && rl != SidecarResult::Mismatch) {
+            break;   // unanswered again: the rest stays held
+        }
+        if (rl == SidecarResult::Ok) {
+            ++logFrames_;
+        }
+        off += 3 + len;
+        --logHeldLines_;
+    }
+    if (off < logHeldLen_) {
+        memmove(logHeld_, logHeld_ + off, logHeldLen_ - off);
+        logHeldLen_ -= off;
+        a8logSidecarHold(DRAM_STR("held lines unanswered"));
+        logRetryTries_ = 0;
+        return;
+    }
+    logHeldLen_ = 0;
+    logHeldLines_ = 0;
+    if (logHeldDropped_) {
+        const int m = logFormatHot(line, sizeof(line),
+            DRAM_STR("LOG: %u more lines while the Sidecar didn't answer weren't kept\n"),
+            (unsigned)logHeldDropped_);
+        sidecar_.serialOut(line, (uint16_t)m, 0, kLogTimeoutUs);
+        logHeldDropped_ = 0;
+    }
+    logRetryTries_ = 0;
 }
 #endif
 
