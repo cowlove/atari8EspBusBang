@@ -13,6 +13,9 @@
 #                each run with its own web root; an anomaly on any DONE but
 #                the run time, a cmphalt "differ" or no LOOP COMPLETE. Not in
 #                the default list: e.g. -m xbat -j 16 -s 3600
+#                Every halt held a further 0..HALT_JITTER_US us (the environment,
+#                default 100; 0 off), the sequence the seed's
+#                (CSIM_HALT_JITTER_US), so the seeds' runs part ways.
 #   xbat_evict   xbat with CSIM_EVICT=1: the banks past EXT_MEM_SRAM_BANKS (1
 #                in SDX_CSIM_BUS) swap in as from PSRAM, so every change of
 #                bank copies under the halt, as on the hardware
@@ -35,6 +38,7 @@ SEC=30
 RUNS=0
 MODES="sdx read peek hint align fakesio fakesio_bus"
 OUT=$HERE/seed_soak   # ignored by git (.gitignore)
+: ${HALT_JITTER_US:=100}   # xbat modes: CSIM_HALT_JITTER_US
 while getopts "j:s:n:m:o:" opt; do
     case $opt in
         j) JOBS=$OPTARG ;;
@@ -71,7 +75,7 @@ ln -sfn "$REPO/spiffs" "$OUT/spiffs"
 echo "$(git -C "$REPO" describe --always --dirty) $(date)" > "$OUT/bin/REV"
 SOAK_ID="$(git -C "$REPO" describe --always --dirty).$(date +%Y%m%d.%H%M%S)"   # names a core's binary
 SUMMARY=$OUT/summary.txt
-echo "# seed soak $(cat "$OUT/bin/REV"): jobs $JOBS, $SEC s runs, modes $MODES" >> "$SUMMARY"
+echo "# seed soak $(cat "$OUT/bin/REV"): jobs $JOBS, $SEC s runs, modes $MODES, halt jitter 0-$HALT_JITTER_US us" >> "$SUMMARY"
 read -r -a MODE_LIST <<< "$MODES"
 
 run_one() {   # job, run number (the seed)
@@ -92,6 +96,7 @@ run_one() {   # job, run number (the seed)
         xbat|xbat_evict) bin=sdx_bus; config=SDX_CSIM_BUS; args=(-xl -nopatchall "${OS_ARGS[@]}" -turbo)
             rm -rf "$dir/webfs"; mkdir -p "$dir/webfs/spiffs/config" "$dir/webfs/sd"
             env=("CSIM_WEB_ROOT=$dir/webfs")
+            env+=("CSIM_HALT_JITTER_US=$HALT_JITTER_US")
             [ $mode = xbat_evict ] && env+=(CSIM_EVICT=1) ;;
         *) echo "unknown mode $mode"; return ;;
     esac

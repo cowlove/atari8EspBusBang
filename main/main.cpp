@@ -1692,7 +1692,48 @@ static IRAM_ATTR __attribute__((noinline)) void haltRunOnReport() {
 #if defined(CSIM) && defined(CSIM_BUS_CYCLE)
 extern "C" int csim_board_halted_peek(void);   // csim/a800/csim_atari800.cpp
 #endif
+#if defined(CSIM) && defined(CSIM_BUS_CYCLE)
+// CSIM_HALT_JITTER_US=<max> (csim, 2026-12-17): each halt is held a further
+// 0..max us (uniform) before its release, as if core 0 took that much
+// longer (a swap's copy, a slow pass): the release lands elsewhere against
+// the 6502's program, ANTIC's DMA and the interrupts. The waits come from
+// their own generator seeded by CSIM_SEED: a seed's run repeats exactly,
+// and seeds differ. Unset or 0: off. Counted at the exit (haltJitter...).
+static int csimHaltJitterUs = -1;
+static uint32_t csimHaltJitterState;
+static uint64_t csimHaltJitterTotalUs = 0, csimHaltJitterCount = 0;
+static void csimHaltJitter() {
+    if (csimHaltJitterUs < 0) {
+        const char *e = getenv("CSIM_HALT_JITTER_US");
+        csimHaltJitterUs = e ? atoi(e) : 0;
+        if (csimHaltJitterUs < 0) csimHaltJitterUs = 0;
+        csimHaltJitterState = csim_seeded(0x85EBCA6BU);
+        if (csimHaltJitterUs) {
+            LOG("csim: CSIM_HALT_JITTER_US=%d: each halt held 0-%d us more (CSIM_SEED's sequence)\n",
+                csimHaltJitterUs, csimHaltJitterUs);
+            atexit([] {
+                printf("csim halt jitter: %llu halts, %llu us added (max %d us each)\n",
+                       (unsigned long long)csimHaltJitterCount, (unsigned long long)csimHaltJitterTotalUs,
+                       csimHaltJitterUs);
+            });
+        }
+    }
+    if (csimHaltJitterUs == 0) return;
+    csimHaltJitterState ^= csimHaltJitterState << 13;
+    csimHaltJitterState ^= csimHaltJitterState >> 17;
+    csimHaltJitterState ^= csimHaltJitterState << 5;
+    const uint32_t us = csimHaltJitterState % uint32_t(csimHaltJitterUs + 1);
+    csimHaltJitterTotalUs += us;
+    csimHaltJitterCount++;
+    const uint32_t t0 = XTHAL_GET_CCOUNT();   // CCOUNT reads yield: the halted cycles go on
+    while (XTHAL_GET_CCOUNT() - t0 < 240U * us) {}
+}
+#endif
+
 IRAM_ATTR void resume6502() { 
+#if defined(CSIM) && defined(CSIM_BUS_CYCLE)
+    csimHaltJitter();
+#endif
     bmonDropWrites(kDropResume);
     // Release halt_ for two read cycles, not a blind 15 ticks: a halting
     // write inside the old window lost its halt (the resume-halt race).
