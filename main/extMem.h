@@ -6,6 +6,7 @@
 #include <new>
 #include <type_traits>
 #include <string.h>
+#include <stdlib.h>
 #include "esp_attr.h"
 #include "extMemConfig.h"
 #include "esp_heap_caps.h"
@@ -88,6 +89,9 @@ struct ExtBank {
     static constexpr int chunkSz = 0x1000;   // a multiple of 4 (ExtBankPool::memcpy())
     static constexpr int chunks = 4;
     uint8_t *chunk[chunks] = {};
+#ifdef CSIM
+    bool psram = false;   // csim: its chunks were allocated as PSRAM (CSIM_EVICT)
+#endif
     uint8_t *page(int p) const { return chunk[p / (chunkSz / 256)] + (p % (chunkSz / 256)) * 256; }
 };
 static_assert(std::is_trivially_copyable_v<ExtBank>, "ExtBank: plain, so ExtBankPool's calloc'ed array is its zero state");
@@ -108,6 +112,9 @@ class ExtBankPool : public ExtMemLayout {
             }
             bzero(c, ExtBank::chunkSz);
         }
+#ifdef CSIM
+        bank.psram = (caps & MALLOC_CAP_SPIRAM) != 0;
+#endif
         return true;
     }
     static void freeBank(ExtBank &bank) {
@@ -163,6 +170,9 @@ public:
         }
         totalBanks = n;
         sramBanks = sram;
+#ifdef CSIM
+        csimEvictInit();
+#endif
         // TODO: allocate only the banks required by the requested expansion scheme.
         // Internal RAM, not new (main's malloc prefers PSRAM): core 0 reads
         // both hot, on every bank select (getBank(), isSRAM()), and PSRAM
@@ -278,12 +288,34 @@ public:
         const uint32_t *s = reinterpret_cast<const uint32_t *>(src);
         for (int n = 0; n < len / 4; n++) d[n] = s[n];
     }
+#ifdef CSIM
+    // csim's PSRAM (2026-12-17): host heap pointers all pass the hardware's
+    // address test, so by default every bank is "SRAM" and nothing is
+    // evicted. CSIM_EVICT=1: the banks allocated as PSRAM (past
+    // EXT_MEM_SRAM_BANKS, or AUTO's plan) are, and a select of one swaps it
+    // in as on the hardware (LRU; the halt as csim emulates it); SDX_CSIM_BUS
+    // keeps 1 bank in SRAM, so every change of bank copies.
+    // CSIM_EVICT=all: every select of a bank not already in the window
+    // copies, whatever the layout. Needs at least one SRAM bank.
+    int csimEvict = 0;   // 0 off, 1 as allocated, 2 all
+    void csimEvictInit() {
+        const char *e = getenv("CSIM_EVICT");
+        csimEvict = !e || !*e || !strcmp(e, "0") ? 0 : !strcmp(e, "all") ? 2 : 1;
+        if (csimEvict)
+            LOG("csim: CSIM_EVICT=%s: %s\n", e, csimEvict == 2 ? "every bank select copies (a PSRAM swap)"
+                                                               : "banks allocated as PSRAM swap in as on the hardware");
+    }
+    inline bool isSRAM(int b) {
+        if (csimEvict == 0 || sramBanks == 0) return true;
+        if (csimEvict == 2) return false;
+        return !banks[b].psram;
+    }
+#else
     IRAM_ATTR inline bool isSRAM(int b) {
-        // csim: host heap pointers all pass, so every bank is "SRAM" and
-        // nothing is evicted (csim can't halt the 6502 for a swap anyway).
         static const DRAM_ATTR uint8_t *cutoff = (uint8_t *)0x3f000000;
         return banks[b].chunk[0] >= cutoff;
     }
+#endif
     // Bank b (an extended bank select, through premap[]) in SRAM, swapping it
     // in from PSRAM first if need be (the 6502 halted); nullptr if unmapped.
     IRAM_ATTR const ExtBank *getBank(int b);

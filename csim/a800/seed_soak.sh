@@ -13,6 +13,9 @@
 #                each run with its own web root; an anomaly on any DONE but
 #                the run time, a cmphalt "differ" or no LOOP COMPLETE. Not in
 #                the default list: e.g. -m xbat -j 16 -s 3600
+#   xbat_evict   xbat with CSIM_EVICT=1: the banks past EXT_MEM_SRAM_BANKS (1
+#                in SDX_CSIM_BUS) swap in as from PSRAM, so every change of
+#                bank copies under the halt, as on the hardware
 # One summary line per run, with the link's startup conditions (the
 # Sidecar's "startup:" line, main's first lock); the full log is kept only
 # for an anomaly: no DONE, a FAKE_SIO FAIL or no PASS, SIO failures,
@@ -44,6 +47,7 @@ while getopts "j:s:n:m:o:" opt; do
 done
 
 mkdir -p "$OUT/bin" "$OUT/runs" "$OUT/anomalies"
+OUT=$(cd "$OUT" && pwd)   # the runs cd into their own directories
 rm -f "$OUT/STOP"
 build() {   # name, make args...
     local name=$1
@@ -54,7 +58,7 @@ build() {   # name, make args...
 wants() { [[ " $MODES " == *" $1 "* ]]; }
 wants fakesio && build fakesio FAKE_SIO=1 BUS_CYCLE=0 BOOT_CONFIG=FAKESIO_CSIM hybrid
 wants fakesio_bus && build fakesio_bus FAKE_SIO=1 BUS_CYCLE=1 BOOT_CONFIG=FAKESIO_CSIM_BUS hybrid
-wants xbat && build sdx_bus BUS_CYCLE=1
+{ wants xbat || wants xbat_evict; } && build sdx_bus BUS_CYCLE=1
 build sdx
 OS_ARGS=()
 [ -f "$HERE/REV02.ROM" ] && OS_ARGS=(-xlxe_rom "$HERE/REV02.ROM")
@@ -85,9 +89,10 @@ run_one() {   # job, run number (the seed)
             env=("CSIM_SIDECAR_CMD=lockstress $mode $((SEC > 10 ? SEC - 5 : SEC))") ;;
         fakesio) bin=fakesio; config=FAKESIO_CSIM; args=(-xl -nopatchall ./idle.car -turbo) ;;
         fakesio_bus) bin=fakesio_bus; config=FAKESIO_CSIM_BUS; args=(-xl -nopatchall -turbo) ;;
-        xbat) bin=sdx_bus; config=SDX_CSIM_BUS; args=(-xl -nopatchall "${OS_ARGS[@]}" -turbo)
+        xbat|xbat_evict) bin=sdx_bus; config=SDX_CSIM_BUS; args=(-xl -nopatchall "${OS_ARGS[@]}" -turbo)
             rm -rf "$dir/webfs"; mkdir -p "$dir/webfs/spiffs/config" "$dir/webfs/sd"
-            env=("CSIM_WEB_ROOT=$dir/webfs") ;;
+            env=("CSIM_WEB_ROOT=$dir/webfs")
+            [ $mode = xbat_evict ] && env+=(CSIM_EVICT=1) ;;
         *) echo "unknown mode $mode"; return ;;
     esac
     local t0=$(date +%s)
@@ -121,12 +126,13 @@ run_one() {   # job, run number (the seed)
             [ "${to:-0}" != 0 ] && bad+=" timeouts"
             [ "${fl:-0}" != 0 ] && bad+=" false-locks"
             extra=" | breaks $(sed -n 's/.*breaks \([0-9]*\).*/\1/p' <<< "$done")" ;;
-        xbat)
+        xbat|xbat_evict)
             local loops=$(grep -ac "LOG: 'LOOP COMPLETE'" "$log")
             local cmps=$(grep -ac "ATARI: D1:CMPHALT.EXE" "$log")
             grep -aq "CMPHALT.*differ" "$log" && bad+=" CMPHALT-differ"
             [ "$loops" = 0 ] && bad+=" no-loop"
-            extra=" | loops $loops cmphalt $cmps" ;;
+            local swaps=$(sed -n 's/^EVICT_LIGHT: [0-9]* (knob [0-9]*): \([0-9]*\) swap halts.*/\1/p' "$log" | tail -1)
+            extra=" | loops $loops cmphalt $cmps swaps ${swaps:-?}" ;;
     esac
     local made=$(sed -n 's/.*i2slink sidecar: moves announced [0-9]* made \([0-9]*\).*/\1/p' "$log")
     local followed=$(sed -n 's/.*i2slink host: moves.*followed \([0-9]*\).*/\1/p' "$log")
