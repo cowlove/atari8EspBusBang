@@ -78,6 +78,7 @@ const Field fields[] = {
     // The boards' environment.
     CFG_FIELD("BOOT_BATCH", Str, bootBatch, "the Sidecar runs this batch file (console commands) after main's first BOOT COMPLETE since its start"),
     CFG_FIELD("RUN_SEC", Int, runSec, "end the run after N seconds (-1: never; the build's RUN_SEC wins)"),
+    CFG_FIELD("RUN_SEC_BEFORE", Int, runSecBefore, "set by the Sidecar, not in files: the run's seconds before this boot (a cold boot mid-run: RUN_SEC counts the whole run)"),
     CFG_FIELD("STARTUP_DELAY_MS", Int, startupDelayMs, "main waits this long at its start"),
     CFG_FIELD("IO_TIMEOUT_SEC", Int, ioTimeoutSec, "end the run after N seconds without I/O (<= 0: never)"),
     CFG_FIELD("WATCHDOG_SEC", Int, wdTimeoutSec, "end the run after N seconds without the 6502 watchdog (<= 0: never)"),

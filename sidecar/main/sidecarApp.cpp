@@ -268,6 +268,24 @@ enum SidecarDoneFlag : int {
     kDoneEraseCoreFailed = -15,  // ERASE_CORE couldn't erase main's core
 };
 int64_t mainRunStartUs = 0;   // the last normal boot report
+// The run main is in, across main's reboots (2026-12-16): from its first
+// normal boot report until its DONE, the Sidecar's own, a "reset" or an
+// "update". A normal boot inside it (a reboot that reset main: one
+// without RebootReady, or any without WARM_RESTART) gets the run's seconds
+// so far as RUN_SEC_BEFORE in its configuration, so RUN_SEC counts the
+// whole run (before, main's clock restarted, and a -sc run with one such
+// reboot ran past the capture's limit: .6's -20s, 2026-12-15/16).
+int64_t runStartUs = 0;   // 0: no run in progress
+unsigned runReboots = 0, runRebootsPlain = 0;   // this run's safe reboots; of them, reset without RebootReady
+bool runSummaryPending = false;   // main's DONE came: runEnd() in the service loop
+static void runEnd(const char *why)
+{
+    if (runStartUs != 0 || runReboots != 0)
+        printf("Sidecar: the run's end (%s): %u reboots, %u of them reset without RebootReady\n", why,
+               runReboots, runRebootsPlain);
+    runStartUs = 0;
+    runReboots = runRebootsPlain = 0;
+}
 
 // The disks as the Atari left them, at a failed run (2026-12-14). A .atr or
 // .atr.gz is held in PSRAM (Sio): the Atari's writes are there and nowhere
@@ -400,7 +418,9 @@ __attribute__((format(printf, 2, 3))) void printDone(int flag, const char *forma
         diskSnapshotTake(why);   // nothing if main's DONE took it
         diskSnapshotWrite();
     }
-    printf("DONE %-10.2f %d Sidecar: %s\n", (esp_timer_get_time() - mainRunStartUs) / 1e6, flag, reason);
+    printf("DONE %-10.2f %d Sidecar: %s\n", (esp_timer_get_time() - (runStartUs ? runStartUs : mainRunStartUs)) / 1e6,
+           flag, reason);
+    runEnd("the Sidecar's DONE");
     fflush(stdout);
 }
 
@@ -611,6 +631,16 @@ int64_t consolePumpAfter = 0;   // after a failed pump: try again from here
 std::string bootConfigText;   // "" none chosen: main boots its fallback
 uint32_t bootConfigCrc = 0;   // its version token (sidecarCrc32)
 std::string bootConfigName;   // what it is ("" none chosen), for the web page (sidecarBootConfigName())
+std::string bootConfigBase;   // the chosen file's text; bootConfigText is it plus RUN_SEC_BEFORE
+int bootConfigRunSecBefore = 0;
+static void bootConfigCompose()
+{
+    bootConfigText = bootConfigBase;
+    if (!bootConfigText.empty() && bootConfigRunSecBefore > 0)
+        bootConfigText += "RUN_SEC_BEFORE=" + std::to_string(bootConfigRunSecBefore) + "\n";
+    bootConfigCrc = bootConfigText.empty() ? 0
+                    : sidecarCrc32(0, reinterpret_cast<const uint8_t *>(bootConfigText.data()), bootConfigText.size());
+}
 
 }  // namespace
 std::string sidecarConfigDir()
@@ -650,9 +680,9 @@ void bootConfigChoose()
         e.line ? printf("Sidecar: boot config: line %d: %s\n", e.line, e.msg.c_str())
                : printf("Sidecar: boot config: %s\n", e.msg.c_str());
     if (!ok) {
-        bootConfigText.clear();
+        bootConfigBase.clear();
         bootConfigName.clear();
-        bootConfigCrc = 0;
+        bootConfigCompose();
         printf("Sidecar: boot config: %s%s: main boots the defaults\n",
                choice.name.empty() ? "" : (choice.name + ": ").c_str(),
                choice.name.empty() ? choice.how.c_str() : "didn't load");
@@ -668,8 +698,8 @@ void bootConfigChoose()
     firstChoice = false;
     header = "# boot config: " + choice.name + " (" + choice.how + ")";
     bootConfigName = choice.name;
-    bootConfigText = header + "\n" + chosen.toText(false);
-    bootConfigCrc = sidecarCrc32(0, reinterpret_cast<const uint8_t *>(bootConfigText.data()), bootConfigText.size());
+    bootConfigBase = header + "\n" + chosen.toText(false);
+    bootConfigCompose();
     printf("Sidecar:%s, %u bytes for main\n", header.c_str() + 1, (unsigned)bootConfigText.size());
 #ifndef CSIM
     // The Sidecar runs on it too: main's timeouts (its link watchdog), the
@@ -726,6 +756,7 @@ protected:
                 diskSnapshotPending = true;
                 snprintf(diskSnapshotWhy, sizeof(diskSnapshotWhy), "main's DONE %d", flag);
             }
+            runSummaryPending = true;
         }
     }
 
@@ -835,6 +866,17 @@ protected:
         response.body.capabilities = static_cast<uint8_t>(SidecarCapability::SerialOut);
         bootReplyFlags = flags;
         bootStatusPending = true;
+        // A normal boot: the run starts, or goes on (the run's seconds so
+        // far into the configuration main fetches next).
+        if (flags == 0) {
+            const int64_t now = esp_timer_get_time();
+            if (runStartUs == 0) runStartUs = now;
+            const int before = int((now - runStartUs) / 1000000);
+            if (before != bootConfigRunSecBefore) {
+                bootConfigRunSecBefore = before;
+                bootConfigCompose();
+            }
+        }
     }
 
     // An SIO DCB against this Sidecar's own drives. Mirrors the host's
@@ -3919,6 +3961,7 @@ void sidecarAppCommand(const char *line)
         printf("Sidecar: Atari RESET (GPIO3) %s\n", atariReset::held() ? "HELD low" : "released");
     } else if (strcmp(line, "reset") == 0) {
         resumeFromHalt("reset");
+        runEnd("reset");
         printf("Sidecar: resetting main\n");
         mainReset::reset();
     } else if (strncmp(line, "quickpick", 9) == 0 && (line[9] == 0 || line[9] == ' ')) {
@@ -3953,6 +3996,7 @@ void sidecarAppCommand(const char *line)
         sidecarSamplerStatus();
     } else if (strcmp(line, "update") == 0 || strncmp(line, "update ", 7) == 0) {
         resumeFromHalt("update");
+        runEnd("update");
         updateStart(line[6] ? line + 7 : nullptr);
     } else if (strncmp(line, "cp ", 3) == 0) {
         char src[96], dst[96];
@@ -4492,10 +4536,13 @@ void mainSafeReboot(const char *why)
         &taken);
     if (r != SidecarResult::Ok) {
         printf("REBOOT: %s: main didn't take the flag (%d); resetting it\n", why, (int)r);
+        ++runReboots;
+        ++runRebootsPlain;
         mainReset::reset();
         return;
     }
     printf("REBOOT: %s: main parks the 6502, then is reset\n", why);
+    ++runReboots;
     if (!taken) rebootReadyPending = false;   // (taken: its RebootReady or WarmRestart is rebootPoll()'s)
     rebootDeadlineUs = esp_timer_get_time() + kRebootWaitUs;
 }
@@ -4563,6 +4610,7 @@ void rebootPoll(int64_t now)
         return;
     } else if (now > rebootDeadlineUs) {
         printf("REBOOT: no RebootReady from main in %d s; resetting it anyway\n", (int)(kRebootWaitUs / 1000000));
+        ++runRebootsPlain;
     } else {
         return;
     }
@@ -4743,6 +4791,10 @@ void sidecarAppPoll()
                (int)(kBootExpectedUs / 1000000));
     }
     printMainOut();
+    if (runSummaryPending) {   // after main's DONE line
+        runSummaryPending = false;
+        runEnd("main's DONE");
+    }
     static int64_t startupReportAt = 0;   // the startup summary, 5 s after main's boot report
     if (bootStatusPending) {
         bootStatusPending = false;

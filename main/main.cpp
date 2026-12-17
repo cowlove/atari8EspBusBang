@@ -3963,7 +3963,11 @@ DRAM_ATTR static volatile bool core1DataBankSel = false;
 void IFLASH_ATTR threadFunc(void *) { 
     LOG("CORE0: threadFunc() start\n");
 
-    LOG("runSec %d\n", config.runSec);
+    if (resetSecBefore > 0)
+        LOG("runSec %d (%d s of the run before this boot: %d s left)\n", config.runSec, resetSecBefore,
+            config.runSec - resetSecBefore);
+    else
+        LOG("runSec %d\n", config.runSec);
     uint8_t chipid[6];
     esp_read_mac(chipid, ESP_MAC_WIFI_STA);
     mmuDebugPrint();
@@ -4585,7 +4589,7 @@ void IFLASH_ATTR threadFunc(void *) {
         LOG("EXIT_COREDUMP: off (-DEXIT_COREDUMP=0): a failure exit, no core dump\n");
 #endif
     LOG("die temperature: %s C (main's, at the exit)\n", dieTempText().c);
-    LOG("DONE %-10.2f %s\n", millis() / 1000.0, exitReason.c_str());
+    LOG("DONE %-10.2f %s\n", millis() / 1000.0 + resetSecBefore, exitReason.c_str());
     a8logFlush();
     delay(100);
 #ifndef CSIM
@@ -5517,6 +5521,13 @@ void setup() {
     // spiffs mounted: everything from here (memory, cartridge, drives) is
     // set by it.
     chooseBootConfig();
+    // A cold boot in the middle of a run (the Sidecar reset main: a reboot
+    // without RebootReady, or any reboot without WARM_RESTART): the run's
+    // seconds so far, so RUN_SEC and DONE count the whole run. elapsedSec
+    // and bootStartSec still start at 0: what counts from the boot (the
+    // boot keys, the interrupts' start, the 15 s check) is unchanged. Only
+    // here, at a cold boot: a warm restart keeps elapsedSec running.
+    resetSecBefore = config.runSecBefore > 0 ? config.runSecBefore : 0;
     bootPinsReport();
 #if defined(SLED_LOOP_RESTART) && SLED_LOOP_RESTART > 0
     {
@@ -5532,7 +5543,7 @@ void setup() {
         const bool followed = resetAfterRtc.mark == kResetAfterMark;
         resetAfterRtc.mark = 0;   // read once: a later restart (OTA, a panic) isn't the test's
         resetBoots = followed ? resetAfterRtc.boots : 0;
-        resetSecBefore = followed ? int(resetAfterRtc.secBefore) : 0;
+        resetSecBefore = followed ? int(resetAfterRtc.secBefore) : resetSecBefore;
         if (RESET_REPEAT) {
             resetAfterArmed = true;
             LOG("RESET_AFTER: soak boot %u (%u reboots so far, %d s run before this boot); reboots after %d s\n",
@@ -6021,7 +6032,7 @@ void csim_app_core0_pass() {
         a8logReport();
         core0_exitHotFinish();   // a CORE0_EXIT_HOT() reason (the run time's) is formatted here
         LOG("die temperature: %s C (main's, at the exit)\n", dieTempText().c);
-        LOG("DONE %-10.2f %s\nExit reason %d %s\n", millis() / 1000.0, exitReason.c_str(), exitFlag, exitReason.c_str());
+        LOG("DONE %-10.2f %s\nExit reason %d %s\n", millis() / 1000.0 + resetSecBefore, exitReason.c_str(), exitFlag, exitReason.c_str());
         a8logFlush();
         exit(0);
     }
