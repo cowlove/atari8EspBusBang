@@ -17,6 +17,71 @@
 #include "../../main/bmon.h"
 #include "../../main/const.h"
 #include <stdlib.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <time.h>
+
+// CSIM_CORE_ON_FAIL=<prefix> (2026-12-17): a failure exit (main's negative
+// exit reason, or the Sidecar's negative DONE) leaves a core of the csim
+// process at the failure, <prefix>.<YYYYmmdd.HHMMSS>.<pid> (never
+// overwritten): the 6502's memory, main's maps, banks and bmon rings, the
+// Sidecar's disks. Read it with gdb and the same atari800-csim binary
+// (seed_soak.sh keeps both). How: a fork()ed child raises its core limit
+// and abort()s, so the kernel dumps the child, a copy of this process (its
+// one thread: csim's cores are coroutines); this process waits and goes on
+// to its normal exit. a24 has no host gdb (no gcore) and its core_pattern
+// pipes to apport, which keeps an unpackaged program's core in
+// /var/lib/apport/coredump/core.<path>.<uid>.<boot id>.<pid>.<time> (5 a
+// user, the oldest dropped): copied from there to <prefix>...; elsewhere a
+// plain core_pattern's file ("core" or "core.<pid>" in the run's directory)
+// is moved instead. Once a run.
+extern "C" void csim_core_on_fail(int flag, const char *why) {
+	static bool taken = false;
+	const char *prefix = getenv("CSIM_CORE_ON_FAIL");
+	if (taken || flag >= 0 || !prefix || !*prefix)
+		return;
+	taken = true;
+	fflush(stdout);
+	fflush(stderr);
+	char stamp[32], target[900];
+	time_t now = time(nullptr);
+	strftime(stamp, sizeof(stamp), "%Y%m%d.%H%M%S", localtime(&now));
+	pid_t child = fork();
+	if (child == 0) {
+		struct rlimit rl = {RLIM_INFINITY, RLIM_INFINITY};
+		setrlimit(RLIMIT_CORE, &rl);
+		prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
+		signal(SIGABRT, SIG_DFL);
+		abort();
+	}
+	const char *result = "fork failed";
+	if (child > 0) {
+		int status = 0;
+		waitpid(child, &status, 0);
+		snprintf(target, sizeof(target), "%s.%s.%d", prefix, stamp, (int)child);
+		bool dumped = WIFSIGNALED(status) && WCOREDUMP(status);
+		result = dumped ? "dumped, but no core file found" : "the child left no core";
+		// Where the core went: apport's directory (a file named for the
+		// child's pid, still being written for a while: until its size holds
+		// for 2 s, 120 s at most), else the run's directory.
+		char cmd[2048];
+		snprintf(cmd, sizeof(cmd),
+		         "f=; for i in $(seq 240); do f=$(ls /var/lib/apport/coredump/core.*.%d.* 2>/dev/null | head -1); "
+		         "[ -n \"$f\" ] && break; [ -e core.%d ] && f=core.%d && break; [ -e core ] && f=core && break; sleep 0.5; done; "
+		         "[ -n \"$f\" ] || exit 1; s=-1; for i in $(seq 120); do n=$(stat -c %%s \"$f\"); "
+		         "[ \"$n\" = \"$s\" ] && break; s=$n; sleep 2; done; "
+		         "case $f in /var/*) cp \"$f\" '%s' ;; *) mv \"$f\" '%s' ;; esac",
+		         (int)child, (int)child, (int)child, target, target);
+		if (dumped && system(cmd) == 0)
+			result = "ok";
+	}
+	printf("CSIM_CORE %s (exit %d, %s): %s\n", child > 0 ? target : prefix, flag, why ? why : "", result);
+	fflush(stdout);
+}
 
 // atari800's 64 KB (its memory.h), what the board comes up over.
 extern "C" uint8_t MEMORY_mem[65536 + 2];

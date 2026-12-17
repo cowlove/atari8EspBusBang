@@ -113,6 +113,7 @@ extern DRAM_ATTR int ioCount, pbiInterruptCount, memWriteErrors, unmapCount, las
 void csim_app_setup(uint8_t *ram, size_t ramSize);   // setup() over atari800's RAM
 bool csim_app_setup_done();
 int csim_app_irq();            // the PBI interrupt line
+extern "C" void csim_core_on_fail(int flag, const char *why);   // csim_atari800.cpp: CSIM_CORE_ON_FAIL
 #ifdef CSIM_BUS_CYCLE
 void csim_app_finish();        // core 0's threadFunc() returned: report, exit
 void csim_app_reboot();        // the Sidecar reset main: setup() again (csim_atari_reset.cpp)

@@ -405,6 +405,9 @@ void diskSnapshotWrite()
     diskSnapshotFree();
 }
 
+#ifdef CSIM
+extern "C" void csim_core_on_fail(int flag, const char *why);
+#endif
 __attribute__((format(printf, 2, 3))) void printDone(int flag, const char *format, ...)
 {
     char reason[200];
@@ -422,6 +425,9 @@ __attribute__((format(printf, 2, 3))) void printDone(int flag, const char *forma
            flag, reason);
     runEnd("the Sidecar's DONE");
     fflush(stdout);
+#ifdef CSIM
+    csim_core_on_fail(flag, reason);   // CSIM_CORE_ON_FAIL (csim_atari800.cpp)
+#endif
 }
 
 bool mainWatchArmed = false;

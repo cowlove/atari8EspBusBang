@@ -6034,6 +6034,7 @@ void csim_app_core0_pass() {
         LOG("die temperature: %s C (main's, at the exit)\n", dieTempText().c);
         LOG("DONE %-10.2f %s\nExit reason %d %s\n", millis() / 1000.0 + resetSecBefore, exitReason.c_str(), exitFlag, exitReason.c_str());
         a8logFlush();
+        csim_core_on_fail(atoi(exitReason.c_str()), exitReason.c_str());   // CSIM_CORE_ON_FAIL
         exit(0);
     }
 }
@@ -6043,6 +6044,7 @@ void csim_app_finish() {
     sio.reportStats();
     LOG("Exit reason %d %s\n", exitFlag, exitReason.c_str());
     fflush(stdout);
+    csim_core_on_fail(atoi(exitReason.c_str()), exitReason.c_str());   // CSIM_CORE_ON_FAIL
     exit(0);
 }
 #endif
