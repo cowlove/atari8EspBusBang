@@ -71,6 +71,36 @@ IRAM_ATTR __attribute__((noinline, aligned(64))) void lbCore1() {
     }
 }
 
+
+// Core 0's fetch probe: n passes of a 64-byte branch loop (no hardware
+// loop: every pass fetched), executed from IRAM next to lbCore1 (bank 0)
+// or from RTC fast memory (the control: no internal SRAM). Cycles.
+#define LB_FETCH_LOOP(label) \
+    "movi a8, 0\n\t" \
+    label ":\n\t" \
+    ".rept 30\n\taddi.n a9, a9, 1\n\t.endr\n\t" \
+    "addi a8, a8, 1\n\t" \
+    "bne a8, %1, " label "\n\t"
+IRAM_ATTR __attribute__((noinline)) uint32_t lbCore0FetchIram(uint32_t n) {
+    uint32_t t0, t1, ps;
+    __asm__ volatile ("rsil %0, 15" : "=r" (ps));
+    __asm__ volatile ("rsr.ccount %0" : "=r" (t0));
+    __asm__ volatile (LB_FETCH_LOOP("lb_fetch_iram") : "=r" (t1) : "r" (n) : "a8", "a9");
+    __asm__ volatile ("rsr.ccount %0" : "=r" (t1));
+    __asm__ volatile ("wsr.ps %0\n\trsync" :: "r" (ps));
+    return t1 - t0;
+}
+static RTC_IRAM_ATTR __attribute__((noinline)) uint32_t lbCore0FetchRtc(uint32_t n) {
+    uint32_t t0, t1, ps;
+    __asm__ volatile ("rsil %0, 15" : "=r" (ps));
+    __asm__ volatile ("rsr.ccount %0" : "=r" (t0));
+    __asm__ volatile (LB_FETCH_LOOP("lb_fetch_rtc") : "=r" (t1) : "r" (n) : "a8", "a9");
+    __asm__ volatile ("rsr.ccount %0" : "=r" (t1));
+    __asm__ volatile ("wsr.ps %0\n\trsync" :: "r" (ps));
+    return t1 - t0;
+}
+extern "C" void lb_fetch_iram();
+
 // Core 0, from RTC fast memory: n passes of 4 l32i from addr; the cycles.
 static RTC_IRAM_ATTR __attribute__((noinline)) uint32_t lbTimeLoads(uint32_t addr, uint32_t n) {
     uint32_t t0, t1, tmp, ps;
@@ -109,6 +139,18 @@ static LbStat lbMeasure(uint32_t addr) {
     return { c[kReps / 2] * 100 / kLoads, c[0] * 100 / kLoads, c[kReps - 1] * 100 / kLoads };
 }
 
+static constexpr uint32_t kFetchPasses = 20000;
+// Cycles per pass x100 (median, min, max).
+static LbStat lbMeasureFetch(bool iram) {
+    uint32_t c[kReps];
+    for (int i = 0; i < kReps; ++i) {
+        c[i] = iram ? lbCore0FetchIram(kFetchPasses) : lbCore0FetchRtc(kFetchPasses);
+        lbSpin(200);
+    }
+    std::sort(c, c + kReps);
+    return { c[kReps / 2] * 100 / kFetchPasses, c[0] * 100 / kFetchPasses, c[kReps - 1] * 100 / kFetchPasses };
+}
+
 static inline uint32_t bankOf(uint32_t iramAddr) {
     return (MAP_IRAM_TO_DRAM(iramAddr) - SOC_DIRAM_DRAM_LOW) >> 15;
 }
@@ -127,6 +169,10 @@ void loopbufTestRun(uint32_t controlAddr) {
         "control 0x%08x (bank %u)\n", (unsigned)loopAddr, (unsigned)bankOf(loopAddr),
         (unsigned)branchAddr, (unsigned)bankOf(branchAddr), (unsigned)(uint32_t)&lbCore1,
         (unsigned)ctrlAddr, (unsigned)bankOf(ctrlAddr));
+    const uint32_t fetchAddr = (uint32_t)&lb_fetch_iram;
+    LOG("LOOPBUF: core 0's fetch probe 0x%08x (bank %u)\n", (unsigned)fetchAddr, (unsigned)bankOf(fetchAddr));
+    if (bankOf(fetchAddr) != bankOf(loopAddr))
+        LOG("LOOPBUF: WARNING: core 0's fetch probe isn't in core 1's bank\n");
     if (bankOf(loopAddr) != bankOf(branchAddr) || bankOf(ctrlAddr) == bankOf(loopAddr))
         LOG("LOOPBUF: WARNING: the bodies straddle banks or the control shares their bank\n");
     static const char *const names[] = { "loop, buffer on", "loop, buffer off", "branch loop" };
@@ -136,6 +182,9 @@ void loopbufTestRun(uint32_t controlAddr) {
         lbSpin(1000);
         LbStat s = lbMeasure(loopAddr), c = lbMeasure(ctrlAddr);
         LOG("LOOPBUF: round %d core 1 stalled        : bank cycles/load x100 med %u min %u max %u; control med %u min %u max %u\n",
+            round, (unsigned)s.med, (unsigned)s.min, (unsigned)s.max, (unsigned)c.med, (unsigned)c.min, (unsigned)c.max);
+        s = lbMeasureFetch(true); c = lbMeasureFetch(false);
+        LOG("LOOPBUF: round %d core 1 stalled        : FETCH cycles/pass x100 bank med %u min %u max %u; RTC med %u min %u max %u\n",
             round, (unsigned)s.med, (unsigned)s.min, (unsigned)s.max, (unsigned)c.med, (unsigned)c.min, (unsigned)c.max);
         REG_CLR_BIT(SYSTEM_CORE_1_CONTROL_0_REG, SYSTEM_CONTROL_CORE_1_RUNSTALL);
         for (uint32_t m = 0; m < 3; ++m) {
@@ -149,6 +198,10 @@ void loopbufTestRun(uint32_t controlAddr) {
             LOG("LOOPBUF: round %d mode %u %-16s (core 1 MEMCTL 0x%08x): bank cycles/load x100 med %u min %u max %u; control med %u min %u max %u\n",
                 round, (unsigned)m, names[m], (unsigned)now, (unsigned)s.med, (unsigned)s.min,
                 (unsigned)s.max, (unsigned)c.med, (unsigned)c.min, (unsigned)c.max);
+            s = lbMeasureFetch(true); c = lbMeasureFetch(false);
+            LOG("LOOPBUF: round %d mode %u %-16s: FETCH cycles/pass x100 bank med %u min %u max %u; RTC med %u min %u max %u\n",
+                round, (unsigned)m, names[m], (unsigned)s.med, (unsigned)s.min, (unsigned)s.max,
+                (unsigned)c.med, (unsigned)c.min, (unsigned)c.max);
         }
     }
     lbMode = 0;
