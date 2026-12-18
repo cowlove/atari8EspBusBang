@@ -4660,6 +4660,10 @@ void IFLASH_ATTR threadFunc(void *) {
 alignas(16) uint8_t app_cpu_stack[4096];
 void *app_cpu_stack_ptr = app_cpu_stack + sizeof(app_cpu_stack);
 static void IFLASH_ATTR app_cpu_main();
+#ifdef LOOPBUF_TEST
+void lbCore1();
+void loopbufTestRun(uint32_t controlAddr);
+#endif
 static void IFLASH_ATTR app_cpu_init()
 {
     // Reset the reg window. This will shift the A* registers around,
@@ -5870,6 +5874,9 @@ void setup() {
         }
     }
     startCpu1();
+#ifdef LOOPBUF_TEST
+    loopbufTestRun((uint32_t)&iloop_pbi<CartBankSelect::D500_ADDR_BANK_SEL>);   // never returns
+#endif
     busywait(.01);
     sidecarSampling(SidecarSampleAction::Start, 0);   // the bus is ours from here
 #if !defined(CSIM) && CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE
@@ -5955,6 +5962,9 @@ static void app_cpu_main() {
         volatile uintptr_t bad = 4;
         *(volatile uint32_t *)bad = 0;
     }
+#endif
+#ifdef LOOPBUF_TEST
+    lbCore1();   // loopbufTest.cpp: never returns
 #endif
     core1DataBankSel = atariCart.header.type == AtariCart::MegaCart128;
     if (core1DataBankSel)
