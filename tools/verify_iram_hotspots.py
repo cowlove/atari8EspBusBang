@@ -41,6 +41,30 @@ def main():
 
     symbols = parse_symbols(result.stdout)
 
+    # Where IRAM code ends: the bank holding _iram_end also holds the start of
+    # DRAM .data (one set of banks, seen as IRAM and as DRAM), and every bank
+    # after it is data or heap: base RAM, extended banks, buffers, anything
+    # core 1 may load or store at a 6502 access (untracked: its data can be
+    # anywhere). Core 1's data accesses wait out a bank conflict in full (its
+    # fetches mostly don't: exp-loopbuf's LOOPBUF_TEST v3, 2026-12-19: core 1's
+    # loads slowed 75% under core 0's instruction fetches from their bank), so
+    # core 0's hotspots must sit in banks with no data at all: wholly below
+    # _iram_end's bank (SRAM0, 0x40370000-0x40377fff, has no data alias).
+    try:
+        plain = subprocess.run([args.nm, args.elf], check=True, capture_output=True, text=True).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"IRAM hotspot verification could not run nm: {error}", file=sys.stderr)
+        return 2
+    iram_end = None
+    for line in plain.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[2] == "_iram_end":
+            iram_end = int(parts[0], 16)
+    if iram_end is None:
+        print("_iram_end not found (where IRAM code ends and data begins)", file=sys.stderr)
+        return 1
+    data_bank = (iram_end - IRAM_START) // IRAM_BANK_SIZE   # first bank with data in it
+
     def named(prefix):
         return [symbol for symbol in symbols if symbol[2] == prefix or symbol[2].startswith(prefix + "(")]
 
@@ -139,9 +163,18 @@ def main():
         if shared_banks:
             print(f"Hotspot {name} overlaps iloop_pbi IRAM bank(s) {','.join(map(str, shared_banks))}", file=sys.stderr)
             failed = True
+        elif last_bank >= data_bank:
+            print(f"Hotspot {name} 0x{address:08x}..0x{end:08x} reaches bank {last_bank}, which holds data "
+                  f"(IRAM code ends at _iram_end 0x{iram_end:08x}, in bank {data_bank}, beside .data and the heap): "
+                  f"core 1's untracked loads and stores (base RAM, extended banks) can land there",
+                  file=sys.stderr)
+            failed = True
         else:
             print(f"{name}: 0x{address:08x}..0x{end:08x}, banks {first_bank}..{last_bank}")
 
+    if not failed:
+        print(f"core 0 hotspots: all in code-only banks (below bank {data_bank}, where data begins: "
+              f"_iram_end 0x{iram_end:08x})")
     return 1 if failed else 0
 
 
