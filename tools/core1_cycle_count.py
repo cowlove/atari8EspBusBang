@@ -80,7 +80,7 @@ def track(regmap, mn, ops):
         else:
             regmap.pop(regs[0], None)
     elif not re.match(r"s(32|16|8)", mn) and not mn.startswith("b") \
-            and mn not in ("j", "loopnez", "nop", "nop.n"):
+            and mn not in ("j", "loop", "loopnez", "loopgtz", "nop", "nop.n"):
         regmap.pop(regs[0], None)   # anything else that writes regs[0]
 
 

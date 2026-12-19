@@ -385,7 +385,7 @@ static inline __attribute__((always_inline)) void extSelRelease() {
 // with one probe of its own: if the clock has already fallen (a late cycle),
 // a taken branch goes straight to the next cycle's head, 4 cycles from the
 // end of the tail. Otherwise it jumps to the shared wait (ILOOP_WAIT_FALL),
-// whose unrolled probes take 2 cycles each. The tag keeps the tails' asm
+// a zero-overhead `loop` of probes 2 cycles apart. The tag keeps the tails' asm
 // distinct, so GCC can't merge them into one shared tail.
 // Macros, not functions: asm goto can only reach labels in its own function.
 #define ILOOP_TAIL_POLL(tag) do {                                          \
@@ -413,15 +413,25 @@ static inline __attribute__((always_inline)) void extSelRelease() {
                       : "=r" (clk_) ::: waitFall);                         \
         __builtin_unreachable();                                           \
     } while (0)
-#define ILOOP_WAIT_FALL() do {                                             \
+// A zero-overhead `loop` over one probe (2026-12-19): the loop buffer
+// (L0IBUF, on for both cores) serves its passes after the first, so the wait
+// makes no instruction fetches from core 1's IRAM bank, and every probe is 2
+// cycles apart (the 8x unrolled poll it replaces lost cycles to its `j` every
+// 16). exp-loopbuf's LOOPBUF_TEST v3 (.9, 2026-12-19): a buffered `loop` held
+// its speed under any traffic core 0 put on its bank, while a branch loop
+// slowed by up to 8%. The count is a register the loop holds anyway (the
+// GPIO_IN address, ~1.6e9 passes, 13 s); `loop` only reads it. The probe's
+// taken exit leaves LCOUNT non-zero, which matters only to code that runs on
+// sequentially into this loop's end (the `j`), and only the loop does.
+#define ILOOP_WAIT_FALL(countReg) do {                                     \
         uint32_t clk_;                                                     \
         __asm__ goto ("1:\n\t"                                             \
-                      ".rept 8\n\t"                                        \
+                      "loop %1, 2f\n\t"                                    \
                       "ee.get_gpio_in %0\n\t"                              \
-                      "beqz %0, %l[cycleTop]\n\t"                          \
-                      ".endr\n\t"                                          \
+                      "beqz %0, %l[cycleTop]\n"                             \
+                      "2:\n\t"                                             \
                       "j 1b"                                               \
-                      : "=r" (clk_) ::: cycleTop);                         \
+                      : "=r" (clk_) : "r" (countReg) :: cycleTop);         \
         __builtin_unreachable();                                           \
     } while (0)
 
@@ -648,7 +658,7 @@ cycleTop:
         }
     }
 waitFall:
-    ILOOP_WAIT_FALL();
+    ILOOP_WAIT_FALL(gpioInReg);
 }
 #undef mmuState
 
