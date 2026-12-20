@@ -70,7 +70,7 @@ constexpr HwTypeRow hwTypeTable[] = {
     {"800XL",      {   0,      1,       10}},  // 11 / 28 / 38 / 69  .1/.2's tuning; not run as 800XL
     {"600XL",      {   0,      1,       10}},  // 11 / 28 / 38 / 69  .3/.4's tuning; not run as 600XL
     {"130XE",      {   0,      1,       10}},  // 11 / 28 / 38 / 69  as TESTPOOL5; not run as 130XE
-    {"TESTPOOL1",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  800XL: wr sample +2 (.1 compare failures when P5 moved earlier)
+    {"TESTPOOL1",  {   1,      1,       10}},  // exp-align-head1: head 0 -> 1  // 11 / 28 / 38 / 69  800XL: wr sample +2 (.1 compare failures when P5 moved earlier)
     {"TESTPOOL2",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  800XL: as TESTPOOL1
     {"TESTPOOL3",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  600XL: wr sample 8 -> 10 (unified)
     {"TESTPOOL4",  {   0,      1,       10}},  // 11 / 28 / 38 / 69  600XL: as TESTPOOL3
