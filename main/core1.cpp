@@ -420,7 +420,8 @@ static inline __attribute__((always_inline)) void extSelRelease() {
                       "ee.get_gpio_in %0\n\t"                              \
                       "beqz %0, %l[cycleTop]\n\t"                          \
                       ".endr\n\t"                                          \
-                      "j 1b"                                               \
+                      "j 1b\n\t"                                           \
+                      "_nop.n" /* exp-align-probe: never run; moves cycleTop 2 bytes */ \
                       : "=r" (clk_) ::: cycleTop);                         \
         __builtin_unreachable();                                           \
     } while (0)
