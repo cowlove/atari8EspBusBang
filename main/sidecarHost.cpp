@@ -159,6 +159,8 @@ CORE0_HOTSPOTS_ATTR int SidecarHost::handleSio(PbiIocb *pbiRequest, SidecarSioRe
         if (log) {
             for (size_t i = 0; i < sizeof(log->data) && i < len; i++) log->data[i] = request.data[i];
         }
+        sioNote(mmuState, dcb->DUNIT, command, (uint16_t)((dcb->DAUX2 << 8) | dcb->DAUX1), addr, len, true,
+                allCopied || (pbiRequest->req & REQ_FLAG_COPYIN) != 0, request.data);
     }
     SioResponse &response = *reinterpret_cast<SioResponse *>(&request);   // in place: one frame of stack
     const uint32_t t0 = esp_cpu_get_cycle_count();
@@ -185,7 +187,10 @@ CORE0_HOTSPOTS_ATTR int SidecarHost::handleSio(PbiIocb *pbiRequest, SidecarSioRe
     if (log) {
         for (size_t i = 0; i < sizeof(log->data) && i < len; i++) log->data[i] = response.data[i];
     }
-    return pbiScatter(mmuState, pbiRequest, addr, len, response.data, allCopied);
+    const int scattered = pbiScatter(mmuState, pbiRequest, addr, len, response.data, allCopied);
+    sioNote(mmuState, dcb->DUNIT, command, (uint16_t)((dcb->DAUX2 << 8) | dcb->DAUX1), addr, len, false,
+            scattered == RES_FLAG_COPYOUT, response.data);
+    return scattered;
 }
 
 CORE0_HOTSPOTS_ATTR bool SidecarHost::checkPbiRequestHook(PbiIocb *pbiRequest)
