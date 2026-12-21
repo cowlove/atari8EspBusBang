@@ -64,6 +64,20 @@ static constexpr int boardHeadNops = 1, boardRdDataNops = 0, boardWrSampleNops =
 static constexpr int boardHeadNops = 0, boardRdDataNops = 0, boardWrSampleNops = 0;
 #endif
 
+// Fetch alignment (2026-12-20, exp-align-all). The S3 fetches instructions 4
+// bytes at a time, and a taken branch to an instruction that straddles a
+// 4-byte boundary seems to cost a cycle the static counts don't show. The
+// loop's two taken targets, cycleTop (from the clock poll) and the write
+// path (from the R/W test), straddled by accident on master, on every board,
+// and the table was tuned with those stalls in. Both are aligned now
+// (.balign 4 after the poll's j; -falign-jumps=4 on core1.cpp, CMakeLists),
+// so the stalls are gone, and these give back the cycles: P1-P6 where master
+// had them in time, static counts one cycle (P5 two) higher. Aligned without
+// them, .1's write sample came a cycle early: compare failures every ~4
+// x.bat loops (exp-waitfall-loop, exp-align-probe). The build checks both
+// targets' alignment (tools/core1_cycle_count.py).
+static constexpr int fetchAlignHeadNops = 1, fetchAlignWrSampleNops = 1;
+
 // Cycle timing (headNops, rdDataNops, wrSampleNops) comes straight from
 // hwType.h's per-machine table, each an exact cycle count for
 // loopNezDelay() (util.h).
@@ -420,7 +434,8 @@ static inline __attribute__((always_inline)) void extSelRelease() {
                       "ee.get_gpio_in %0\n\t"                              \
                       "beqz %0, %l[cycleTop]\n\t"                          \
                       ".endr\n\t"                                          \
-                      "j 1b"                                               \
+                      "j 1b\n\t"                                           \
+                      ".balign 4"                                          \
                       : "=r" (clk_) ::: cycleTop);                         \
         __builtin_unreachable();                                           \
     } while (0)
@@ -537,7 +552,7 @@ cycleTop:
         // the same stores to a scratch array, ran clean (2026-11-12 A/B).
         L1Block *const block40 = mmuState.extBanks[portb];
         L1Block *const blockC0 = mmuState.osEnL1BlockMux[osSel];
-        loopNezDelay(headNops + boardHeadNops);
+        loopNezDelay(headNops + boardHeadNops + fetchAlignHeadNops);
 
         // Timing critical point #1: >= 17 ticks after clock edge until read of address/control lines
         PROFILE1();
@@ -635,7 +650,7 @@ cycleTop:
             // Map it now, so the cart switch reaches the next cycle.
             mmuState.l1Blocks[l1Block80] = mmuState.basicEnL1BlockMux[(*portbShadow >> 1) & 0x1];
             const unsigned bmonNext = bmonPush<bmonArraySzMask>(hot->mmu.wrHead, hot->bmonWr, r0);
-            loopNezDelay(wrSampleNops + boardWrSampleNops);
+            loopNezDelay(wrSampleNops + boardWrSampleNops + fetchAlignWrSampleNops);
             // MegaCart's loop skips cartBankLatchUpdate()'s 7 cycles minus
             // the (free) mapping index: hold its P5 at 70, where it soaked.
             if constexpr (BankSelect == CartBankSelect::D500_DATA_BANK_SEL) loopNezDelay(6);

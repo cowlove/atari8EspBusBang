@@ -33,6 +33,17 @@ code) on every cycle. One before P1 broke the moveqz block-select build
 (fixed by 546f756): it stalled the address read intermittently. With
 --strict, an l32r before P1 fails the build; the others are reported.
 
+And it checks fetch alignment: every taken branch target inside the cycle
+(the head, entered from the clock poll; the write path, from the R/W test;
+any forward jump) must start on a 4-byte boundary. The S3 fetches 4 bytes
+at a time, and a target that straddles a boundary seems to cost a cycle
+this count can't see; on master they straddled by accident, and a build
+that aligned them moved .1's write sample a cycle earlier: compare failures
+every few x.bat loops (2026-12-20). core1.cpp aligns them (.balign 4,
+-falign-jumps=4) and puts the cycles back as explicit delays; a target out
+of line here means that alignment was lost. With --strict it fails the
+build.
+
 Run as a post-build step; without --strict it reports and never fails.
 """
 import argparse
@@ -122,6 +133,7 @@ def count(insns):
     entry = index.get(max(targets, key=targets.get))
     if entry is None:
         raise CountError("clock poll exit target not an instruction")
+    targets_in_cycle = {"head": insns[entry][0]}
     prologue = {}
     for a, mn, ops in insns[:entry]:
         track(prologue, mn, ops)
@@ -161,6 +173,7 @@ def count(insns):
                 if t <= a:
                     break           # back to the clock poll: cycle done
                 cyc += 3            # forward jump (old loopNezDelay's j over .align)
+                targets_in_cycle[f"{path} jump {a:#x}"] = t
                 i = index[t]
                 continue
             if mn == "loopnez":
@@ -184,6 +197,7 @@ def count(insns):
                 else:
                     cyc += 3
                     i = index[target_of(ops)]
+                    targets_in_cycle["rd refresh skip"] = insns[i][0]
                 continue
             if mn.startswith("b"):
                 if rw_branch_seen:
@@ -194,6 +208,7 @@ def count(insns):
                 if (path == "wr") == taken_is_wr:
                     cyc += 3
                     i = index[target_of(ops)]
+                    targets_in_cycle[f"{path} path"] = insns[i][0]
                 else:
                     cyc += 1
                     i += 1
@@ -206,6 +221,7 @@ def count(insns):
                                                       key=lambda kv: kv[1][0])
                               if pc >= c), "tail"))
             for c, a, lit in l32rs]
+    results["targets"] = targets_in_cycle
     return results
 
 
@@ -220,13 +236,15 @@ def main():
     ap.add_argument("--objdump", required=True)
     ap.add_argument("--elf", required=True)
     ap.add_argument("--strict", action="store_true",
-                    help="fail if an l32r precedes the address read (P1)")
+                    help="fail if an l32r precedes the address read (P1), "
+                    "or a branch target in the cycle isn't 4-byte aligned")
     ap.add_argument("--refresh-bit", type=int, default=21,
                     help="refresh_'s GPIO (CONFIG_A8BB_REFRESH_GPIO)")
     args = ap.parse_args()
     global REFRESH_BIT
     REFRESH_BIT = args.refresh_bit
     bad = set()
+    misaligned = []
     for label, sym in INSTANCES:
         try:
             start, insns = disassemble(args.nm, args.objdump, args.elf, sym)
@@ -242,14 +260,26 @@ def main():
                           f"before {before}: {lit}"
                           + ("  <-- ERROR: literal load in the cycle head"
                              if head else ""))
+            for name, t in sorted(res["targets"].items()):
+                ok = t % 4 == 0
+                if not ok:
+                    misaligned.append((label, name, t))
+                print(f"CORE1 ALIGN {label} {name} @{t:#x}"
+                      + ("" if ok else f"  <-- ERROR: not 4-byte aligned (+{t % 4})"))
         except (CountError, subprocess.CalledProcessError, OSError) as e:
             print(f"CORE1 CYCLES {label}: not counted ({e})")
+    fail = False
     if bad and args.strict:
         print(f"CORE1 L32R: {len(bad)} literal load(s) before the address read; "
               "keep the base pointer in a register (see 546f756)",
               file=sys.stderr)
-        return 1
-    return 0
+        fail = True
+    if misaligned and args.strict:
+        print(f"CORE1 ALIGN: {len(misaligned)} branch target(s) in the cycle not "
+              "4-byte aligned: a fetch stall the counts don't show, a timing "
+              "change (core1.cpp: fetchAlignHeadNops)", file=sys.stderr)
+        fail = True
+    return 1 if fail else 0
 
 
 if __name__ == "__main__":

@@ -42,6 +42,10 @@ idf_component_register(
     LDFRAGMENTS "./link.lf"
 )
 set_source_files_properties(pbi.cpp cio.cpp profile.cpp PROPERTIES COMPILE_OPTIONS "-mtext-section-literals")
+# Core 1's loop: branch targets reached only by a jump (the write path)
+# start on a 4-byte fetch boundary, so their timing doesn't move with the code
+# before them (core1.cpp, fetchAlignHeadNops; checked by core1_cycle_count.py).
+set_source_files_properties(core1.cpp PROPERTIES COMPILE_OPTIONS "-falign-jumps=4")
 # Stop the bare-metal core 1 loop on any panic (see __wrap_esp_panic_handler).
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 add_custom_command(
