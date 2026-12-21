@@ -56,4 +56,24 @@ IRAM_ATTR bool pbiGather(MmuState &ms, PbiIocb *pbiRequest, uint16_t addr, uint1
                          bool allCopied);
 IRAM_ATTR int pbiScatter(MmuState &ms, PbiIocb *pbiRequest, uint16_t addr, uint16_t len, const uint8_t *src,
                          bool allCopied);
+// SIO_RING (2026-12-21): every disk sector write, the Sidecar's (hot,
+// SidecarHost::handleSio()) and main's own (cold, handlePbiRequestCold()),
+// in a ring of the last kSioRing (reads only counted: a compare's reads
+// would push the copy out): unit, command, sector, the 6502's buffer
+// and length, PORTB, the length of the buffer's first mapped run, whether
+// it went through COPYBUF, and a Fletcher-16 of the data as it left main
+// at a write. At a failure exit the ring is listed
+// (sioRingReport()), so the sectors of the copy that went wrong can be held
+// against the disk image the Sidecar saves (tools/sio_ring_check.py): sums
+// that match the image put the damage before main (the 6502's buffer, or
+// main's gather), sums that don't put it after (the link, the Sidecar). A
+// transfer the board doesn't map whole (split, unmapped or copied) is also
+// logged as it comes (SIO_SPLIT:, the first kSioSplitLogs a run). From .1's
+// D2:A (2026-12-20): one sector's bytes 3-124 were the file's data from 45
+// bytes on, found four copies later.
+enum : uint8_t { kSioWrite = 0x01, kSioSplit = 0x02, kSioUnmapped = 0x04, kSioCopied = 0x08 };
+void sioNote(MmuState &ms, uint8_t unit, uint8_t cmd, uint16_t sector, uint16_t addr, uint16_t len,
+                       bool write, bool copied, const uint8_t *data);
+void sioRingReport(bool full);
+
 void dumpScreenToSerial(char tag, uint8_t *mem = NULL);

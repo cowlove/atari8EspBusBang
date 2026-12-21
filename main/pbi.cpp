@@ -356,6 +356,73 @@ IRAM_ATTR int pbiScatter(MmuState &ms, PbiIocb *pbiRequest, uint16_t addr, uint1
     return RES_FLAG_COPYOUT;
 }
 
+// SIO_RING (pbi.h).
+static constexpr int kSioRing = 256;
+static constexpr uint32_t kSioSplitLogs = 64;
+struct SioRec { uint16_t sector, addr, len, run0, sum, sec; uint8_t unit, cmd, flags, portb; };
+DRAM_ATTR static SioRec sioRing[kSioRing];
+DRAM_ATTR static uint32_t sioRingCount = 0, sioReadCount = 0, sioSplitCount = 0, sioCopiedCount = 0;
+
+// IRAM only where the Sidecar's SIO (hot) calls it: standalone, only the
+// cold path does, and the IRAM it would take moved handlePbiRequestHot()
+// into core 1's bank (board v1, 2026-12-21).
+#if A8BB_SIDECAR
+#define SIO_NOTE_ATTR IRAM_ATTR
+#else
+#define SIO_NOTE_ATTR
+#endif
+static SIO_NOTE_ATTR uint16_t fletcher16(const uint8_t *p, uint16_t n) {
+    uint32_t a = 0, b = 0;
+    for (uint16_t i = 0; i < n; i++) {
+        a += p[i];
+        if (a >= 255) a -= 255;
+        b += a;
+        if (b >= 255) b -= 255;
+    }
+    return uint16_t(b << 8 | a);
+}
+
+DRAM_ATTR static const char kSioW[] = "write", kSioR[] = "read";
+SIO_NOTE_ATTR void sioNote(MmuState &ms, uint8_t unit, uint8_t cmd, uint16_t sector, uint16_t addr, uint16_t len,
+                       bool write, bool copied, const uint8_t *data) {
+    uint16_t run0 = 0;
+    uint8_t flags = write ? kSioWrite : 0;
+    if (len) {
+        if (mmuMappedRun(ms, addr, len, &run0) == nullptr) flags |= kSioUnmapped;
+        else if (run0 < len) flags |= kSioSplit;
+    }
+    if (copied) flags |= kSioCopied;
+    // Writes only in the ring: a compare's reads (cmphalt reads ~1000
+    // sectors before its HALT) would push out the copy that went wrong.
+    SioRec rec{sector, addr, len, run0, data && len ? fletcher16(data, len) : uint16_t(0), uint16_t(elapsedSec),
+               unit, cmd, flags, d000Write[0x301]};
+    const SioRec &r = rec;
+    if (write) sioRing[sioRingCount++ % kSioRing] = rec;
+    else sioReadCount++;
+    if (flags & (kSioSplit | kSioUnmapped)) sioSplitCount++;
+    if (flags & kSioCopied) sioCopiedCount++;
+    if ((flags & (kSioSplit | kSioUnmapped | kSioCopied)) && sioSplitCount + sioCopiedCount <= kSioSplitLogs)
+        LOGHOT("SIO_SPLIT: D%u %s cmd $%02x sector %u at $%04x+%u: first mapped run %u%s%s, portb $%02x, sum %04x (%u s)\n",
+               unit, write ? kSioW : kSioR, cmd, sector, addr, len, run0,
+               (flags & kSioUnmapped) ? DRAM_STR(" (unmapped)") : DRAM_STR(""),
+               (flags & kSioCopied) ? DRAM_STR(", through COPYBUF") : DRAM_STR(""), r.portb, r.sum,
+               (unsigned)elapsedSec);
+}
+
+// The exit report's: the counts, and with full (a failure exit) the ring.
+void sioRingReport(bool full) {
+    LOG("SIO_RING: %u sector writes, %u reads; %u not mapped whole, %u through COPYBUF\n", (unsigned)sioRingCount,
+        (unsigned)sioReadCount, (unsigned)sioSplitCount, (unsigned)sioCopiedCount);
+    if (!full) return;
+    for (uint32_t i = sioRingCount > kSioRing ? sioRingCount - kSioRing : 0; i < sioRingCount; i++) {
+        const SioRec &r = sioRing[i % kSioRing];
+        LOG("SIO_RING: #%u D%u %c cmd %02x sector %u $%04x+%u run %u portb %02x sum %04x%s%s%s (%u s)\n",
+            (unsigned)(i + 1), r.unit, (r.flags & kSioWrite) ? 'W' : 'R', r.cmd, r.sector, r.addr, r.len, r.run0,
+            r.portb, r.sum, (r.flags & kSioSplit) ? " split" : "", (r.flags & kSioUnmapped) ? " unmapped" : "",
+            (r.flags & kSioCopied) ? " copied" : "", r.sec);
+    }
+}
+
 // Called from a pbiRequest context to copy in memory from 6502 native ram. 
 //   Sets REQ_FLAG_COPYIN and returns false until successive pbi requests 
 //   have completed the transfer, then finally returns true
@@ -959,6 +1026,7 @@ __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
                         pbiRequest->carry = 0;
                         return RES_FLAG_COMPLETE;
                     }
+                    sioNote(mmuStateSaved, dcb->DUNIT, dcb->DCOMND, sector, addr, dbyt, false, false, direct);
                     dcb->DSTATS = 0x1;
                     pbiRequest->carry = 1;
                     return RES_FLAG_COMPLETE;
@@ -970,7 +1038,10 @@ __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
                 }
                 dcb->DSTATS = 0x1;
                 pbiRequest->carry = 1;
-                return pbiScatter(mmuStateSaved, pbiRequest, addr, dbyt, sioStage, allCopied);
+                const int scattered = pbiScatter(mmuStateSaved, pbiRequest, addr, dbyt, sioStage, allCopied);
+                sioNote(mmuStateSaved, dcb->DUNIT, dcb->DCOMND, sector, addr, dbyt, false,
+                        scattered == RES_FLAG_COPYOUT, sioStage);
+                return scattered;
             }
             if (dcb->DCOMND == 0x50 || dcb->DCOMND == 0xd0 || dcb->DCOMND == 0x57) {  // WRITE sector (ignore verify)
                 uint8_t *from = direct;
@@ -981,6 +1052,8 @@ __attribute__((noinline)) int handlePbiRequestCold(PbiIocb *pbiRequest) {
                         return RES_FLAG_NEED_COPYIN;
                     from = sioStage;
                 }
+                sioNote(mmuStateSaved, dcb->DUNIT, dcb->DCOMND, sector, addr, dbyt, true,
+                        allCopied || (pbiRequest->req & REQ_FLAG_COPYIN) != 0, from);
                 int writeResult = disk->write(from, sector);
                 if (writeResult < 0) {
                     dcb->DSTATS = 0;
