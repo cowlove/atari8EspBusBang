@@ -50,6 +50,7 @@ extern unsigned char cmphalt_buf0[IO_BUFFER_SIZE], cmphalt_buf1[IO_BUFFER_SIZE];
 #define WINDOW 16
 #define MAX_RUNS 4
 #define MAX_DETAIL 6
+#define RUN_BYTES 4     // bytes at a run's start matched against the pattern (patternSource())
 #define MAX_BAD 12
 #define RUN_GAP 16      // differences closer than this are one run (the pattern's
                         // misplaced data differs in every other byte)
@@ -205,6 +206,34 @@ static void crcInit(void) {
     }
 }
 
+// ---- the pattern (D1:A, tools/cmphalt_pattern.py) ----
+
+static unsigned char patternByte(unsigned long off) {
+    unsigned long word = off >> 1;
+    return (unsigned char)((off & 1) ? word >> 8 : word);
+}
+
+// The offset whose pattern bytes b[0..RUN_BYTES) are, at either alignment
+// (the word at 2n holds n, low byte first), or NO_SOURCE: so data moved by an
+// odd count is still found (.1's D2:A, 2026-12-20: 45 bytes on, which the
+// even-offset word read as 5632). Only on a difference: the error path.
+#define NO_SOURCE 0xFFFFFFFFUL
+static unsigned long patternSource(const unsigned char *b) {
+    unsigned long o;
+    unsigned char k, a;
+    for (a = 0; a < 2; ++a) {
+        if (a == 0) o = 2UL * (b[0] | (unsigned int)(b[1] << 8));           // b[0] at an even offset
+        else {
+            unsigned long m = b[1] | (unsigned int)(b[2] << 8);             // b[1] at an even one
+            if (m == 0) continue;
+            o = 2UL * m - 1;
+        }
+        for (k = 0; k < RUN_BYTES && patternByte(o + k) == b[k]; ++k) {}
+        if (k == RUN_BYTES) return o;
+    }
+    return NO_SOURCE;
+}
+
 // ---- a full pass over both files ----
 
 typedef struct {
@@ -213,10 +242,11 @@ typedef struct {
     unsigned long ndiff, firstDiff, lastDiff;     // over the bytes both files have
     unsigned int nruns;
     unsigned long runStart[MAX_RUNS], runLen[MAX_RUNS];
-    // The pattern word (D1:A: the word at offset 2n holds n) at each run's
-    // start, its even offset, in each file: a word m is offset 2m's data.
-    unsigned int runWord[2][MAX_RUNS];
-    unsigned char runWordOk[MAX_RUNS];
+    // Each file's first RUN_BYTES bytes at each run's start, matched against
+    // the pattern at either alignment after the scan (patternSource()): whose
+    // data they are, so a shift by an odd count reads as one.
+    unsigned char runBytes[2][MAX_RUNS][RUN_BYTES];
+    unsigned char runBytesOk[MAX_RUNS];
     unsigned char ndetail;
     unsigned long detailOff[MAX_DETAIL];
     unsigned char detailA[MAX_DETAIL], detailB[MAX_DETAIL];
@@ -267,13 +297,12 @@ __attribute__((section(".text.hi"))) static void scan(Scan *s, char *path[2], un
                 if (s->ndiff == 0) s->firstDiff = off;
                 if (s->ndiff == 0 || off - s->lastDiff >= RUN_GAP) {
                     if (s->nruns < MAX_RUNS) {
-                        unsigned int w = i & ~1U;
                         s->runStart[s->nruns] = off;
                         s->runLen[s->nruns] = 0;
-                        if (w + 1 < n) {
-                            s->runWord[0][s->nruns] = buf[0][w] | (unsigned int)(buf[0][w + 1] << 8);
-                            s->runWord[1][s->nruns] = buf[1][w] | (unsigned int)(buf[1][w + 1] << 8);
-                            s->runWordOk[s->nruns] = 1;
+                        if (i + RUN_BYTES <= n) {
+                            memcpy(s->runBytes[0][s->nruns], buf[0] + i, RUN_BYTES);
+                            memcpy(s->runBytes[1][s->nruns], buf[1] + i, RUN_BYTES);
+                            s->runBytesOk[s->nruns] = 1;
                         }
                     }
                     ++s->nruns;
@@ -323,6 +352,32 @@ static int appendf(char *out, unsigned int size, const char *fmt, unsigned long 
     return 1;
 }
 
+// One run's source in each file: "pass1 run 1003: first has off 1003's data,
+// second off 1048's (45 on)"; pass 0: the failing read's ("read run ...").
+static void logRunSource(int pass, unsigned long off, const unsigned char *b0, const unsigned char *b1) {
+    const unsigned char *b[2];
+    unsigned long src;
+    unsigned char k;
+    b[0] = b0;
+    b[1] = b1;
+    if (pass) sprintf(line, "pass%d run %lu:", pass, off);
+    else sprintf(line, "read run %lu:", off);
+    for (k = 0; k < 2; ++k) {
+        appendf(line, sizeof(line), k ? ", second" : " first", 0, 0, 0, 0);
+        src = patternSource(b[k]);
+        if (src == NO_SOURCE) {
+            appendf(line, sizeof(line), " not the pattern (%02lX%02lX%02lX", b[k][0], b[k][1], b[k][2], 0);
+            appendf(line, sizeof(line), "%02lX)", b[k][3], 0, 0, 0);
+        } else if (src == off) {
+            appendf(line, sizeof(line), " has its own data", 0, 0, 0, 0);
+        } else {
+            if (src > off) appendf(line, sizeof(line), " has off %lu's data (+%lu)", src, src - off, 0, 0);
+            else appendf(line, sizeof(line), " has off %lu's data (-%lu)", src, off - src, 0, 0);
+        }
+    }
+    logLine();
+}
+
 static void logScan(int pass, Scan *s, char *path[2]) {
     unsigned char k;
     unsigned int i;
@@ -341,14 +396,9 @@ static void logScan(int pass, Scan *s, char *path[2]) {
         for (i = 0; i < s->nruns && i < MAX_RUNS; ++i)
             appendf(line, sizeof(line), " %lu+%lu", s->runStart[i], s->runLen[i], 0, 0);
         logLine();
-        for (i = 0; i < s->nruns && i < MAX_RUNS; ++i) {
-            unsigned long even = s->runStart[i] & ~1UL;
-            if (!s->runWordOk[i]) continue;
-            sprintf(line, "pass%d run %lu: word @%lu wants %lu, first %u (@%lu), second %u (@%lu)",
-                    pass, s->runStart[i], even, even / 2, s->runWord[0][i],
-                    2UL * s->runWord[0][i], s->runWord[1][i], 2UL * s->runWord[1][i]);
-            logLine();
-        }
+        for (i = 0; i < s->nruns && i < MAX_RUNS; ++i)
+            if (s->runBytesOk[i])
+                logRunSource(pass, s->runStart[i], s->runBytes[0][i], s->runBytes[1][i]);
         sprintf(line, "pass%d bytes (off:first/second^xor):", pass);
         for (i = 0; i < s->ndetail; ++i)
             appendf(line, sizeof(line), " %lu:%02lX/%02lX^%02lX", s->detailOff[i], s->detailA[i],
@@ -368,11 +418,6 @@ static void logScan(int pass, Scan *s, char *path[2]) {
 }
 
 // ---- the failing read: its whole extent, before the re-seek reads over it ----
-
-static unsigned char patternByte(unsigned long off) {
-    unsigned long word = off >> 1;
-    return (unsigned char)((off & 1) ? word >> 8 : word);
-}
 
 static void firstReadExtent(char *path[2], unsigned char *buf[2], unsigned long chunkStart,
                             unsigned int count) {
@@ -407,6 +452,9 @@ static void firstReadExtent(char *path[2], unsigned char *buf[2], unsigned long 
         for (i = 0; i < nruns && i < MAX_RUNS; ++i)
             appendf(line, sizeof(line), " %lu+%lu", chunkStart + runStart[i], runLen[i], 0, 0);
         logLine();
+        for (i = 0; i < nruns && i < MAX_RUNS; ++i)
+            if (runStart[i] + RUN_BYTES <= count)
+                logRunSource(0, chunkStart + runStart[i], buf[0] + runStart[i], buf[1] + runStart[i]);
     }
     sprintf(line, "read: among them zero %s %u, %s %u; fill $%02X %s %u, %s %u", path[0], zero[0],
             path[1], zero[1], FILL, path[0], fill[0], path[1], fill[1]);
