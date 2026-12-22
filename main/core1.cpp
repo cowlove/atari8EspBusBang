@@ -76,7 +76,24 @@ static constexpr int boardHeadNops = 0, boardRdDataNops = 0, boardWrSampleNops =
 // them, .1's write sample came a cycle early: compare failures every ~4
 // x.bat loops (exp-waitfall-loop, exp-align-probe). The build checks both
 // targets' alignment (tools/core1_cycle_count.py).
-static constexpr int fetchAlignHeadNops = 1, fetchAlignWrSampleNops = 1;
+//
+// The two give-backs are build knobs for A/B tests on .1 (2026-12-22):
+// -DCORE1_ALIGN_HEAD_NOPS=<n> moves P1-P6 and the head's halt_ release
+// (cycleTop's ee.wr_mask_gpio_out comes first, so it moves only with the
+// alignment itself), -DCORE1_ALIGN_WR_NOPS=<n> moves P5 alone (may be
+// negative while the write delay's sum stays >= 0). In time (D500_ADDR,
+// what master ran with its hidden stalls): P1 12, P5 71 at 1/1. 0/0 is
+// exp-align-probe's failing timing (P1 11, P5 69); exp-align-wr11 (P1 11,
+// P5 70) was clean; 1/-1 is P1 and the release as master, P5 alone at 69.
+#ifndef CORE1_ALIGN_HEAD_NOPS
+#define CORE1_ALIGN_HEAD_NOPS 1
+#endif
+#ifndef CORE1_ALIGN_WR_NOPS
+#define CORE1_ALIGN_WR_NOPS 1
+#endif
+static constexpr int fetchAlignHeadNops = CORE1_ALIGN_HEAD_NOPS, fetchAlignWrSampleNops = CORE1_ALIGN_WR_NOPS;
+static_assert(headNops + boardHeadNops + fetchAlignHeadNops >= 0, "CORE1_ALIGN_HEAD_NOPS: the head's delay can't be negative");
+static_assert(wrSampleNops + boardWrSampleNops + fetchAlignWrSampleNops >= 0, "CORE1_ALIGN_WR_NOPS: the write delay can't be negative");
 
 // Cycle timing (headNops, rdDataNops, wrSampleNops) comes straight from
 // hwType.h's per-machine table, each an exact cycle count for
