@@ -113,8 +113,13 @@ ALIGN_RUNS=$(ls stash/*.mainapp.output 2>/dev/null | wc -l)
 # parity picks the work instead: x.bat (cmphalt's loop as it failed, the
 # trigger armed), or the storms (stress.c's read storm with variant B,
 # cmphalt's loop's exact sequence: does the zero page store matter?).
-ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0 -DWR_RESAMPLE=1"
-if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then SLOT1_WORK="-t 3600 ${XLSOAK} -DBMON_DUMP_FULL=1"
+# From 2026-12-23 ~00:35: the 19:29 failure's layout exactly (no
+# WR_RESAMPLE, no CMPHALT_TRIGGER, no BMON_DUMP_FULL: core 1's loop then
+# byte-identical at the same address, $403838A0). With the trigger and
+# WR_RESAMPLE (loop at $40383B4C/$40383B78) 0/0 ran 120 x.bat loops clean
+# after 2 failures in 28: is the failure tied to the layout?
+ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0 -DCMPHALT_TRIGGER=0"
+if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then SLOT1_WORK="-t 3600 ${XLSOAK}"
 else SLOT1_WORK="-t 1800 -bc PORTB_STRESS ${SOAK} -DBOARD_VERSION=2"; fi
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
