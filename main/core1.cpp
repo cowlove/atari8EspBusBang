@@ -675,6 +675,22 @@ cycleTop:
             uint32_t r1 = REG_READ(GPIO_IN1_REG);
             data = (r1 >> bus.data.shift);
             *ramAddr = data;
+#if defined(WR_RESAMPLE) && WR_RESAMPLE
+            // -DWR_RESAMPLE=1 (mmu.h's wrCheck): a halting write (PORTB)
+            // reads the data lines twice more, right after P5 and ~30 cycles
+            // later, for core 0 to compare with P5's byte. Only there: the
+            // 6502 is held from the next cycle, so a longer tail costs
+            // nothing (a late tail would delay the next cycle's P1 and P5).
+            // After P5: the bit test is free for P1-P5.
+            if (__builtin_expect((pageEn & bus.halt_.mask) != 0, 0)) {
+                const uint32_t s2 = REG_READ(GPIO_IN1_REG);
+                loopNezDelay(30);
+                const uint32_t s3 = REG_READ(GPIO_IN1_REG);
+                hot->wrCheck.p5 = r1;
+                hot->wrCheck.s2 = s2;
+                hot->wrCheck.s3 = s3;
+            }
+#endif
             bmonPublish(hot->mmu.wrHead, bmonNext);
             ILOOP_TAIL_POLL(write);
         }

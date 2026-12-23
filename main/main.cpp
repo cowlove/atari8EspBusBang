@@ -1564,6 +1564,44 @@ static IRAM_ATTR void haltNoteKindText(uint8_t kind, char *out, int size) {
     }
     out[n] = 0;
 }
+#if defined(WR_RESAMPLE) && WR_RESAMPLE
+// -DWR_RESAMPLE=1 (2026-12-22): core 1's three samples of each PORTB write's
+// data (mmu.h's wrCheck: P5, the next read, ~30 cycles on), compared at the
+// halt. A difference means P5 caught the 6502's data still moving: the bank
+// core 1 mapped from P5's byte isn't the one the 6502 wrote. The first
+// kWrResampleLogs differences are logged live (after the resume, with the
+// value before it), the totals in the exit report.
+static constexpr uint32_t kWrResampleLogs = 64;
+DRAM_ATTR static uint32_t wrResampleN = 0, wrResampleDiff2 = 0, wrResampleDiff3 = 0, wrResampleDiff23 = 0;
+DRAM_ATTR static uint32_t wrResampleBits2[8], wrResampleBits3[8];
+DRAM_ATTR static uint8_t wrResamplePrev = 0xff;
+DRAM_ATTR static bool wrResamplePending = false;
+DRAM_ATTR static struct { uint32_t n, sec; uint8_t prev, p5, s2, s3; } wrResampleLast;
+static IRAM_ATTR void wrResampleNote() {
+    const uint8_t p5 = core1Hot.wrCheck.p5 >> bus.data.shift;
+    const uint8_t s2 = core1Hot.wrCheck.s2 >> bus.data.shift;
+    const uint8_t s3 = core1Hot.wrCheck.s3 >> bus.data.shift;
+    const uint8_t prev = wrResamplePrev;
+    wrResamplePrev = p5;
+    wrResampleN++;
+    if (p5 == s2 && p5 == s3) return;
+    if (p5 != s2) wrResampleDiff2++;
+    if (p5 != s3) wrResampleDiff3++;
+    if (s2 != s3) wrResampleDiff23++;
+    for (int b = 0; b < 8; b++) {
+        if ((p5 ^ s2) & (1u << b)) wrResampleBits2[b]++;
+        if ((p5 ^ s3) & (1u << b)) wrResampleBits3[b]++;
+    }
+    wrResampleLast = {wrResampleN, (uint32_t)elapsedSec, prev, p5, s2, s3};
+    if (wrResampleDiff2 + wrResampleDiff3 <= kWrResampleLogs) wrResamplePending = true;
+}
+static IRAM_ATTR __attribute__((noinline)) void wrResampleReport() {
+    wrResamplePending = false;
+    LOGHOT("WR_RESAMPLE: PORTB write %u: P5 $%02x, next read $%02x, late $%02x (before: $%02x) (%u s)\n",
+           (unsigned)wrResampleLast.n, wrResampleLast.p5, wrResampleLast.s2, wrResampleLast.s3,
+           wrResampleLast.prev, (unsigned)wrResampleLast.sec);
+}
+#endif
 static IRAM_ATTR void haltNoteAdd(uint16_t haltAddr, uint32_t us) {
     uint8_t kind = haltNoteKind;
     haltNoteKind = 0;
@@ -2990,6 +3028,9 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
 #endif
         ) {
             if (lastWrite == _0xd301) {
+#if defined(WR_RESAMPLE) && WR_RESAMPLE
+                if (config.haltAvailable) wrResampleNote();
+#endif
                 mmuState.l1Blocks[l1Block40] = mmuState.extBanks[d000Write[_0x301]];
 #if EVICT_LIGHT
                 if (config.haltAvailable) evictLightBegin();   // the held byte $00 through a swap
@@ -3056,6 +3097,9 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
                 if (haltRunOnPending) haltRunOnReport();
                 if (haltLongPending) haltLongReport();
                 if (haltNotePending) haltNoteReport();
+#if defined(WR_RESAMPLE) && WR_RESAMPLE
+                if (wrResamplePending) wrResampleReport();
+#endif
 #if defined(HALT_HOLD_US) && HALT_HOLD_US > 0
                 if (haltHoldRunOnPending) haltHoldRunOnReport();
 #endif
@@ -4439,6 +4483,20 @@ void IFLASH_ATTR threadFunc(void *) {
         LOG("SWAP_HALT: #%u: halt %u at $%04x held %u us, held address $%04x:%s (%u s)\n", (unsigned)(i + 1),
             (unsigned)h.idx, h.haltAddr, (unsigned)h.us, h.held, kinds, (unsigned)h.sec);
     }
+#if defined(WR_RESAMPLE) && WR_RESAMPLE
+    LOG("WR_RESAMPLE: %u PORTB writes checked: P5 differs from the next read in %u, from the late read in %u; "
+        "the two later reads differ in %u\n", (unsigned)wrResampleN, (unsigned)wrResampleDiff2,
+        (unsigned)wrResampleDiff3, (unsigned)wrResampleDiff23);
+    LOG("WR_RESAMPLE: by bit D0-D7, next read:");
+    for (int b = 0; b < 8; b++) LOG(" %u", (unsigned)wrResampleBits2[b]);
+    LOG("; late read:");
+    for (int b = 0; b < 8; b++) LOG(" %u", (unsigned)wrResampleBits3[b]);
+    LOG("\n");
+    if (wrResampleDiff2 + wrResampleDiff3)
+        LOG("WR_RESAMPLE: the last: PORTB write %u: P5 $%02x, next read $%02x, late $%02x (before: $%02x) (%u s)\n",
+            (unsigned)wrResampleLast.n, wrResampleLast.p5, wrResampleLast.s2, wrResampleLast.s3,
+            wrResampleLast.prev, (unsigned)wrResampleLast.sec);
+#endif
     sioRingReport(exitFlag < 0);   // the ring itself only at a failure (pbi.h)
     if (haltLongCount)
         LOG("HALT_LONG: the last: halt at $%04x held up to %s%u us: unseen %u us (core 0 then in %s %04x), handled %u us (%u s)\n",

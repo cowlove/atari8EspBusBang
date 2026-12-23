@@ -205,6 +205,14 @@ struct alignas(256) Core1Hot {
     MmuState mmu;
     alignas(256) BmonEntry bmonWr[bmonArraySz];   // writes (bmonArray)
     BmonEntry bmonRd[bmonRdArraySz];              // reads (bmonRdArray)
+#if defined(WR_RESAMPLE) && WR_RESAMPLE
+    // -DWR_RESAMPLE=1 (2026-12-22, exp-align-all): at each halting write
+    // (PORTB), core 1's P5 sample and two more reads of the data lines after
+    // it (the next APB read, then ~30 cycles on), stored before the write's
+    // bmon entry is published; core 0 compares them at the halt (main.cpp,
+    // wrResampleNote()). Does P5 catch the 6502's data still moving?
+    struct { uint32_t p5, s2, s3; } wrCheck;
+#endif
 };
 extern RAM_VOLATILE Core1Hot core1Hot;   // core 1 hot data: .bss (above)
 inline constexpr RAM_VOLATILE MmuState &mmuState = core1Hot.mmu;

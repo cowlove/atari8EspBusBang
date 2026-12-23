@@ -16,9 +16,10 @@ the GPIO_IN address read is shown "+L": it also waits for that APB read.
   P5 write sample  l32i from GPIO_IN1_REG    (0x60004040)   write path
   P6 write release s32i to GPIO_ENABLE1_W1TC (0x60004034)   write path
 
-One branch besides R/W is accepted: the read tail's bit test on refresh_
-(after P3; refresh cycles skip the read bmon push), counted as falling
-through to the push.
+One branch besides R/W is accepted on each path: the read tail's bit test
+on refresh_ (after P3; refresh cycles skip the read bmon push), counted as
+falling through to the push; and the write path's halting-write test after
+P5 (-DWR_RESAMPLE=1), counted as the ordinary write.
 
 The counts are relative: compare builds with them (e.g. tail points not
 earlier than master's), then measure a build with PROFILE_MODE=PIN on the
@@ -199,6 +200,19 @@ def count(insns):
                     i = index[target_of(ops)]
                     targets_in_cycle["rd refresh skip"] = insns[i][0]
                 continue
+            if (mn in ("bany", "bnone", "bbsi", "bbci") and rw_branch_seen and path == "wr"
+                    and "P5" in points):
+                # -DWR_RESAMPLE=1's halting-write test (core1.cpp), after
+                # the write sample: follow the ordinary write (bany/bbsi
+                # taken on halt_'s bit: fall through; bnone/bbci: taken).
+                # The halting write's longer tail is held anyway.
+                if mn in ("bany", "bbsi"):
+                    cyc += 1
+                    i += 1
+                else:
+                    cyc += 3
+                    i = index[target_of(ops)]
+                continue
             if mn.startswith("b"):
                 if rw_branch_seen:
                     raise CountError(f"unexpected second branch {mn} at {a:#x}")
@@ -245,6 +259,7 @@ def main():
     REFRESH_BIT = args.refresh_bit
     bad = set()
     misaligned = []
+    uncounted = []
     for label, sym in INSTANCES:
         try:
             start, insns = disassemble(args.nm, args.objdump, args.elf, sym)
@@ -268,7 +283,13 @@ def main():
                       + ("" if ok else f"  <-- ERROR: not 4-byte aligned (+{t % 4})"))
         except (CountError, subprocess.CalledProcessError, OSError) as e:
             print(f"CORE1 CYCLES {label}: not counted ({e})")
+            uncounted.append(label)
     fail = False
+    if uncounted and args.strict:
+        # Nothing checked either (l32r, alignment): a loop this script can't
+        # follow (a new branch, say) must be taught, not passed unchecked.
+        print(f"CORE1 CYCLES: {', '.join(uncounted)} not counted", file=sys.stderr)
+        fail = True
     if bad and args.strict:
         print(f"CORE1 L32R: {len(bad)} literal load(s) before the address read; "
               "keep the base pointer in a register (see 546f756)",

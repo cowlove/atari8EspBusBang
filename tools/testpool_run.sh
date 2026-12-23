@@ -107,8 +107,11 @@ BARE="-DBOARD_VERSION=3 -DLINK_FAST=1 -DFAKE_CLOCK=1 -DFAKE_SIO=1"
 # every ~4 x.bat loops) and the fix's (1/1: P1 12, P5 71, as master), by the
 # parity of the slot's run count, an hour each. 1/-1 (P5 alone at 69) next.
 ALIGN_RUNS=$(ls stash/*.mainapp.output 2>/dev/null | wc -l)
+# WR_RESAMPLE in both arms (from 2026-12-22 ~20:40): each PORTB write's data
+# read twice more after P5; a difference is logged (WR_RESAMPLE: lines).
 if [ $((ALIGN_RUNS % 2)) = 0 ]; then ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0"
 else ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=1 -DCORE1_ALIGN_WR_NOPS=1"; fi
+ALIGN_AB="${ALIGN_AB} -DWR_RESAMPLE=1"
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
 # (the configuration chosen at boot, else SysConfig::kFallback) the soak's
