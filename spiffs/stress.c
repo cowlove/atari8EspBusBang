@@ -2108,7 +2108,12 @@ PB_CODE static void pbRunAbsX(void) {
 // bad reads was at $7F96-$7FDC, where A8-A14 all rise at once from it. The
 // same instruction (the pointer in the same zero page bytes, saved and put
 // back) over every page of $4000-$7FFF (base RAM, PORTB $FF), filled with
-// lo ^ $5A, errors counted by page.
+// lo ^ hi ^ $5A, errors counted by page. The fill depends on the page: .1's
+// trigger caught core 1 reading A11 low on such a read (2026-12-23: $77BC
+// for $7FBC, the 6502 driving $7FBC on the logic analyzer), and with a
+// fill of lo ^ $5A alone (until then) a wrong high address bit read the
+// same byte: the storms couldn't see it. A wrong read names its source
+// page: got ^ lo ^ $5A.
 __attribute__((used)) volatile uint8_t prHi, prExp, prGot, prY, prBad, prVariant;
 uint32_t prReads = 0, prErrors = 0;
 uint16_t prErrByPage[64];
@@ -2117,7 +2122,7 @@ uint8_t prLogN = 0;
 long prRounds = 0;
 
 PB_CODE static void prFill(void) {
-    for (uint16_t a = 0x3f00; a < 0x8000; a++) *(volatile uint8_t *)a = (uint8_t)a ^ 0x5a;   // the window and $3F (a control)
+    for (uint16_t a = 0x3f00; a < 0x8000; a++) *(volatile uint8_t *)a = (uint8_t)a ^ (uint8_t)(a >> 8) ^ 0x5a;   // the window and $3F (a control)
 }
 PB_CODE static void prRunPage(void) {
     __attribute__((leaf)) asm volatile(
@@ -2141,6 +2146,7 @@ PB_CODE static void prRunPage(void) {
         ".L%=:\n\t"
         "tya\n\t"
         "eor #$5a\n\t"
+        "eor prHi\n\t"
         "sta prExp\n\t"
         "lda ($86),y\n\t"
         "cmp prExp\n\t"
@@ -2154,6 +2160,7 @@ PB_CODE static void prRunPage(void) {
         ".Z%=:\n\t"
         "tya\n\t"
         "eor #$5a\n\t"
+        "eor prHi\n\t"
         "sta $8d\n\t"
         "lda ($86),y\n\t"
         "sta $83\n\t"
@@ -2300,8 +2307,9 @@ static void pbMain(void) {
     while (1) {
         PB_CALL(prRound);
         while (prShown < prLogN) {
-            len = snprintf(line, sizeof line, "PR %u: $%02x%02x read %02x, want %02x", prShown + 1,
-                           prLogHi[prShown], prLogY[prShown], prLogGot[prShown], prLogY[prShown] ^ 0x5a);
+            len = snprintf(line, sizeof line, "PR %u: $%02x%02x read %02x, want %02x (page $%02x's byte)", prShown + 1,
+                           prLogHi[prShown], prLogY[prShown], prLogGot[prShown],
+                           prLogY[prShown] ^ prLogHi[prShown] ^ 0x5a, prLogGot[prShown] ^ prLogY[prShown] ^ 0x5a);
             printf("%s\n", line);
             pbLog(line, len);
             prShown++;

@@ -116,10 +116,17 @@ ALIGN_RUNS=$(ls stash/*.mainapp.output 2>/dev/null | wc -l)
 # (the clean 23:00 build's). Before (12-22 23:15-12-23 01:10): x.bat and
 # the storms by turns, the storms clean (variant B too), x.bat at the
 # 19:29 layout failed again at 32 loops ($7FDC, FC/00).
+# Results: $20 clean twice (60 loops each), $38 failed twice (52 and 36
+# loops), both times A11 read low after $0087 ($77CC for $7FCC, $77BC for
+# $7FBC); the logic analyzer shows the 6502 driving $7FBC: core 1's
+# address read is wrong, not the 6502's pointer byte. From 2026-12-23
+# ~05:10: the loop at $38 on both turns, x.bat and the read storm (its
+# fill now page-dependent: a wrong high address bit reads another byte,
+# which the old lo ^ $5A fill couldn't show) by turns.
 ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0"
-if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then LOOP_POS="-DCORE1_LOOP_ALIGN=64 -DCORE1_LOOP_OFS=32"
-else LOOP_POS="-DCORE1_LOOP_ALIGN=64 -DCORE1_LOOP_OFS=56"; fi
-SLOT1_WORK="-t 3600 ${XLSOAK} ${LOOP_POS}"
+LOOP_POS="-DCORE1_LOOP_ALIGN=64 -DCORE1_LOOP_OFS=56"
+if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then SLOT1_WORK="-t 1800 -bc PORTB_STRESS -DHOT_CACHE_TRAP=1 -DBOARD_VERSION=2 ${LOOP_POS}"
+else SLOT1_WORK="-t 3600 ${XLSOAK} ${LOOP_POS}"; fi
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
 # (the configuration chosen at boot, else SysConfig::kFallback) the soak's
