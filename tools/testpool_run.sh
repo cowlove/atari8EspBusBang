@@ -109,7 +109,7 @@ BARE="-DBOARD_VERSION=3 -DLINK_FAST=1 -DFAKE_CLOCK=1 -DFAKE_SIO=1"
 ALIGN_RUNS=$(ls stash/*.mainapp.output 2>/dev/null | wc -l)
 # WR_RESAMPLE in both arms (from 2026-12-22 ~20:40): each PORTB write's data
 # read twice more after P5; a difference is logged (WR_RESAMPLE: lines).
-if [ $((ALIGN_RUNS % 2)) = 0 ]; then ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0"
+if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0"
 else ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=1 -DCORE1_ALIGN_WR_NOPS=1"; fi
 ALIGN_AB="${ALIGN_AB} -DWR_RESAMPLE=1"
 case "${HW_TYPE}" in

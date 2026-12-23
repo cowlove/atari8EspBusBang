@@ -600,11 +600,6 @@ int main(void) {
             compareCount = firstCount < secondCount ? firstCount : secondCount;
             for (i = 0; i < compareCount; ++i) {
                 if (buffer[0][i] != buffer[1][i]) {
-                    // Main's CMPHALT_TRIGGER: $A8 to $D6F0 (board RAM: harmless
-                    // anywhere) ends the run at once with core 1's bus rings
-                    // frozen, ~1 ms of reads back from here, before the
-                    // logging below moves them on.
-                    *(volatile unsigned char *)0xd6f0 = 0xa8;
                     result = 1;
                     mismatchPosition = position + i + 1;
                     break;

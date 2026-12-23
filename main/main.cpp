@@ -1619,17 +1619,29 @@ static IRAM_ATTR __attribute__((noinline)) void wrResampleReport() {
 #endif
 #endif
 #if CMPHALT_TRIGGER
-// CMPHALT_TRIGGER (2026-12-22; -DCMPHALT_TRIGGER=0 off): cmphalt writes $A8
-// to $D6F0 the moment its compare finds a difference, and core 0 ends the
-// run (-8) with core 1 frozen at once: the bus rings then end ~20 6502
-// cycles after the bad read (the read ring ~1 ms back), where the HALT
-// file's exit came after cmphalt's logging, seconds later. The heads at the
-// trigger are kept for the report.
-DRAM_ATTR uint32_t cmphaltTrigRdHead = 0, cmphaltTrigWrHead = 0;
-static IRAM_ATTR __attribute__((noinline)) void cmphaltTrigger() {
-    cmphaltTrigRdHead = bmonRdHead;
+// CMPHALT_TRIGGER (2026-12-22; -DCMPHALT_TRIGGER=0 off): core 0 ends the
+// run (-8) with core 1 frozen at once when cmphalt's compare finds a
+// difference, so the bus rings end a few 6502 cycles after the bad read
+// (the read ring ~1 ms back), where the HALT file's exit came after
+// cmphalt's logging, seconds later. Two ways in: the read drain sees one
+// of three pairs of reads in a row that only cmphalt's mismatch path makes
+// (the cmphalt.EXE cmphalt.ld loads at a fixed address, as built since
+// .1's failures): its JMP $2A20 ($28F3, then $2A20), then its JSR sprintf
+// ($2AF4, $6554) and JSR logLine ($2AF7, $4423), a JSR's last read then
+// its target; milliseconds apart, so the drain's laps (200k-550k a run:
+// reads skipped) rarely miss all three; an address range alone fired on
+// other programs loaded at $2000 (x.bat's copies). Or a program writes $A8
+// to $D6F0 (board RAM). Not a store in cmphalt's loop: any change to
+// cmphalt.c, even a call after the loop, made the compiler rebuild that
+// loop (CMP ($86),Y, 104 cycles a byte against 121), and the failure may
+// hang on that loop's exact bus pattern. Missed, the HALT file's -8 still
+// follows. A change to cmphalt.c moves the pairs: check its build.
+static constexpr DRAM_ATTR uint32_t cmphaltTrigPairs[3] = {0x28f32a20, 0x2af46554, 0x2af74423};
+DRAM_ATTR uint32_t cmphaltTrigRdIdx = 0, cmphaltTrigWrHead = 0, cmphaltRdPrev = 0;
+static IRAM_ATTR __attribute__((noinline)) void cmphaltTrigger(uint32_t rdIdx) {
+    cmphaltTrigRdIdx = rdIdx;
     cmphaltTrigWrHead = bmonHead;
-    CORE0_EXIT_HOT(1, "-8 CMPHALT_TRIGGER: cmphalt's compare found a difference (read head %u)", cmphaltTrigRdHead);
+    CORE0_EXIT_HOT(1, "-8 CMPHALT_TRIGGER: cmphalt's compare found a difference (read %u)", rdIdx);
 }
 #endif
 static IRAM_ATTR void haltNoteAdd(uint16_t haltAddr, uint32_t us) {
@@ -3045,7 +3057,7 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         // release a PORTB write's halt whose write it had just dropped.
 #if CMPHALT_TRIGGER
         if (lastWrite == _0xd6f0 && d000Write[0x6f0] == 0xa8)
-            cmphaltTrigger();
+            cmphaltTrigger(bmonRdHead);
 #endif
         if (lastWrite == _0xd1ff)
             mmuOnChange();
@@ -3291,6 +3303,14 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonReads() {
         const uint32_t r0 = (bmonRdArray[bmonRdTail & bmonRdArraySzMask].r0 & bmonMask) >> bmonR0Shift;
         bmonRdTail++;   // (refresh cycles aren't in the ring: core 1 skips them)
         wedgeNote(bmonRdTail - 1, r0ToAddr(r0));
+#if CMPHALT_TRIGGER
+        {
+            const uint32_t pair = (cmphaltRdPrev << 16) | r0ToAddr(r0);
+            if (__builtin_expect(pair == cmphaltTrigPairs[0] || pair == cmphaltTrigPairs[1] || pair == cmphaltTrigPairs[2], 0))
+                cmphaltTrigger(bmonRdTail - 1);
+            cmphaltRdPrev = pair;   // the low half: this read
+        }
+#endif
 #ifdef RTIME8_CLOCK
         if (r0ToAddr(r0) == _0xd5b9) {
             rtime8.read(&d000Read[_0x5b9]);
