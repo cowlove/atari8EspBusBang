@@ -109,18 +109,17 @@ BARE="-DBOARD_VERSION=3 -DLINK_FAST=1 -DFAKE_CLOCK=1 -DFAKE_SIO=1"
 ALIGN_RUNS=$(ls stash/*.mainapp.output 2>/dev/null | wc -l)
 # WR_RESAMPLE in both arms (from 2026-12-22 ~20:40): each PORTB write's data
 # read twice more after P5; a difference is logged (WR_RESAMPLE: lines).
-# From 2026-12-22 ~23:15 both arms run 0/0 (the failing timing), and the
-# parity picks the work instead: x.bat (cmphalt's loop as it failed, the
-# trigger armed), or the storms (stress.c's read storm with variant B,
-# cmphalt's loop's exact sequence: does the zero page store matter?).
-# From 2026-12-23 ~00:35: the 19:29 failure's layout exactly (no
-# WR_RESAMPLE, no CMPHALT_TRIGGER, no BMON_DUMP_FULL: core 1's loop then
-# byte-identical at the same address, $403838A0). With the trigger and
-# WR_RESAMPLE (loop at $40383B4C/$40383B78) 0/0 ran 120 x.bat loops clean
-# after 2 failures in 28: is the failure tied to the layout?
-ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0 -DCMPHALT_TRIGGER=0"
-if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then SLOT1_WORK="-t 3600 ${XLSOAK}"
-else SLOT1_WORK="-t 1800 -bc PORTB_STRESS ${SOAK} -DBOARD_VERSION=2"; fi
+# From 2026-12-23 ~01:30: x.bat at 0/0 on both turns, CMPHALT_TRIGGER on,
+# core 1's loop byte-identical to the failures' (no WR_RESAMPLE), only its
+# position moved by the parity (CORE1_LOOP_ALIGN/OFS): $20 mod 64, where
+# all three failures had it ($403838A0 twice, $40383AA0), or $38 mod 64
+# (the clean 23:00 build's). Before (12-22 23:15-12-23 01:10): x.bat and
+# the storms by turns, the storms clean (variant B too), x.bat at the
+# 19:29 layout failed again at 32 loops ($7FDC, FC/00).
+ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0"
+if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then LOOP_POS="-DCORE1_LOOP_ALIGN=64 -DCORE1_LOOP_OFS=32"
+else LOOP_POS="-DCORE1_LOOP_ALIGN=64 -DCORE1_LOOP_OFS=56"; fi
+SLOT1_WORK="-t 3600 ${XLSOAK} ${LOOP_POS}"
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
 # (the configuration chosen at boot, else SysConfig::kFallback) the soak's

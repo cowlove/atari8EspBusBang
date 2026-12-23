@@ -20,6 +20,10 @@ SECTIONS
   .iram0.core1 :
   {
     . = ALIGN(4);
+    /* -DCORE1_LOOP_ALIGN/-DCORE1_LOOP_OFS (top-level CMakeLists.txt): an
+     * experiment's padding; none unless given. */
+    . = DEFINED(core1_loop_align) ? ALIGN(core1_loop_align) : .;
+    . = . + (DEFINED(core1_loop_ofs) ? core1_loop_ofs : 0);
     _iloop_pbi_start = ABSOLUTE(.);
     KEEP(*libmain.a:core1.*(.literal._Z9iloop_pbiIL14CartBankSelect0EEvv .literal._Z9iloop_pbiIL14CartBankSelect1EEvv .literal.iloop_pbi .text.iloop_pbi))
     _iloop_pbi_end = ABSOLUTE(.);

@@ -94,6 +94,16 @@ idf_build_set_property(COMPILE_DEFINITIONS "A8LOG_BOOT_STAMP_MS=10000" APPEND)
 # INSERT AFTER .iram0.text only when the script comes before sections.ld,
 # and build link options precede IDF's -T list.
 idf_build_set_property(LINK_OPTIONS "-T${CMAKE_CURRENT_LIST_DIR}/main/core1_last.ld" APPEND)
+# -DCORE1_LOOP_ALIGN=<n> -DCORE1_LOOP_OFS=<bytes> (an experiment, 2026-12-23):
+# the loop starts at ALIGN(n) + ofs, padding before it, so its position
+# moves and nothing else does (.1's x.bat failures came with the loop at
+# $20 mod 64, none at $0C/$38). Unset: ALIGN(4), as always.
+if(DEFINED CORE1_LOOP_ALIGN)
+    idf_build_set_property(LINK_OPTIONS "-Wl,--defsym=core1_loop_align=${CORE1_LOOP_ALIGN}" APPEND)
+endif()
+if(DEFINED CORE1_LOOP_OFS)
+    idf_build_set_property(LINK_OPTIONS "-Wl,--defsym=core1_loop_ofs=${CORE1_LOOP_OFS}" APPEND)
+endif()
 project(atari8EspBusBang)
 set_property(TARGET ${CMAKE_PROJECT_NAME}.elf APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/main/core1_last.ld")
 
