@@ -1609,7 +1609,14 @@ static IRAM_ATTR __attribute__((noinline)) void wrResampleReport() {
 }
 #endif
 #ifndef CMPHALT_TRIGGER
+// On by default with a Sidecar only: a standalone board v1 build has no
+// IRAM to spare (verify_iram_hotspots.py: handlePbiRequestHot() reached
+// core 1's bank with it, 2026-12-22).
+#if defined(A8BB_SIDECAR) && A8BB_SIDECAR
 #define CMPHALT_TRIGGER 1
+#else
+#define CMPHALT_TRIGGER 0
+#endif
 #endif
 #if CMPHALT_TRIGGER
 // CMPHALT_TRIGGER (2026-12-22; -DCMPHALT_TRIGGER=0 off): cmphalt writes $A8
