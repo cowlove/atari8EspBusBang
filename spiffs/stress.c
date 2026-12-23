@@ -2109,7 +2109,7 @@ PB_CODE static void pbRunAbsX(void) {
 // same instruction (the pointer in the same zero page bytes, saved and put
 // back) over every page of $4000-$7FFF (base RAM, PORTB $FF), filled with
 // lo ^ $5A, errors counted by page.
-__attribute__((used)) volatile uint8_t prHi, prExp, prGot, prY, prBad;
+__attribute__((used)) volatile uint8_t prHi, prExp, prGot, prY, prBad, prVariant;
 uint32_t prReads = 0, prErrors = 0;
 uint16_t prErrByPage[64];
 uint8_t prLogHi[PB_LOGS], prLogY[PB_LOGS], prLogGot[PB_LOGS];
@@ -2129,7 +2129,15 @@ PB_CODE static void prRunPage(void) {
         "sta $86\n\t"
         "lda prHi\n\t"
         "sta $87\n\t"
+        "lda $83\n\t"
+        "pha\n\t"
+        "lda $8d\n\t"
+        "pha\n\t"
         "ldy #0\n\t"
+        "lda prVariant\n\t"
+        "bne .Z%=\n\t"
+        // Variant A: the byte compared in A (as llvm-mos's rebuilt loop
+        // did: 60 clean loops at 0/0).
         ".L%=:\n\t"
         "tya\n\t"
         "eor #$5a\n\t"
@@ -2139,6 +2147,22 @@ PB_CODE static void prRunPage(void) {
         "bne .E%=\n\t"
         "iny\n\t"
         "bne .L%=\n\t"
+        "beq .K%=\n\t"
+        // Variant B: cmphalt's loop as it failed ($28E0-$28EB): a zero
+        // page store, the read, the byte stored to zero page at once ($83),
+        // compared from there.
+        ".Z%=:\n\t"
+        "tya\n\t"
+        "eor #$5a\n\t"
+        "sta $8d\n\t"
+        "lda ($86),y\n\t"
+        "sta $83\n\t"
+        "ldx $8d\n\t"
+        "cpx $83\n\t"
+        "bne .E%=\n\t"
+        "iny\n\t"
+        "bne .Z%=\n\t"
+        ".K%=:\n\t"
         "lda #0\n\t"
         "sta prBad\n\t"
         "beq .D%=\n\t"
@@ -2149,16 +2173,20 @@ PB_CODE static void prRunPage(void) {
         "sta prBad\n\t"
         ".D%=:\n\t"
         "pla\n\t"
+        "sta $8d\n\t"
+        "pla\n\t"
+        "sta $83\n\t"
+        "pla\n\t"
         "sta $87\n\t"
         "pla\n\t"
         "sta $86\n\t"
-        ::: "a", "y", "p", "memory");
+        ::: "a", "x", "y", "p", "memory");
 }
 // Page $7F mostly (x.bat's ~94k reads of $7F96-$7FDC per failure under
 // 0/0), with $7E and $3F as controls now and then, the whole window once a
 // round; half the passes with ANTIC's DMA off, as x.bat runs (SDX_600XL's
 // boot keys: POKE 559,0).
-uint32_t prErrDmaOff = 0;
+uint32_t prErrDmaOff = 0, prErrB = 0;
 uint16_t prErr3f = 0;
 PB_CODE static void prPage(uint8_t hi, uint8_t dmaOff) {
     prHi = hi;
@@ -2166,6 +2194,7 @@ PB_CODE static void prPage(uint8_t hi, uint8_t dmaOff) {
     if (prBad) {
         prErrors++;
         if (dmaOff) prErrDmaOff++;
+        if (prVariant) prErrB++;
         if (hi >= 0x40) prErrByPage[hi - 0x40]++; else prErr3f++;
         prReads += prY;
         if (prLogN < PB_LOGS) {
@@ -2184,7 +2213,9 @@ PB_CODE void prRound(void) {
     *portb = 0xff;
     prFill();
     const uint8_t sdmctl = OS.sdmctl;
-    for (uint8_t dmaOff = 0; dmaOff < 2; dmaOff++) {
+    for (uint8_t half = 0; half < 4; half++) {   // DMA on/off x variant A/B
+        const uint8_t dmaOff = half & 1;
+        prVariant = half >> 1;
         *dmactl = dmaOff ? 0 : sdmctl;
         for (uint8_t hi = 0x40; hi < 0x80; hi++) prPage(hi, dmaOff);
         for (uint16_t pass = 0; pass < 512; pass++) {
@@ -2295,9 +2326,9 @@ static void pbMain(void) {
             pbLog(line, len);
             uint16_t p7f = prErrByPage[63], p7e = prErrByPage[62], other = 0;
             for (uint8_t i = 0; i < 62; i++) other += prErrByPage[i];
-            len = snprintf(line, sizeof line, "PR R%ld n%lu e%lu ($7F %u $7E %u $3F %u other %u) dmaoff %lu",
+            len = snprintf(line, sizeof line, "PR R%ld n%lu e%lu ($7F %u $7E %u $3F %u other %u) dmaoff %lu B %lu",
                            prRounds, (unsigned long)prReads, (unsigned long)prErrors, p7f, p7e, prErr3f, other,
-                           (unsigned long)prErrDmaOff);
+                           (unsigned long)prErrDmaOff, (unsigned long)prErrB);
             printf("%s\n", line);
             pbLog(line, len);
         }

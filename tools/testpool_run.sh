@@ -109,9 +109,13 @@ BARE="-DBOARD_VERSION=3 -DLINK_FAST=1 -DFAKE_CLOCK=1 -DFAKE_SIO=1"
 ALIGN_RUNS=$(ls stash/*.mainapp.output 2>/dev/null | wc -l)
 # WR_RESAMPLE in both arms (from 2026-12-22 ~20:40): each PORTB write's data
 # read twice more after P5; a difference is logged (WR_RESAMPLE: lines).
-if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0"
-else ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=1 -DCORE1_ALIGN_WR_NOPS=1"; fi
-ALIGN_AB="${ALIGN_AB} -DWR_RESAMPLE=1"
+# From 2026-12-22 ~23:15 both arms run 0/0 (the failing timing), and the
+# parity picks the work instead: x.bat (cmphalt's loop as it failed, the
+# trigger armed), or the storms (stress.c's read storm with variant B,
+# cmphalt's loop's exact sequence: does the zero page store matter?).
+ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0 -DWR_RESAMPLE=1"
+if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then SLOT1_WORK="-t 3600 ${XLSOAK} -DBMON_DUMP_FULL=1"
+else SLOT1_WORK="-t 1800 -bc PORTB_STRESS ${SOAK} -DBOARD_VERSION=2"; fi
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
 # (the configuration chosen at boot, else SysConfig::kFallback) the soak's
@@ -123,7 +127,7 @@ case "${HW_TYPE}" in
 # 2026-11-29, later: no -DBOOT_CONFIG: -bc SDX_AUTO writes config/current
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
-"1") tools/boot.sh -sc  -p -t 3600 ${XLSOAK} -DLA_TRIGGER=1 -DBMON_DUMP_FULL=1 ${ALIGN_AB} ;; #800XL; exp-align-all A/B (ALIGN_AB, above) on x.bat with cmphalt's CMPHALT_TRIGGER (the bus rings frozen at the mismatch, listed whole) since 2026-12-22 ~21:56; before: the PORTB and read storms (-t 1800 -bc PORTB_STRESS ${SOAK} -DBOARD_VERSION=2, 21:10-21:56: 0/0 clean, 16M switches, 14M reads); x.bat from 19:29: 0/0 failed twice (8 and 20 loops, $7FDC/$7FB4); before: SDX_XL soak, HALT_DEDIC default, since 2026-12-13; before: LIGHT (-t 1200 -bc SDX_AUTO ${LIGHT} + a HALT_DEDIC coin); LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite v10/v11); analyzers + A15 sampler here since 2026-12-11; HALT_DEDIC A/B per boot since 18:30 UTC 2026-12-11 (forced on 18:07-18:30) 2026-12-11 (17:50 try: halt_ routed to the wrong matrix signal, RDY held low, -6); the lead-in suite with each hold's start marked for the analyzer (RDY edge vs flips) since 17:07 UTC 2026-12-11; before: LONG, the 10k A15 pull-up from 16:21:20 to the run of 17:05:48 UTC (the pull-up may still be fitted)
+"1") tools/boot.sh -sc  -p ${SLOT1_WORK} -DLA_TRIGGER=1 ${ALIGN_AB} ;; #800XL; 0/0 on x.bat and the storms by turns (SLOT1_WORK, above) since 2026-12-22 ~23:15; before: exp-align-all A/B (ALIGN_AB, above) on x.bat with cmphalt's CMPHALT_TRIGGER (the bus rings frozen at the mismatch, listed whole) since 2026-12-22 ~21:56; before: the PORTB and read storms (-t 1800 -bc PORTB_STRESS ${SOAK} -DBOARD_VERSION=2, 21:10-21:56: 0/0 clean, 16M switches, 14M reads); x.bat from 19:29: 0/0 failed twice (8 and 20 loops, $7FDC/$7FB4); before: SDX_XL soak, HALT_DEDIC default, since 2026-12-13; before: LIGHT (-t 1200 -bc SDX_AUTO ${LIGHT} + a HALT_DEDIC coin); LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite v10/v11); analyzers + A15 sampler here since 2026-12-11; HALT_DEDIC A/B per boot since 18:30 UTC 2026-12-11 (forced on 18:07-18:30) 2026-12-11 (17:50 try: halt_ routed to the wrong matrix signal, RDY held low, -6); the lead-in suite with each hold's start marked for the analyzer (RDY edge vs flips) since 17:07 UTC 2026-12-11; before: LONG, the 10k A15 pull-up from 16:21:20 to the run of 17:05:48 UTC (the pull-up may still be fitted)
 "2") tools/boot.sh -sc  -p -t 20000 ${XLSOAK} ;;   # SDX_XL soak since 2026-12-13; before: -t 600 -bc SDX_AUTO ${LIGHT}; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite); sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; the lead-in suite since 2026-12-11 (FLIP before)
 "3") tools/boot.sh -sc  -p -t 20000 ${XL600SOAK} ;;   # SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .1 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 ~18:50 UTC; before: LONG with the A15_PULLUP coin flip (FLIP before that: 0 flips in 133k holds)
 "4") tools/boot.sh -sc  -p -t 20000 ${XL600SOAK} ;;   # SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .3 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 21:20 UTC; before: drawn-out holds 50 ms / 200 ms / 1 s (1 s: A9 drifted at ~30 ms)
