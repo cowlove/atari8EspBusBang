@@ -2117,7 +2117,7 @@ uint8_t prLogN = 0;
 long prRounds = 0;
 
 PB_CODE static void prFill(void) {
-    for (uint16_t a = 0x4000; a < 0x8000; a++) *(volatile uint8_t *)a = (uint8_t)a ^ 0x5a;
+    for (uint16_t a = 0x3f00; a < 0x8000; a++) *(volatile uint8_t *)a = (uint8_t)a ^ 0x5a;   // the window and $3F (a control)
 }
 PB_CODE static void prRunPage(void) {
     __attribute__((leaf)) asm volatile(
@@ -2154,30 +2154,45 @@ PB_CODE static void prRunPage(void) {
         "sta $86\n\t"
         ::: "a", "y", "p", "memory");
 }
+// Page $7F mostly (x.bat's ~94k reads of $7F96-$7FDC per failure under
+// 0/0), with $7E and $3F as controls now and then, the whole window once a
+// round; half the passes with ANTIC's DMA off, as x.bat runs (SDX_600XL's
+// boot keys: POKE 559,0).
+uint32_t prErrDmaOff = 0;
+uint16_t prErr3f = 0;
+PB_CODE static void prPage(uint8_t hi, uint8_t dmaOff) {
+    prHi = hi;
+    prRunPage();
+    if (prBad) {
+        prErrors++;
+        if (dmaOff) prErrDmaOff++;
+        if (hi >= 0x40) prErrByPage[hi - 0x40]++; else prErr3f++;
+        prReads += prY;
+        if (prLogN < PB_LOGS) {
+            prLogHi[prLogN] = hi;
+            prLogY[prLogN] = prY;
+            prLogGot[prLogN] = prGot;
+            prLogN++;
+        }
+    } else {
+        prReads += 256;
+    }
+}
 PB_CODE void prRound(void) {
     asm volatile("sei");
     *nmien = 0;
     *portb = 0xff;
     prFill();
-    for (uint8_t pass = 0; pass < 8; pass++) {
-        for (uint8_t hi = 0x40; hi < 0x80; hi++) {
-            prHi = hi;
-            prRunPage();
-            if (prBad) {
-                prErrors++;
-                prErrByPage[hi - 0x40]++;
-                prReads += prY;
-                if (prLogN < PB_LOGS) {
-                    prLogHi[prLogN] = hi;
-                    prLogY[prLogN] = prY;
-                    prLogGot[prLogN] = prGot;
-                    prLogN++;
-                }
-            } else {
-                prReads += 256;
-            }
+    const uint8_t sdmctl = OS.sdmctl;
+    for (uint8_t dmaOff = 0; dmaOff < 2; dmaOff++) {
+        *dmactl = dmaOff ? 0 : sdmctl;
+        for (uint8_t hi = 0x40; hi < 0x80; hi++) prPage(hi, dmaOff);
+        for (uint16_t pass = 0; pass < 512; pass++) {
+            prPage(0x7f, dmaOff);
+            if ((pass & 7) == 0) { prPage(0x7e, dmaOff); prPage(0x3f, dmaOff); }
         }
     }
+    *dmactl = sdmctl;
     *nmien = 192;
     asm volatile("cli");
     prRounds++;
@@ -2280,8 +2295,9 @@ static void pbMain(void) {
             pbLog(line, len);
             uint16_t p7f = prErrByPage[63], p7e = prErrByPage[62], other = 0;
             for (uint8_t i = 0; i < 62; i++) other += prErrByPage[i];
-            len = snprintf(line, sizeof line, "PR R%ld n%lu e%lu ($7F %u $7E %u other %u)", prRounds,
-                           (unsigned long)prReads, (unsigned long)prErrors, p7f, p7e, other);
+            len = snprintf(line, sizeof line, "PR R%ld n%lu e%lu ($7F %u $7E %u $3F %u other %u) dmaoff %lu",
+                           prRounds, (unsigned long)prReads, (unsigned long)prErrors, p7f, p7e, prErr3f, other,
+                           (unsigned long)prErrDmaOff);
             printf("%s\n", line);
             pbLog(line, len);
         }
