@@ -39,6 +39,7 @@ static constexpr DRAM_ATTR uint16_t _0xff00 = 0xff00;
 static constexpr DRAM_ATTR uint16_t _0xf800 = 0xf800;
 static constexpr DRAM_ATTR uint16_t _0xd000 = 0xd000;
 static constexpr DRAM_ATTR uint16_t _0xd5b9 = 0xd5b9;
+static constexpr DRAM_ATTR uint16_t _0xd6f0 = 0xd6f0;
 static constexpr DRAM_ATTR uint16_t _0x5b9 = 0x5b9;
 
 static constexpr DRAM_ATTR int pbiDeviceNumMask = PDEVNUM;

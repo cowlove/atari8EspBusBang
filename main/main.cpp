@@ -1608,6 +1608,23 @@ static IRAM_ATTR __attribute__((noinline)) void wrResampleReport() {
            wrResampleLast.prev, (unsigned)wrResampleLast.sec);
 }
 #endif
+#ifndef CMPHALT_TRIGGER
+#define CMPHALT_TRIGGER 1
+#endif
+#if CMPHALT_TRIGGER
+// CMPHALT_TRIGGER (2026-12-22; -DCMPHALT_TRIGGER=0 off): cmphalt writes $A8
+// to $D6F0 the moment its compare finds a difference, and core 0 ends the
+// run (-8) with core 1 frozen at once: the bus rings then end ~20 6502
+// cycles after the bad read (the read ring ~1 ms back), where the HALT
+// file's exit came after cmphalt's logging, seconds later. The heads at the
+// trigger are kept for the report.
+DRAM_ATTR uint32_t cmphaltTrigRdHead = 0, cmphaltTrigWrHead = 0;
+static IRAM_ATTR __attribute__((noinline)) void cmphaltTrigger() {
+    cmphaltTrigRdHead = bmonRdHead;
+    cmphaltTrigWrHead = bmonHead;
+    CORE0_EXIT_HOT(1, "-8 CMPHALT_TRIGGER: cmphalt's compare found a difference (read head %u)", cmphaltTrigRdHead);
+}
+#endif
 static IRAM_ATTR void haltNoteAdd(uint16_t haltAddr, uint32_t us) {
     uint8_t kind = haltNoteKind;
     haltNoteKind = 0;
@@ -3019,6 +3036,10 @@ void CORE0_HOTSPOTS_ATTR core0_onBmonChange() {
         // resume6502() under a 6502 running on into the PBI driver, losing
         // its next writes (HALT_RUNON: pushes, $0303, $D842), and could
         // release a PORTB write's halt whose write it had just dropped.
+#if CMPHALT_TRIGGER
+        if (lastWrite == _0xd6f0 && d000Write[0x6f0] == 0xa8)
+            cmphaltTrigger();
+#endif
         if (lastWrite == _0xd1ff)
             mmuOnChange();
         // The halting page ($D3xx): act on the write, then resume
