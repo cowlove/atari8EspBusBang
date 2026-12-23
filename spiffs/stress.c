@@ -1990,12 +1990,218 @@ static void ldMain(void) {
 }
 #endif
 
+#if defined(STRESS_PORTB) && STRESS_PORTB
+// ===========================================================================
+// The PORTB storm (2026-12-22, -DSTRESS_PORTB=1: its own cartridge,
+// stress-portb.car.gz; boot configuration PORTB_STRESS). .1's x.bat
+// failures under exp-align-all's 0/0 timing (CORE1_ALIGN_HEAD_NOPS=0,
+// CORE1_ALIGN_WR_NOPS=0: core 1's write sample, P5, two cycles earlier
+// than master's) were single reads of $00 in the bank window ($7F96-$7FDC)
+// with memory right after: as if the window held the wrong bank for a
+// moment. A PORTB byte sampled while the 6502's data was still moving
+// would do that: core 1 maps the window from the byte it sampled, until
+// the next PORTB write. Here PORTB is written as fast as the 6502 can, each
+// write followed by a read of PB_PROBE in the window, checked against the
+// byte that select's bank holds (seeded per select first). A mismatch names
+// the select written and the bank that answered (what core 1 must have
+// sampled). Two forms of the write, for the byte on the bus the cycle
+// before it: STX/STY abs ($D3, the address's high byte) and STA abs,X (a
+// dummy read of $D301: the PIA drives the old PORTB). IRQs and NMIs off,
+// ANTIC's DMA on.
+#define PB_CODE CART_BANK(7)
+#define PB_CALL(function) CART_CALL(7, (function))
+#define PB_PROBE "$7fdc"
+static volatile uint8_t * const pbProbe = (volatile uint8_t *)0x7fdc;
+static inline uint8_t pbSel(uint8_t i) { return 0x83 | (uint8_t)(i << 2); }   // OS, BASIC off, self test off kept
+uint8_t pbMap[32];                       // what each select reads at PB_PROBE
+uint8_t pbExt[32];                       // that select maps a bank of its own (not base RAM)
+volatile uint8_t pbA, pbB, pbEA, pbEB, pbCount, pbGot, pbWhich;
+uint32_t pbSwitches = 0, pbErrors = 0, pbErrAbs = 0, pbErrAbsX = 0;
+uint16_t pbErrBySel[32];                 // by the select that was written
+long pbRounds = 0;
+uint8_t pbMapBad = 0;
+#define PB_LOGS 64
+uint8_t pbLogged = 0;
+
+PB_CODE static void pbSeed(void) {
+    for (int8_t i = 31; i >= 0; i--) {
+        *portb = pbSel(i);
+        *pbProbe = (uint8_t)i;
+    }
+    *portb = 0xff;
+    *pbProbe = 0xba;
+    for (uint8_t i = 0; i < 32; i++) {
+        *portb = pbSel(i);
+        pbMap[i] = *pbProbe;
+    }
+    *portb = 0xff;
+    for (uint8_t i = 0; i < 32; i++) pbExt[i] = pbMap[i] != 0xba;
+}
+
+// One pair, pbCount passes of A then B. pbWhich: 0 clean, 1 A's read
+// wrong, 2 B's (pbGot what it read, pbCount the passes left).
+PB_CODE static void pbRunAbs(void) {
+    __attribute__((leaf)) asm volatile(
+        "ldx pbA\n\t"
+        "ldy pbB\n\t"
+        ".L%=:\n\t"
+        "stx $d301\n\t"
+        "lda " PB_PROBE "\n\t"
+        "cmp pbEA\n\t"
+        "bne .EA%=\n\t"
+        "sty $d301\n\t"
+        "lda " PB_PROBE "\n\t"
+        "cmp pbEB\n\t"
+        "bne .EB%=\n\t"
+        "dec pbCount\n\t"
+        "bne .L%=\n\t"
+        "lda #0\n\t"
+        "beq .D%=\n\t"
+        ".EA%=:\n\t"
+        "sta pbGot\n\t"
+        "lda #1\n\t"
+        "bne .D%=\n\t"
+        ".EB%=:\n\t"
+        "sta pbGot\n\t"
+        "lda #2\n\t"
+        ".D%=:\n\t"
+        "sta pbWhich\n\t"
+        "lda #$ff\n\t"
+        "sta $d301\n\t"
+        ::: "a", "x", "y", "p", "memory");
+}
+PB_CODE static void pbRunAbsX(void) {
+    __attribute__((leaf)) asm volatile(
+        "ldx #0\n\t"
+        ".L%=:\n\t"
+        "lda pbA\n\t"
+        "sta $d301,x\n\t"
+        "lda " PB_PROBE "\n\t"
+        "cmp pbEA\n\t"
+        "bne .EA%=\n\t"
+        "lda pbB\n\t"
+        "sta $d301,x\n\t"
+        "lda " PB_PROBE "\n\t"
+        "cmp pbEB\n\t"
+        "bne .EB%=\n\t"
+        "dec pbCount\n\t"
+        "bne .L%=\n\t"
+        "lda #0\n\t"
+        "beq .D%=\n\t"
+        ".EA%=:\n\t"
+        "sta pbGot\n\t"
+        "lda #1\n\t"
+        "bne .D%=\n\t"
+        ".EB%=:\n\t"
+        "sta pbGot\n\t"
+        "lda #2\n\t"
+        ".D%=:\n\t"
+        "sta pbWhich\n\t"
+        "lda #$ff\n\t"
+        "sta $d301\n\t"
+        ::: "a", "x", "y", "p", "memory");
+}
+
+// A wrong read, for the report (main loop, out of the bank): kept here.
+uint8_t pbLogA[PB_LOGS], pbLogB[PB_LOGS], pbLogGot[PB_LOGS], pbLogHow[PB_LOGS];
+uint8_t pbLogN = 0;
+
+// One round: every ordered pair of selects, both write forms. A pair of
+// two different extended banks swaps a bank in from PSRAM at every write
+// (with EXT_MEM_SRAM_BANKS=1), ~1.5 ms each: a few passes only.
+PB_CODE void pbRound(void) {
+    asm volatile("sei");
+    *nmien = 0;
+    pbSeed();
+    // The map read twice: a bad seeding isn't a storm failure.
+    for (uint8_t i = 0; i < 32; i++) {
+        *portb = pbSel(i);
+        if (*pbProbe != pbMap[i]) pbMapBad++;
+    }
+    *portb = 0xff;
+    for (uint8_t form = 0; form < 2; form++) {
+        for (uint8_t a = 0; a < 32; a++) {
+            for (uint8_t b = 0; b < 32; b++) {
+                if (a == b) continue;
+                const uint8_t passes = (pbExt[a] && pbExt[b] && pbMap[a] != pbMap[b]) ? 2 : 64;
+                pbA = pbSel(a); pbB = pbSel(b);
+                pbEA = pbMap[a]; pbEB = pbMap[b];
+                pbCount = passes;
+                if (form == 0) pbRunAbs(); else pbRunAbsX();
+                pbSwitches += 2u * (uint8_t)(passes - pbCount);
+                if (pbWhich) {
+                    pbErrors++;
+                    if (form == 0) pbErrAbs++; else pbErrAbsX++;
+                    const uint8_t sel = pbWhich == 1 ? a : b;
+                    pbErrBySel[sel]++;
+                    if (pbLogN < PB_LOGS) {
+                        pbLogA[pbLogN] = pbWhich == 1 ? pbSel(a) : pbSel(b);   // written
+                        pbLogB[pbLogN] = pbWhich == 1 ? pbSel(b) : pbSel(a);   // the select before it
+                        pbLogGot[pbLogN] = pbGot;
+                        pbLogHow[pbLogN] = form;
+                        pbLogN++;
+                    }
+                }
+            }
+        }
+    }
+    *portb = 0xff;
+    *nmien = 192;
+    asm volatile("cli");
+    pbRounds++;
+    *watchdog = 0xde;
+}
+
+static void pbLog(const char *line, int len) {
+    int f = open("J1:LOG", O_CREAT | O_WRONLY);
+    write(f, line, len);
+    close(f);
+}
+
+static void pbMain(void) {
+    char line[80];
+    printf("\n\nPORTB STORM: write, read " PB_PROBE "\nportb $%02x\n", *portb);
+    PB_CALL(pbRound);
+    printf("map:");
+    for (uint8_t i = 0; i < 32; i++) printf(" %02x", pbMap[i]);
+    printf("\n");
+    int len = snprintf(line, sizeof line, "PORTB STORM map %02x %02x %02x %02x %02x %02x %02x %02x ...",
+                       pbMap[0], pbMap[1], pbMap[2], pbMap[3], pbMap[4], pbMap[5], pbMap[6], pbMap[7]);
+    pbLog(line, len);
+    uint8_t shown = 0;
+    while (1) {
+        PB_CALL(pbRound);
+        while (shown < pbLogN) {
+            // got: the probe byte read; the bank that holds it is the select
+            // core 1 mapped (pbMap: select -> byte; $ba base RAM).
+            len = snprintf(line, sizeof line, "PB %lu: wrote %02x (after %02x) %s: read %02x, want %02x",
+                           (unsigned long)(shown + 1), pbLogA[shown], pbLogB[shown],
+                           pbLogHow[shown] ? "sta,x" : "stx", pbLogGot[shown],
+                           pbMap[(pbLogA[shown] >> 2) & 31]);
+            printf("%s\n", line);
+            pbLog(line, len);
+            shown++;
+        }
+        if ((pbRounds & 3) == 0) {
+            len = snprintf(line, sizeof line, "PB R%ld n%lu e%lu (stx %lu sta,x %lu) m%u", pbRounds,
+                           (unsigned long)pbSwitches, (unsigned long)pbErrors, (unsigned long)pbErrAbs,
+                           (unsigned long)pbErrAbsX, pbMapBad);
+            printf("%s\n", line);
+            pbLog(line, len);
+        }
+    }
+}
+#endif
+
 // The report has to fit the 40-column screen with LMARGN 0 (no wrap):
 //   <round> E<ext map> S<swap> O<os> K<cart calls> M<ram test> T<rtime8 errors/timeouts>
 //    x<ext> c<cart> p<pbi> b<basic> [l<late>] k<cal>   (next-cycle misses)
 int main() { 
 #if defined(STRESS_LEADIN) && STRESS_LEADIN
     ldMain();
+#endif
+#if defined(STRESS_PORTB) && STRESS_PORTB
+    pbMain();
 #endif
     printf("\n\n\nS T R E S S\n\n");
     copyCharMap();      // the screen keeps its font while the OS ROM is off
