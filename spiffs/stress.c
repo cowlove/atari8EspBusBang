@@ -2015,7 +2015,7 @@ static volatile uint8_t * const pbProbe = (volatile uint8_t *)0x7fdc;
 static inline uint8_t pbSel(uint8_t i) { return 0x83 | (uint8_t)(i << 2); }   // OS, BASIC off, self test off kept
 uint8_t pbMap[32];                       // what each select reads at PB_PROBE
 uint8_t pbExt[32];                       // that select maps a bank of its own (not base RAM)
-volatile uint8_t pbA, pbB, pbEA, pbEB, pbCount, pbGot, pbWhich;
+__attribute__((used)) volatile uint8_t pbA, pbB, pbEA, pbEB, pbCount, pbGot, pbWhich;
 uint32_t pbSwitches = 0, pbErrors = 0, pbErrAbs = 0, pbErrAbsX = 0;
 uint16_t pbErrBySel[32];                 // by the select that was written
 long pbRounds = 0;
@@ -2102,6 +2102,88 @@ PB_CODE static void pbRunAbsX(void) {
         ::: "a", "x", "y", "p", "memory");
 }
 
+// The read storm (2026-12-22): no PORTB writes, no halts. cmphalt's
+// compare reads its second buffer with LDA ($86),Y: the cycle before the
+// data read fetches the pointer's high byte at $0087, and every one of .1's
+// bad reads was at $7F96-$7FDC, where A8-A14 all rise at once from it. The
+// same instruction (the pointer in the same zero page bytes, saved and put
+// back) over every page of $4000-$7FFF (base RAM, PORTB $FF), filled with
+// lo ^ $5A, errors counted by page.
+__attribute__((used)) volatile uint8_t prHi, prExp, prGot, prY, prBad;
+uint32_t prReads = 0, prErrors = 0;
+uint16_t prErrByPage[64];
+uint8_t prLogHi[PB_LOGS], prLogY[PB_LOGS], prLogGot[PB_LOGS];
+uint8_t prLogN = 0;
+long prRounds = 0;
+
+PB_CODE static void prFill(void) {
+    for (uint16_t a = 0x4000; a < 0x8000; a++) *(volatile uint8_t *)a = (uint8_t)a ^ 0x5a;
+}
+PB_CODE static void prRunPage(void) {
+    __attribute__((leaf)) asm volatile(
+        "lda $86\n\t"
+        "pha\n\t"
+        "lda $87\n\t"
+        "pha\n\t"
+        "lda #0\n\t"
+        "sta $86\n\t"
+        "lda prHi\n\t"
+        "sta $87\n\t"
+        "ldy #0\n\t"
+        ".L%=:\n\t"
+        "tya\n\t"
+        "eor #$5a\n\t"
+        "sta prExp\n\t"
+        "lda ($86),y\n\t"
+        "cmp prExp\n\t"
+        "bne .E%=\n\t"
+        "iny\n\t"
+        "bne .L%=\n\t"
+        "lda #0\n\t"
+        "sta prBad\n\t"
+        "beq .D%=\n\t"
+        ".E%=:\n\t"
+        "sta prGot\n\t"
+        "sty prY\n\t"
+        "lda #1\n\t"
+        "sta prBad\n\t"
+        ".D%=:\n\t"
+        "pla\n\t"
+        "sta $87\n\t"
+        "pla\n\t"
+        "sta $86\n\t"
+        ::: "a", "y", "p", "memory");
+}
+PB_CODE void prRound(void) {
+    asm volatile("sei");
+    *nmien = 0;
+    *portb = 0xff;
+    prFill();
+    for (uint8_t pass = 0; pass < 8; pass++) {
+        for (uint8_t hi = 0x40; hi < 0x80; hi++) {
+            prHi = hi;
+            prRunPage();
+            if (prBad) {
+                prErrors++;
+                prErrByPage[hi - 0x40]++;
+                prReads += prY;
+                if (prLogN < PB_LOGS) {
+                    prLogHi[prLogN] = hi;
+                    prLogY[prLogN] = prY;
+                    prLogGot[prLogN] = prGot;
+                    prLogN++;
+                }
+            } else {
+                prReads += 256;
+            }
+        }
+    }
+    *nmien = 192;
+    asm volatile("cli");
+    prRounds++;
+    *watchdog = 0xde;
+}
+
 // A wrong read, for the report (main loop, out of the bank): kept here.
 uint8_t pbLogA[PB_LOGS], pbLogB[PB_LOGS], pbLogGot[PB_LOGS], pbLogHow[PB_LOGS];
 uint8_t pbLogN = 0;
@@ -2168,8 +2250,16 @@ static void pbMain(void) {
     int len = snprintf(line, sizeof line, "PORTB STORM map %02x %02x %02x %02x %02x %02x %02x %02x ...",
                        pbMap[0], pbMap[1], pbMap[2], pbMap[3], pbMap[4], pbMap[5], pbMap[6], pbMap[7]);
     pbLog(line, len);
-    uint8_t shown = 0;
+    uint8_t shown = 0, prShown = 0;
     while (1) {
+        PB_CALL(prRound);
+        while (prShown < prLogN) {
+            len = snprintf(line, sizeof line, "PR %u: $%02x%02x read %02x, want %02x", prShown + 1,
+                           prLogHi[prShown], prLogY[prShown], prLogGot[prShown], prLogY[prShown] ^ 0x5a);
+            printf("%s\n", line);
+            pbLog(line, len);
+            prShown++;
+        }
         PB_CALL(pbRound);
         while (shown < pbLogN) {
             // got: the probe byte read; the bank that holds it is the select
@@ -2186,6 +2276,12 @@ static void pbMain(void) {
             len = snprintf(line, sizeof line, "PB R%ld n%lu e%lu (stx %lu sta,x %lu) m%u", pbRounds,
                            (unsigned long)pbSwitches, (unsigned long)pbErrors, (unsigned long)pbErrAbs,
                            (unsigned long)pbErrAbsX, pbMapBad);
+            printf("%s\n", line);
+            pbLog(line, len);
+            uint16_t p7f = prErrByPage[63], p7e = prErrByPage[62], other = 0;
+            for (uint8_t i = 0; i < 62; i++) other += prErrByPage[i];
+            len = snprintf(line, sizeof line, "PR R%ld n%lu e%lu ($7F %u $7E %u other %u)", prRounds,
+                           (unsigned long)prReads, (unsigned long)prErrors, p7f, p7e, other);
             printf("%s\n", line);
             pbLog(line, len);
         }
