@@ -1566,12 +1566,13 @@ static IRAM_ATTR void haltNoteKindText(uint8_t kind, char *out, int size) {
 }
 #if defined(WR_RESAMPLE) && WR_RESAMPLE
 // -DWR_RESAMPLE=1 (2026-12-22): core 1's three samples of each PORTB write's
-// data (mmu.h's wrCheck: P5, the next read, ~30 cycles on), compared at the
+// data (mmu.h's wrCheck: P5, the next read, 8 cycles on), compared at the
 // halt. A difference means P5 caught the 6502's data still moving: the bank
-// core 1 mapped from P5's byte isn't the one the 6502 wrote. The first
-// kWrResampleLogs differences are logged live (after the resume, with the
-// value before it), the totals in the exit report.
-static constexpr uint32_t kWrResampleLogs = 64;
+// core 1 mapped from P5's byte isn't the one the 6502 wrote. Differences
+// from the next read are logged live (the first kWrResampleLogs, after the
+// resume, with the value before it), the late read's alone only the first
+// kWrResampleLateLogs (it may land past phi2's fall); totals at the exit.
+static constexpr uint32_t kWrResampleLogs = 64, kWrResampleLateLogs = 4;
 DRAM_ATTR static uint32_t wrResampleN = 0, wrResampleDiff2 = 0, wrResampleDiff3 = 0, wrResampleDiff23 = 0;
 DRAM_ATTR static uint32_t wrResampleBits2[8], wrResampleBits3[8];
 DRAM_ATTR static uint8_t wrResamplePrev = 0xff;
@@ -1592,8 +1593,13 @@ static IRAM_ATTR void wrResampleNote() {
         if ((p5 ^ s2) & (1u << b)) wrResampleBits2[b]++;
         if ((p5 ^ s3) & (1u << b)) wrResampleBits3[b]++;
     }
-    wrResampleLast = {wrResampleN, (uint32_t)elapsedSec, prev, p5, s2, s3};
-    if (wrResampleDiff2 + wrResampleDiff3 <= kWrResampleLogs) wrResamplePending = true;
+    if (p5 != s2) {
+        wrResampleLast = {wrResampleN, (uint32_t)elapsedSec, prev, p5, s2, s3};
+        if (wrResampleDiff2 <= kWrResampleLogs) wrResamplePending = true;
+    } else if (wrResampleDiff3 - wrResampleDiff2 <= kWrResampleLateLogs) {   // late alone (roughly)
+        wrResampleLast = {wrResampleN, (uint32_t)elapsedSec, prev, p5, s2, s3};
+        wrResamplePending = true;
+    }
 }
 static IRAM_ATTR __attribute__((noinline)) void wrResampleReport() {
     wrResamplePending = false;
@@ -4493,7 +4499,7 @@ void IFLASH_ATTR threadFunc(void *) {
     for (int b = 0; b < 8; b++) LOG(" %u", (unsigned)wrResampleBits3[b]);
     LOG("\n");
     if (wrResampleDiff2 + wrResampleDiff3)
-        LOG("WR_RESAMPLE: the last: PORTB write %u: P5 $%02x, next read $%02x, late $%02x (before: $%02x) (%u s)\n",
+        LOG("WR_RESAMPLE: the last logged: PORTB write %u: P5 $%02x, next read $%02x, late $%02x (before: $%02x) (%u s)\n",
             (unsigned)wrResampleLast.n, wrResampleLast.p5, wrResampleLast.s2, wrResampleLast.s3,
             wrResampleLast.prev, (unsigned)wrResampleLast.sec);
 #endif
