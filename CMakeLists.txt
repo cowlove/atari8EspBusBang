@@ -252,6 +252,11 @@ add_custom_command(
     COMMENT "Verifying the system monitor is hot-safe"
     VERBATIM
 )
+# -DADDR_RESAMPLE=1 (main/mmu.h's addrCheck) adds a test to the read tail.
+set(CORE1_COUNT_EXTRA "")
+if(ADDR_RESAMPLE)
+    set(CORE1_COUNT_EXTRA --addr-resample)
+endif()
 add_custom_command(
     TARGET ${PROJECT_NAME}.elf
     POST_BUILD
@@ -260,6 +265,7 @@ add_custom_command(
         --objdump "${CMAKE_OBJDUMP}"
         --elf "$<TARGET_FILE:${PROJECT_NAME}.elf>"
         --refresh-bit "${CONFIG_A8BB_REFRESH_GPIO}"
+        ${CORE1_COUNT_EXTRA}
         --strict
     COMMENT "Core 1 static cycle counts per sample point (P1-P6); no l32r before P1"
     VERBATIM

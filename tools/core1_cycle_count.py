@@ -19,7 +19,9 @@ the GPIO_IN address read is shown "+L": it also waits for that APB read.
 One branch besides R/W is accepted on each path: the read tail's bit test
 on refresh_ (after P3; refresh cycles skip the read bmon push), counted as
 falling through to the push; and the write path's halting-write test after
-P5 (-DWR_RESAMPLE=1), counted as the ordinary write.
+P5 (-DWR_RESAMPLE=1), counted as the ordinary write. With --addr-resample
+(-DADDR_RESAMPLE=1) also the read tail's address re-read test, after P3,
+counted as no difference.
 
 The counts are relative: compare builds with them (e.g. tail points not
 earlier than master's), then measure a build with PROFILE_MODE=PIN on the
@@ -115,6 +117,7 @@ def disassemble(nm, objdump, elf, sym):
 
 
 REFRESH_BIT = 21   # refresh_ in GPIO_IN_REG (CONFIG_A8BB_REFRESH_GPIO; --refresh-bit)
+ADDR_RESAMPLE = False   # --addr-resample: accept that build's read-tail test
 
 
 def count(insns):
@@ -213,6 +216,18 @@ def count(insns):
                     cyc += 3
                     i = index[target_of(ops)]
                 continue
+            if (mn in ("bnez", "bnez.n", "beqz", "beqz.n") and rw_branch_seen and path == "rd"
+                    and "P3" in points and ADDR_RESAMPLE):
+                # -DADDR_RESAMPLE=1's test (core1.cpp: the address lines
+                # read again after P3, a difference recorded): follow no
+                # difference (bnez taken on one: fall through; beqz: taken).
+                if mn.startswith("bnez"):
+                    cyc += 1
+                    i += 1
+                else:
+                    cyc += 3
+                    i = index[target_of(ops)]
+                continue
             if mn.startswith("b"):
                 if rw_branch_seen:
                     raise CountError(f"unexpected second branch {mn} at {a:#x}")
@@ -252,11 +267,14 @@ def main():
     ap.add_argument("--strict", action="store_true",
                     help="fail if an l32r precedes the address read (P1), "
                     "or a branch target in the cycle isn't 4-byte aligned")
+    ap.add_argument("--addr-resample", action="store_true",
+                    help="-DADDR_RESAMPLE=1 build: accept its bnez/beqz after P3 on the read path")
     ap.add_argument("--refresh-bit", type=int, default=21,
                     help="refresh_'s GPIO (CONFIG_A8BB_REFRESH_GPIO)")
     args = ap.parse_args()
-    global REFRESH_BIT
+    global REFRESH_BIT, ADDR_RESAMPLE
     REFRESH_BIT = args.refresh_bit
+    ADDR_RESAMPLE = args.addr_resample
     bad = set()
     misaligned = []
     uncounted = []

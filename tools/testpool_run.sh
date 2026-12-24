@@ -123,8 +123,17 @@ ALIGN_RUNS=$(ls stash/*.mainapp.output 2>/dev/null | wc -l)
 # ~05:10: the loop at $38 on both turns, x.bat and the read storm (its
 # fill now page-dependent: a wrong high address bit reads another byte,
 # which the old lo ^ $5A fill couldn't show) by turns.
-ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0"
-LOOP_POS="-DCORE1_LOOP_ALIGN=64 -DCORE1_LOOP_OFS=56"
+# Results to 12-23 18:00: x.bat failed every run from 10:00 (12 of 12,
+# 3-18 min in), always A11 low on the read after $0087; the storms (A and
+# B) clean between them. From 12-23 ~18:45: both turns -DADDR_RESAMPLE=1
+# (every read's address lines read again in the read tail, a difference
+# logged: ADDR_RESAMPLE lines), and the storm with variant C (cmphalt's
+# loop itself: PC lines, "C n e" on the PR line). The re-read's literals
+# and a spill move the function 16 bytes on: OFS 40 keeps cycleTop through
+# the read path's push at the failing build's offsets mod 64 (checked
+# against 9a4681eb's elf); the write path sits 16 bytes later.
+ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0 -DADDR_RESAMPLE=1"
+LOOP_POS="-DCORE1_LOOP_ALIGN=64 -DCORE1_LOOP_OFS=40"
 if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then SLOT1_WORK="-t 1800 -bc PORTB_STRESS -DHOT_CACHE_TRAP=1 -DBOARD_VERSION=2 ${LOOP_POS}"
 else SLOT1_WORK="-t 3600 ${XLSOAK} ${LOOP_POS}"; fi
 case "${HW_TYPE}" in

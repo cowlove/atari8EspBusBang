@@ -2214,6 +2214,127 @@ PB_CODE static void prPage(uint8_t hi, uint8_t dmaOff) {
         prReads += 256;
     }
 }
+// Variant C (2026-12-23): cmphalt's compare loop itself ($2896-$28EE in
+// the build that failed), instruction for instruction, at its buffers'
+// addresses ($79E2 and $7DE4, cmphalt.ld). It differs from A and B where
+// they didn't fail: the pointer steps by one each byte and is rebuilt in
+// zero page every pass (STA $87 of $7F and STX $86 a few cycles before
+// LDA ($86),Y reads them back), and each pass reads the first buffer
+// first (LDA ($84),Y, $7Bxx). Every .1 failure (14 by 12-23 18:00) was
+// that second read, $7F8C-$7FDC, with A11 low. Both buffers hold the
+// second's fill (lo ^ hi ^ $5A of $7DE4+i), i = 0-$21B (the second up to
+// $7FFF), so a byte from the wrong page differs.
+#define PC_N 0x21c
+__attribute__((used)) volatile uint8_t pcBad, pcGot, pcWant, pcLo, pcHi, pcLo1, pcHi1;
+uint32_t pcReads = 0, pcErrors = 0, pcErrDmaOff = 0;
+uint8_t pcLogLo[PB_LOGS], pcLogHi[PB_LOGS], pcLogGot[PB_LOGS], pcLogWant[PB_LOGS], pcLogHi1[PB_LOGS];
+uint8_t pcLogN = 0;
+PB_CODE static void pcFill(void) {
+    for (uint16_t i = 0; i < PC_N; i++) {
+        const uint16_t a = 0x7de4 + i;
+        const uint8_t v = (uint8_t)a ^ (uint8_t)(a >> 8) ^ 0x5a;
+        *(volatile uint8_t *)a = v;
+        *(volatile uint8_t *)(0x79e2 + i) = v;
+    }
+}
+PB_CODE static void pcRun(void) {
+    __attribute__((leaf)) asm volatile(
+        // llvm-mos's zero page registers, put back at the end.
+        "lda $83\n\tpha\n\tlda $84\n\tpha\n\tlda $85\n\tpha\n\tlda $86\n\tpha\n\t"
+        "lda $87\n\tpha\n\tlda $88\n\tpha\n\tlda $89\n\tpha\n\tlda $8d\n\tpha\n\t"
+        "lda $95\n\tpha\n\tlda $9a\n\tpha\n\t"
+        "lda #0\n\t"
+        "sta $95\n\t"
+        "sta $89\n\t"
+        "sta $88\n\t"
+        "sta $9a\n\t"
+        "ldx #0\n\t"
+        "jmp .S%=\n\t"
+        ".N%=:\n\t"                 // $2896
+        "inc $89\n\t"
+        "bne .T%=\n\t"
+        "inc $88\n\t"
+        ".T%=:\n\t"
+        "ldx $89\n\t"
+        "stx $9a\n\t"
+        "ldx $88\n\t"
+        // The end test (cmphalt's: the length in a struct, here i == PC_N).
+        "cpx #$02\n\t"   // PC_N's high byte
+        
+        "bne .S%=\n\t"
+        "lda $9a\n\t"
+        "cmp #$1c\n\t"   // and low
+        "beq .K%=\n\t"
+        ".S%=:\n\t"                 // $28b2
+        "ldy $9a\n\t"
+        "sty $89\n\t"
+        "lda #$e2\n\t"
+        "ldy #0\n\t"
+        "clc\n\t"
+        "adc $9a\n\t"
+        "sta $85\n\t"
+        "stx $86\n\t"
+        "stx $88\n\t"
+        "lda #$79\n\t"
+        "adc $86\n\t"
+        "ldx $85\n\t"
+        "stx $84\n\t"
+        "sta $85\n\t"
+        "lda #$e4\n\t"
+        "clc\n\t"
+        "adc $9a\n\t"
+        "sta $83\n\t"
+        "lda #$7d\n\t"
+        "adc $86\n\t"
+        "sta $87\n\t"
+        "ldy $95\n\t"
+        "ldx $83\n\t"
+        "stx $86\n\t"
+        "lda ($84),y\n\t"           // $28e0: the first buffer
+        "sta $8d\n\t"
+        "lda ($86),y\n\t"           // $28e4: the second ($0086, $0087, then $7Fxx)
+        "sta $83\n\t"
+        "ldy $8d\n\t"
+        "cpy $83\n\t"
+        "bne .E%=\n\t"
+        "jmp .N%=\n\t"
+        ".E%=:\n\t"
+        "sta pcGot\n\t"
+        "sty pcWant\n\t"
+        "lda $86\n\tsta pcLo\n\tlda $87\n\tsta pcHi\n\t"
+        "lda $84\n\tsta pcLo1\n\tlda $85\n\tsta pcHi1\n\t"
+        "lda #1\n\t"
+        "sta pcBad\n\t"
+        "bne .D%=\n\t"
+        ".K%=:\n\t"
+        "lda #0\n\t"
+        "sta pcBad\n\t"
+        ".D%=:\n\t"
+        "pla\n\tsta $9a\n\tpla\n\tsta $95\n\tpla\n\tsta $8d\n\tpla\n\tsta $89\n\t"
+        "pla\n\tsta $88\n\tpla\n\tsta $87\n\tpla\n\tsta $86\n\tpla\n\tsta $85\n\t"
+        "pla\n\tsta $84\n\tpla\n\tsta $83\n\t"
+        ::: "a", "x", "y", "p", "memory");
+}
+PB_CODE static void pcPass(uint8_t dmaOff) {
+    pcRun();
+    if (pcBad) {
+        pcErrors++;
+        if (dmaOff) pcErrDmaOff++;
+        const uint16_t at = ((uint16_t)pcHi << 8) | pcLo;
+        pcReads += at - 0x7de4;
+        if (pcLogN < PB_LOGS) {
+            pcLogLo[pcLogN] = pcLo;
+            pcLogHi[pcLogN] = pcHi;
+            pcLogGot[pcLogN] = pcGot;
+            pcLogWant[pcLogN] = pcWant;
+            pcLogHi1[pcLogN] = pcHi1;
+            pcLogN++;
+        }
+    } else {
+        pcReads += PC_N;
+    }
+}
+
 PB_CODE void prRound(void) {
     asm volatile("sei");
     *nmien = 0;
@@ -2229,6 +2350,13 @@ PB_CODE void prRound(void) {
             prPage(0x7f, dmaOff);
             if ((pass & 7) == 0) { prPage(0x7e, dmaOff); prPage(0x3f, dmaOff); }
         }
+    }
+    // Variant C last: its fill rewrites $79E2-$7BFD (A and B's next round
+    // fills again first).
+    pcFill();
+    for (uint8_t dmaOff = 0; dmaOff < 2; dmaOff++) {
+        *dmactl = dmaOff ? 0 : sdmctl;
+        for (uint8_t pass = 0; pass < 128; pass++) pcPass(dmaOff);
     }
     *dmactl = sdmctl;
     *nmien = 192;
@@ -2293,8 +2421,18 @@ static void pbLog(const char *line, int len) {
     close(f);
 }
 
+// A wrong read of the read storm (variant A/B: 'R'; C: 'C'). got ^ lo ^ $5A:
+// the high byte of the address whose byte it is.
+static void prBadLog(char tag, uint8_t n, uint8_t hi, uint8_t lo, uint8_t got, uint8_t want) {
+    char line[64];
+    int len = snprintf(line, sizeof line, "P%c %u: $%02x%02x read %02x, want %02x (page $%02x's byte)", tag, n, hi, lo,
+                       got, want, got ^ lo ^ 0x5a);
+    printf("%s\n", line);
+    pbLog(line, len);
+}
+
 static void pbMain(void) {
-    char line[80];
+    char line[96];
     printf("\n\nPORTB STORM: write, read " PB_PROBE "\nportb $%02x\n", *portb);
     PB_CALL(pbRound);
     printf("map:");
@@ -2303,16 +2441,17 @@ static void pbMain(void) {
     int len = snprintf(line, sizeof line, "PORTB STORM map %02x %02x %02x %02x %02x %02x %02x %02x ...",
                        pbMap[0], pbMap[1], pbMap[2], pbMap[3], pbMap[4], pbMap[5], pbMap[6], pbMap[7]);
     pbLog(line, len);
-    uint8_t shown = 0, prShown = 0;
+    uint8_t shown = 0, prShown = 0, pcShown = 0;
     while (1) {
         PB_CALL(prRound);
         while (prShown < prLogN) {
-            len = snprintf(line, sizeof line, "PR %u: $%02x%02x read %02x, want %02x (page $%02x's byte)", prShown + 1,
-                           prLogHi[prShown], prLogY[prShown], prLogGot[prShown],
-                           prLogY[prShown] ^ prLogHi[prShown] ^ 0x5a, prLogGot[prShown] ^ prLogY[prShown] ^ 0x5a);
-            printf("%s\n", line);
-            pbLog(line, len);
+            prBadLog('R', prShown + 1, prLogHi[prShown], prLogY[prShown], prLogGot[prShown],
+                     prLogY[prShown] ^ prLogHi[prShown] ^ 0x5a);
             prShown++;
+        }
+        while (pcShown < pcLogN) {
+            prBadLog('C', pcShown + 1, pcLogHi[pcShown], pcLogLo[pcShown], pcLogGot[pcShown], pcLogWant[pcShown]);
+            pcShown++;
         }
         PB_CALL(pbRound);
         while (shown < pbLogN) {
@@ -2334,9 +2473,11 @@ static void pbMain(void) {
             pbLog(line, len);
             uint16_t p7f = prErrByPage[63], p7e = prErrByPage[62], other = 0;
             for (uint8_t i = 0; i < 62; i++) other += prErrByPage[i];
-            len = snprintf(line, sizeof line, "PR R%ld n%lu e%lu ($7F %u $7E %u $3F %u other %u) dmaoff %lu B %lu",
+            // C: variant C's reads and errors (dmaoff: A's, B's and C's).
+            len = snprintf(line, sizeof line, "PR R%ld n%lu e%lu ($7F %u $7E %u $3F %u other %u) dmaoff %lu B %lu C n%lu e%lu",
                            prRounds, (unsigned long)prReads, (unsigned long)prErrors, p7f, p7e, prErr3f, other,
-                           (unsigned long)prErrDmaOff, (unsigned long)prErrB);
+                           (unsigned long)(prErrDmaOff + pcErrDmaOff), (unsigned long)prErrB,
+                           (unsigned long)pcReads, (unsigned long)pcErrors);
             printf("%s\n", line);
             pbLog(line, len);
         }

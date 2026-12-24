@@ -650,6 +650,22 @@ cycleTop:
             if (__builtin_expect((r0 & bus.refresh_.mask) != 0, 1))
 #endif
                 bmonPublish(hot->mmu.rdHead, bmonPush<bmonRdArraySzMask>(hot->mmu.rdHead, hot->bmonRd, r0));
+#if defined(ADDR_RESAMPLE) && ADDR_RESAMPLE
+            {   // mmu.h's addrCheck: the address lines again, ~10 cycles after P3.
+                const uint32_t r2 = REG_READ(gpioInReg);
+                uint32_t diff = r0 ^ r2;
+                // GPIO1-17 only (A0-A15 and R/W on both pin maps): two
+                // shifts, not a mask (a 17-bit constant would be an l32r).
+                __asm__ ("srli %0, %0, 1\n\tslli %0, %0, 15" : "+r" (diff));
+                if (__builtin_expect(diff != 0, 0)) {
+                    const unsigned n = hot->addrCheck.n;
+                    hot->addrCheck.last[n & 15].r0 = r0;
+                    hot->addrCheck.last[n & 15].r2 = r2;
+                    hot->addrCheck.last[n & 15].head = hot->mmu.rdHead;
+                    hot->addrCheck.n = n + 1;
+                }
+            }
+#endif
             ILOOP_TAIL_RISE_THEN_WAIT(read);
         } else {
             // The D500_ADDR scheme's bank: a write to $D500-$D51F selects it.

@@ -4551,6 +4551,18 @@ void IFLASH_ATTR threadFunc(void *) {
             (unsigned)wrResampleLast.n, wrResampleLast.p5, wrResampleLast.s2, wrResampleLast.s3,
             wrResampleLast.prev, (unsigned)wrResampleLast.sec);
 #endif
+#if defined(ADDR_RESAMPLE) && ADDR_RESAMPLE
+    {   // mmu.h's addrCheck, the newest 16 (core 1 is stopped by now).
+        const uint32_t n = core1Hot.addrCheck.n;
+        LOG("ADDR_RESAMPLE: %u read cycles' address lines differ between P1 and the re-read\n", (unsigned)n);
+        for (uint32_t i = n > 16 ? n - 16 : 0; i < n; i++) {
+            const uint32_t r0 = core1Hot.addrCheck.last[i & 15].r0, r2 = core1Hot.addrCheck.last[i & 15].r2;
+            LOG("ADDR_RESAMPLE: #%u: P1 $%04x, re-read $%04x, differ %08x (GPIO_IN %08x, %08x; read ring head %u)\n",
+                (unsigned)(i + 1), r0ToAddr(r0), r0ToAddr(r2), (unsigned)(r0 ^ r2), (unsigned)r0, (unsigned)r2,
+                (unsigned)core1Hot.addrCheck.last[i & 15].head);
+        }
+    }
+#endif
     sioRingReport(exitFlag < 0);   // the ring itself only at a failure (pbi.h)
     if (haltLongCount)
         LOG("HALT_LONG: the last: halt at $%04x held up to %s%u us: unseen %u us (core 0 then in %s %04x), handled %u us (%u s)\n",

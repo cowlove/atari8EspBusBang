@@ -537,6 +537,23 @@ template <bool Hot> static inline __attribute__((always_inline)) void ioStatusLi
         elapsedSec/3600, (elapsedSec/60)%60, elapsedSec%60, ioCount,  
         ioCount - ioLastIoCount, 
         pbiInterruptCount, pbiIrqHot, haltCount, extMem.evictCount, extMem.swapCount, ioDieTemp.c);
+#if defined(ADDR_RESAMPLE) && ADDR_RESAMPLE
+    // mmu.h's addrCheck: the count, and the newest difference since the last
+    // line (the first 64 such lines; the newest 16 at the exit, main.cpp).
+    {
+        static DRAM_ATTR uint32_t addrCheckShown = 0, addrCheckLines = 0;
+        const uint32_t n = core1Hot.addrCheck.n;
+        IOLINE(" addr2 %u", (unsigned)n);
+        if (n != addrCheckShown && addrCheckLines < 64) {
+            addrCheckLines++;
+            const uint32_t r0 = core1Hot.addrCheck.last[(n - 1) & 15].r0;
+            const uint32_t r2 = core1Hot.addrCheck.last[(n - 1) & 15].r2;
+            IOLINE("\nADDR_RESAMPLE: %u: P1 $%04x, re-read $%04x (GPIO_IN %08x then %08x; %u new)",
+                   (unsigned)n, r0ToAddr(r0), r0ToAddr(r2), (unsigned)r0, (unsigned)r2, (unsigned)(n - addrCheckShown));
+        }
+        addrCheckShown = n;
+    }
+#endif
 #if A8BB_SIDECAR
     // (A macro, not a lambda: a lambda's body could land in flash.)
 #define IOLINE_FAULTS(s) ((s).reads_torn + (s).reads_crc + (s).reads_no_lock + (s).reads_stalled)

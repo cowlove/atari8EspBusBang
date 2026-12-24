@@ -213,6 +213,17 @@ struct alignas(256) Core1Hot {
     // wrResampleNote()). Does P5 catch the 6502's data still moving?
     struct { uint32_t p5, s2, s3; } wrCheck;
 #endif
+#if defined(ADDR_RESAMPLE) && ADDR_RESAMPLE
+    // -DADDR_RESAMPLE=1 (2026-12-23, exp-align-all): every read cycle's
+    // GPIO_IN read again in the read tail (after P3 and the bmon push; the
+    // tail waits for phi2 anyway), its address and R/W bits (GPIO1-17)
+    // compared with P1's r0. A difference: n counts it and last[] keeps the
+    // newest 16 (both samples, and the read ring's head at the time: r0 is
+    // that ring's newest entry unless it was a refresh cycle). .1's
+    // failures read A11 low at P1 while the logic analyzer saw it high at
+    // the card from ~50 ns: is it still low ~200 ns after the fall?
+    struct { uint32_t n; struct { uint32_t r0, r2, head; } last[16]; } addrCheck;
+#endif
 };
 extern RAM_VOLATILE Core1Hot core1Hot;   // core 1 hot data: .bss (above)
 inline constexpr RAM_VOLATILE MmuState &mmuState = core1Hot.mmu;
