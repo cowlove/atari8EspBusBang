@@ -2225,9 +2225,26 @@ PB_CODE static void prPage(uint8_t hi, uint8_t dmaOff) {
 // second's fill (lo ^ hi ^ $5A of $7DE4+i), i = 0-$21B (the second up to
 // $7FFF), so a byte from the wrong page differs.
 #define PC_N 0x21c
+// The variants (2026-12-24): what in C makes A11 late? Each removes one
+// thing C does and B doesn't, and runs interleaved with C, pass by pass,
+// so all four share whatever the machine is doing at the time:
+//   C  cmphalt's loop, verbatim;
+//   N  C without the first buffer's read: LDA ($84),Y (its $0084/$0085
+//      reads and the $7Bxx read, 7 cycles before the bad one) replaced by
+//      the expected byte computed from the pointer (LDA $83 / EOR $87 /
+//      EOR #$5A); STA $8D / LDA ($86),Y as in C;
+//   3  C with its first buffer at $71E2: the read 7 cycles before at
+//      $73xx (A11 low) instead of $7Bxx (A11 high);
+//   L  B with the pointer's low byte $80 (B's is $00): $0086 reads $80,
+//      Y 0-$7F, so $7F80-$7FFF; the pointer set once a page, not every byte.
+#define PV_C 0
+#define PV_N 1
+#define PV_3 2
+#define PV_L 3
 __attribute__((used)) volatile uint8_t pcBad, pcGot, pcWant, pcLo, pcHi, pcLo1, pcHi1;
 uint32_t pcReads = 0, pcErrors = 0, pcErrDmaOff = 0;
-uint8_t pcLogLo[PB_LOGS], pcLogHi[PB_LOGS], pcLogGot[PB_LOGS], pcLogWant[PB_LOGS], pcLogHi1[PB_LOGS];
+uint32_t pvReads[4], pvErrors[4], pvErrDmaOff[4];
+uint8_t pcLogLo[PB_LOGS], pcLogHi[PB_LOGS], pcLogGot[PB_LOGS], pcLogWant[PB_LOGS], pcLogHi1[PB_LOGS], pcLogVar[PB_LOGS];
 uint8_t pcLogN = 0;
 PB_CODE static void pcFill(void) {
     for (uint16_t i = 0; i < PC_N; i++) {
@@ -2235,104 +2252,190 @@ PB_CODE static void pcFill(void) {
         const uint8_t v = (uint8_t)a ^ (uint8_t)(a >> 8) ^ 0x5a;
         *(volatile uint8_t *)a = v;
         *(volatile uint8_t *)(0x79e2 + i) = v;
+        *(volatile uint8_t *)(0x71e2 + i) = v;   // variant 3's first buffer
     }
 }
+// cmphalt's loop; FIRST: the first buffer's read (C's LDA ($84),Y), HI1:
+// the first buffer's high byte at i = 0 ($79 for $79E2).
+#define PC_BODY(FIRST, HI1) \
+        "lda $83\n\tpha\n\tlda $84\n\tpha\n\tlda $85\n\tpha\n\tlda $86\n\tpha\n\t" \
+        "lda $87\n\tpha\n\tlda $88\n\tpha\n\tlda $89\n\tpha\n\tlda $8d\n\tpha\n\t" \
+        "lda $95\n\tpha\n\tlda $9a\n\tpha\n\t" \
+        "lda #0\n\t" \
+        "sta $95\n\t" \
+        "sta $89\n\t" \
+        "sta $88\n\t" \
+        "sta $9a\n\t" \
+        "ldx #0\n\t" \
+        "jmp .S%=\n\t" \
+        ".N%=:\n\t"                 /* $2896 */ \
+        "inc $89\n\t" \
+        "bne .T%=\n\t" \
+        "inc $88\n\t" \
+        ".T%=:\n\t" \
+        "ldx $89\n\t" \
+        "stx $9a\n\t" \
+        "ldx $88\n\t" \
+        /* The end test (cmphalt's: the length in a struct, here i == PC_N). */ \
+        "cpx #$02\n\t"   /* PC_N's high byte */ \
+        "bne .S%=\n\t" \
+        "lda $9a\n\t" \
+        "cmp #$1c\n\t"   /* and low */ \
+        "beq .K%=\n\t" \
+        ".S%=:\n\t"                 /* $28b2 */ \
+        "ldy $9a\n\t" \
+        "sty $89\n\t" \
+        "lda #$e2\n\t" \
+        "ldy #0\n\t" \
+        "clc\n\t" \
+        "adc $9a\n\t" \
+        "sta $85\n\t" \
+        "stx $86\n\t" \
+        "stx $88\n\t" \
+        "lda #" HI1 "\n\t" \
+        "adc $86\n\t" \
+        "ldx $85\n\t" \
+        "stx $84\n\t" \
+        "sta $85\n\t" \
+        "lda #$e4\n\t" \
+        "clc\n\t" \
+        "adc $9a\n\t" \
+        "sta $83\n\t" \
+        "lda #$7d\n\t" \
+        "adc $86\n\t" \
+        "sta $87\n\t" \
+        "ldy $95\n\t" \
+        "ldx $83\n\t" \
+        "stx $86\n\t" \
+        FIRST                       /* $28e0: the first buffer */ \
+        "sta $8d\n\t" \
+        "lda ($86),y\n\t"           /* $28e4: the second ($0086, $0087, then $7Fxx) */ \
+        "sta $83\n\t" \
+        "ldy $8d\n\t" \
+        "cpy $83\n\t" \
+        "bne .E%=\n\t" \
+        "jmp .N%=\n\t" \
+        ".E%=:\n\t" \
+        "sta pcGot\n\t" \
+        "sty pcWant\n\t" \
+        "lda $86\n\tsta pcLo\n\tlda $87\n\tsta pcHi\n\t" \
+        "lda $84\n\tsta pcLo1\n\tlda $85\n\tsta pcHi1\n\t" \
+        "lda #1\n\t" \
+        "sta pcBad\n\t" \
+        "bne .D%=\n\t" \
+        ".K%=:\n\t" \
+        "lda #0\n\t" \
+        "sta pcBad\n\t" \
+        ".D%=:\n\t" \
+        "pla\n\tsta $9a\n\tpla\n\tsta $95\n\tpla\n\tsta $8d\n\tpla\n\tsta $89\n\t" \
+        "pla\n\tsta $88\n\tpla\n\tsta $87\n\tpla\n\tsta $86\n\tpla\n\tsta $85\n\t" \
+        "pla\n\tsta $84\n\tpla\n\tsta $83\n\t"
 PB_CODE static void pcRun(void) {
+    __attribute__((leaf)) asm volatile(PC_BODY("lda ($84),y\n\t", "$79") ::: "a", "x", "y", "p", "memory");
+}
+PB_CODE static void pcRunN(void) {
+    __attribute__((leaf)) asm volatile(PC_BODY("lda $83\n\teor $87\n\teor #$5a\n\t", "$79") ::: "a", "x", "y", "p", "memory");
+}
+PB_CODE static void pcRun3(void) {
+    __attribute__((leaf)) asm volatile(PC_BODY("lda ($84),y\n\t", "$71") ::: "a", "x", "y", "p", "memory");
+}
+// L: B's loop over $7F80-$7FFF (the pointer $7F80 set once, Y 0-$7F).
+PB_CODE static void pcRunL(void) {
     __attribute__((leaf)) asm volatile(
-        // llvm-mos's zero page registers, put back at the end.
-        "lda $83\n\tpha\n\tlda $84\n\tpha\n\tlda $85\n\tpha\n\tlda $86\n\tpha\n\t"
-        "lda $87\n\tpha\n\tlda $88\n\tpha\n\tlda $89\n\tpha\n\tlda $8d\n\tpha\n\t"
-        "lda $95\n\tpha\n\tlda $9a\n\tpha\n\t"
-        "lda #0\n\t"
-        "sta $95\n\t"
-        "sta $89\n\t"
-        "sta $88\n\t"
-        "sta $9a\n\t"
-        "ldx #0\n\t"
-        "jmp .S%=\n\t"
-        ".N%=:\n\t"                 // $2896
-        "inc $89\n\t"
-        "bne .T%=\n\t"
-        "inc $88\n\t"
-        ".T%=:\n\t"
-        "ldx $89\n\t"
-        "stx $9a\n\t"
-        "ldx $88\n\t"
-        // The end test (cmphalt's: the length in a struct, here i == PC_N).
-        "cpx #$02\n\t"   // PC_N's high byte
-        
-        "bne .S%=\n\t"
-        "lda $9a\n\t"
-        "cmp #$1c\n\t"   // and low
-        "beq .K%=\n\t"
-        ".S%=:\n\t"                 // $28b2
-        "ldy $9a\n\t"
-        "sty $89\n\t"
-        "lda #$e2\n\t"
-        "ldy #0\n\t"
-        "clc\n\t"
-        "adc $9a\n\t"
-        "sta $85\n\t"
-        "stx $86\n\t"
-        "stx $88\n\t"
-        "lda #$79\n\t"
-        "adc $86\n\t"
-        "ldx $85\n\t"
-        "stx $84\n\t"
-        "sta $85\n\t"
-        "lda #$e4\n\t"
-        "clc\n\t"
-        "adc $9a\n\t"
-        "sta $83\n\t"
-        "lda #$7d\n\t"
-        "adc $86\n\t"
+        "lda $83\n\tpha\n\tlda $86\n\tpha\n\tlda $87\n\tpha\n\tlda $8d\n\tpha\n\t"
+        "lda #$80\n\t"
+        "sta $86\n\t"
+        "lda #$7f\n\t"
         "sta $87\n\t"
-        "ldy $95\n\t"
-        "ldx $83\n\t"
-        "stx $86\n\t"
-        "lda ($84),y\n\t"           // $28e0: the first buffer
+        "ldy #0\n\t"
+        ".Z%=:\n\t"
+        "tya\n\t"
+        "ora #$80\n\t"
+        "eor #$5a\n\t"
+        "eor #$7f\n\t"
         "sta $8d\n\t"
-        "lda ($86),y\n\t"           // $28e4: the second ($0086, $0087, then $7Fxx)
+        "lda ($86),y\n\t"
         "sta $83\n\t"
-        "ldy $8d\n\t"
-        "cpy $83\n\t"
+        "ldx $8d\n\t"
+        "cpx $83\n\t"
         "bne .E%=\n\t"
-        "jmp .N%=\n\t"
+        "iny\n\t"
+        "bpl .Z%=\n\t"
+        "lda #0\n\t"
+        "sta pcBad\n\t"
+        "beq .D%=\n\t"
         ".E%=:\n\t"
         "sta pcGot\n\t"
-        "sty pcWant\n\t"
-        "lda $86\n\tsta pcLo\n\tlda $87\n\tsta pcHi\n\t"
-        "lda $84\n\tsta pcLo1\n\tlda $85\n\tsta pcHi1\n\t"
+        "stx pcWant\n\t"
+        "tya\n\t"
+        "ora #$80\n\t"
+        "sta pcLo\n\t"
+        "lda #$7f\n\t"
+        "sta pcHi\n\t"
+        "sta pcHi1\n\t"
         "lda #1\n\t"
         "sta pcBad\n\t"
-        "bne .D%=\n\t"
-        ".K%=:\n\t"
-        "lda #0\n\t"
-        "sta pcBad\n\t"
         ".D%=:\n\t"
-        "pla\n\tsta $9a\n\tpla\n\tsta $95\n\tpla\n\tsta $8d\n\tpla\n\tsta $89\n\t"
-        "pla\n\tsta $88\n\tpla\n\tsta $87\n\tpla\n\tsta $86\n\tpla\n\tsta $85\n\t"
-        "pla\n\tsta $84\n\tpla\n\tsta $83\n\t"
+        "pla\n\tsta $8d\n\tpla\n\tsta $87\n\tpla\n\tsta $86\n\tpla\n\tsta $83\n\t"
         ::: "a", "x", "y", "p", "memory");
 }
-PB_CODE static void pcPass(uint8_t dmaOff) {
-    pcRun();
+// The accounting after a variant's run (the caller runs it: a dispatch here
+// on v became a jump table in bank 0's .rodata, not mapped while bank 7 runs).
+PB_CODE static void pcPass(uint8_t v, uint8_t dmaOff) {
+    const uint16_t first = v == PV_L ? 0x7f80 : 0x7de4;
+    const uint16_t n = v == PV_L ? 0x80 : PC_N;
     if (pcBad) {
-        pcErrors++;
-        if (dmaOff) pcErrDmaOff++;
+        pvErrors[v]++;
+        if (dmaOff) pvErrDmaOff[v]++;
         const uint16_t at = ((uint16_t)pcHi << 8) | pcLo;
-        pcReads += at - 0x7de4;
+        pvReads[v] += at - first;
         if (pcLogN < PB_LOGS) {
             pcLogLo[pcLogN] = pcLo;
             pcLogHi[pcLogN] = pcHi;
             pcLogGot[pcLogN] = pcGot;
             pcLogWant[pcLogN] = pcWant;
             pcLogHi1[pcLogN] = pcHi1;
+            pcLogVar[pcLogN] = v;
             pcLogN++;
         }
     } else {
-        pcReads += PC_N;
+        pvReads[v] += n;
     }
+    pcReads = pvReads[PV_C];
+    pcErrors = pvErrors[PV_C];
+    pcErrDmaOff = pvErrDmaOff[PV_C];
+}
+
+// "PV C n<reads> e<errors> N n.. e.. 3 n.. e.. L n.. e..", decimal, built
+// without snprintf (bank 0's) or a division (a bank 0 libcall).
+char pvLine[96];
+uint8_t pvLen;
+__attribute__((section(".bank7.rodata"))) static const uint32_t pvTens[10] = {1000000000ul, 100000000ul, 10000000ul, 1000000ul, 100000ul,
+                                              10000ul, 1000ul, 100ul, 10ul, 1ul};
+__attribute__((section(".bank7.rodata"))) static const char pvTag[4] = {'C', 'N', '3', 'L'};
+PB_CODE static void pvPut(uint32_t v) {
+    uint8_t started = 0;
+    for (uint8_t k = 0; k < 10; k++) {
+        uint8_t d = 0;
+        while (v >= pvTens[k]) { v -= pvTens[k]; d++; }
+        if (d || started || k == 9) { pvLine[pvLen++] = '0' + d; started = 1; }
+    }
+}
+PB_CODE void pvFormat(void) {
+    pvLen = 0;
+    pvLine[pvLen++] = 'P';
+    pvLine[pvLen++] = 'V';
+    for (uint8_t v = 0; v < 4; v++) {
+        pvLine[pvLen++] = ' ';
+        pvLine[pvLen++] = pvTag[v];
+        pvLine[pvLen++] = ' ';
+        pvLine[pvLen++] = 'n';
+        pvPut(pvReads[v]);
+        pvLine[pvLen++] = ' ';
+        pvLine[pvLen++] = 'e';
+        pvPut(pvErrors[v]);
+    }
+    pvLine[pvLen] = 0;
 }
 
 PB_CODE void prRound(void) {
@@ -2351,12 +2454,24 @@ PB_CODE void prRound(void) {
             if ((pass & 7) == 0) { prPage(0x7e, dmaOff); prPage(0x3f, dmaOff); }
         }
     }
-    // Variant C last: its fill rewrites $79E2-$7BFD (A and B's next round
-    // fills again first).
+    // Variant C and its kin last: their fill rewrites $71E2-$73FD and
+    // $79E2-$7BFD (A and B's next round fills again first). Each pass runs
+    // C, N, 3 and L four times (L's 128 reads to the others' 540).
     pcFill();
     for (uint8_t dmaOff = 0; dmaOff < 2; dmaOff++) {
         *dmactl = dmaOff ? 0 : sdmctl;
-        for (uint8_t pass = 0; pass < 128; pass++) pcPass(dmaOff);
+        for (uint8_t pass = 0; pass < 128; pass++) {
+            pcRun();
+            pcPass(PV_C, dmaOff);
+            pcRunN();
+            pcPass(PV_N, dmaOff);
+            pcRun3();
+            pcPass(PV_3, dmaOff);
+            for (uint8_t k = 0; k < 4; k++) {
+                pcRunL();
+                pcPass(PV_L, dmaOff);
+            }
+        }
     }
     *dmactl = sdmctl;
     *nmien = 192;
@@ -2421,7 +2536,7 @@ static void pbLog(const char *line, int len) {
     close(f);
 }
 
-// A wrong read of the read storm (variant A/B: 'R'; C: 'C'). got ^ lo ^ $5A:
+// A wrong read of the read storm (variant A/B: 'R'; C, N, 3, L: their letter). got ^ lo ^ $5A:
 // the high byte of the address whose byte it is.
 static void prBadLog(char tag, uint8_t n, uint8_t hi, uint8_t lo, uint8_t got, uint8_t want) {
     char line[64];
@@ -2450,7 +2565,8 @@ static void pbMain(void) {
             prShown++;
         }
         while (pcShown < pcLogN) {
-            prBadLog('C', pcShown + 1, pcLogHi[pcShown], pcLogLo[pcShown], pcLogGot[pcShown], pcLogWant[pcShown]);
+            prBadLog("CN3L"[pcLogVar[pcShown]], pcShown + 1, pcLogHi[pcShown], pcLogLo[pcShown], pcLogGot[pcShown],
+                     pcLogWant[pcShown]);
             pcShown++;
         }
         PB_CALL(pbRound);
@@ -2473,13 +2589,18 @@ static void pbMain(void) {
             pbLog(line, len);
             uint16_t p7f = prErrByPage[63], p7e = prErrByPage[62], other = 0;
             for (uint8_t i = 0; i < 62; i++) other += prErrByPage[i];
-            // C: variant C's reads and errors (dmaoff: A's, B's and C's).
-            len = snprintf(line, sizeof line, "PR R%ld n%lu e%lu ($7F %u $7E %u $3F %u other %u) dmaoff %lu B %lu C n%lu e%lu",
+            // dmaoff: A's, B's and C's errors with ANTIC's DMA off (C's
+            // reads and errors: the PV line).
+            len = snprintf(line, sizeof line, "PR R%ld n%lu e%lu ($7F %u $7E %u $3F %u other %u) dmaoff %lu B %lu",
                            prRounds, (unsigned long)prReads, (unsigned long)prErrors, p7f, p7e, prErr3f, other,
-                           (unsigned long)(prErrDmaOff + pcErrDmaOff), (unsigned long)prErrB,
-                           (unsigned long)pcReads, (unsigned long)pcErrors);
+                           (unsigned long)(prErrDmaOff + pcErrDmaOff), (unsigned long)prErrB);
             printf("%s\n", line);
             pbLog(line, len);
+            // The variants (above): reads and errors each, interleaved
+            // (formatted in bank 7: bank 0 is full).
+            PB_CALL(pvFormat);
+            printf("%s\n", pvLine);
+            pbLog(pvLine, pvLen);
         }
     }
 }
@@ -2494,6 +2615,7 @@ int main() {
 #endif
 #if defined(STRESS_PORTB) && STRESS_PORTB
     pbMain();
+    __builtin_unreachable();   // pbMain never returns: the rest of main (and what only it calls) drops out of this build
 #endif
     printf("\n\n\nS T R E S S\n\n");
     copyCharMap();      // the screen keeps its font while the OS ROM is off

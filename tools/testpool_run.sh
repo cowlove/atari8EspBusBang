@@ -132,10 +132,19 @@ ALIGN_RUNS=$(ls stash/*.mainapp.output 2>/dev/null | wc -l)
 # and a spill move the function 16 bytes on: OFS 40 keeps cycleTop through
 # the read path's push at the failing build's offsets mod 64 (checked
 # against 9a4681eb's elf); the write path sits 16 bytes later.
+# Results to 12-24 16:00: every x.bat run failed (A11 late at the ESP, the
+# re-read high in the same cycle), the storm's variant C 8-86 errors a run
+# (rising through 12-24 on unchanged code), A and B none.
+# From 12-24 ~16:30 (the user): the storm only, on .1 and on .2/.3/.4 (the
+# other XLs with v2 timing: .2 the PCBWay XL board on an 800XL, .3/.4 the
+# carrier on 600XLs), all at 0/0 with the re-read, and the storm with
+# variant C's kin interleaved (N: no first-buffer read; 3: the first
+# buffer at $71E2, A11 low; L: B with the pointer's low byte $80; the PV
+# line): what in cmphalt's loop makes A11 late, and on which machines.
 ALIGN_AB="-DCORE1_ALIGN_HEAD_NOPS=0 -DCORE1_ALIGN_WR_NOPS=0 -DADDR_RESAMPLE=1"
 LOOP_POS="-DCORE1_LOOP_ALIGN=64 -DCORE1_LOOP_OFS=40"
-if [ $(((ALIGN_RUNS + 1) % 2)) = 0 ]; then SLOT1_WORK="-t 1800 -bc PORTB_STRESS -DHOT_CACHE_TRAP=1 -DBOARD_VERSION=2 ${LOOP_POS}"
-else SLOT1_WORK="-t 3600 ${XLSOAK} ${LOOP_POS}"; fi
+PV_STORM="-t 1800 -bc PORTB_STRESS -DHOT_CACHE_TRAP=1 -DBOARD_VERSION=2 ${LOOP_POS} ${ALIGN_AB}"
+SLOT1_WORK="${PV_STORM}"
 case "${HW_TYPE}" in
 # -DBOOT_CONFIG=SDX_AUTO on every machine again (2026-11-26): without it
 # (the configuration chosen at boot, else SysConfig::kFallback) the soak's
@@ -147,10 +156,10 @@ case "${HW_TYPE}" in
 # 2026-11-29, later: no -DBOOT_CONFIG: -bc SDX_AUTO writes config/current
 # (main's spiffs; the Sidecar's with -net), so every run boots SDX_AUTO
 # again whatever the CONFIG or QUICK PICK pages chose since.
-"1") tools/boot.sh -sc  -p ${SLOT1_WORK} -DLA_TRIGGER=1 ${ALIGN_AB} ;; #800XL; 0/0 on x.bat and the storms by turns (SLOT1_WORK, above) since 2026-12-22 ~23:15; before: exp-align-all A/B (ALIGN_AB, above) on x.bat with cmphalt's CMPHALT_TRIGGER (the bus rings frozen at the mismatch, listed whole) since 2026-12-22 ~21:56; before: the PORTB and read storms (-t 1800 -bc PORTB_STRESS ${SOAK} -DBOARD_VERSION=2, 21:10-21:56: 0/0 clean, 16M switches, 14M reads); x.bat from 19:29: 0/0 failed twice (8 and 20 loops, $7FDC/$7FB4); before: SDX_XL soak, HALT_DEDIC default, since 2026-12-13; before: LIGHT (-t 1200 -bc SDX_AUTO ${LIGHT} + a HALT_DEDIC coin); LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite v10/v11); analyzers + A15 sampler here since 2026-12-11; HALT_DEDIC A/B per boot since 18:30 UTC 2026-12-11 (forced on 18:07-18:30) 2026-12-11 (17:50 try: halt_ routed to the wrong matrix signal, RDY held low, -6); the lead-in suite with each hold's start marked for the analyzer (RDY edge vs flips) since 17:07 UTC 2026-12-11; before: LONG, the 10k A15 pull-up from 16:21:20 to the run of 17:05:48 UTC (the pull-up may still be fitted)
-"2") tools/boot.sh -sc  -p -t 20000 ${XLSOAK} ;;   # SDX_XL soak since 2026-12-13; before: -t 600 -bc SDX_AUTO ${LIGHT}; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite); sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; the lead-in suite since 2026-12-11 (FLIP before)
-"3") tools/boot.sh -sc  -p -t 20000 ${XL600SOAK} ;;   # SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .1 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 ~18:50 UTC; before: LONG with the A15_PULLUP coin flip (FLIP before that: 0 flips in 133k holds)
-"4") tools/boot.sh -sc  -p -t 20000 ${XL600SOAK} ;;   # SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .3 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 21:20 UTC; before: drawn-out holds 50 ms / 200 ms / 1 s (1 s: A9 drifted at ~30 ms)
+"1") tools/boot.sh -sc  -p ${SLOT1_WORK} -DLA_TRIGGER=1 ;; #800XL; the variant storm (PV_STORM) only since 2026-12-24 ~16:30; before: 0/0 on x.bat and the storms by turns (SLOT1_WORK, above) since 2026-12-22 ~23:15; before: exp-align-all A/B (ALIGN_AB, above) on x.bat with cmphalt's CMPHALT_TRIGGER (the bus rings frozen at the mismatch, listed whole) since 2026-12-22 ~21:56; before: the PORTB and read storms (-t 1800 -bc PORTB_STRESS ${SOAK} -DBOARD_VERSION=2, 21:10-21:56: 0/0 clean, 16M switches, 14M reads); x.bat from 19:29: 0/0 failed twice (8 and 20 loops, $7FDC/$7FB4); before: SDX_XL soak, HALT_DEDIC default, since 2026-12-13; before: LIGHT (-t 1200 -bc SDX_AUTO ${LIGHT} + a HALT_DEDIC coin); LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite v10/v11); analyzers + A15 sampler here since 2026-12-11; HALT_DEDIC A/B per boot since 18:30 UTC 2026-12-11 (forced on 18:07-18:30) 2026-12-11 (17:50 try: halt_ routed to the wrong matrix signal, RDY held low, -6); the lead-in suite with each hold's start marked for the analyzer (RDY edge vs flips) since 17:07 UTC 2026-12-11; before: LONG, the 10k A15 pull-up from 16:21:20 to the run of 17:05:48 UTC (the pull-up may still be fitted)
+"2") tools/boot.sh -sc  -p ${PV_STORM} ;;   # the variant storm as .1 since 2026-12-24 ~16:30; before: -t 20000 ${XLSOAK}, SDX_XL soak since 2026-12-13; before: -t 600 -bc SDX_AUTO ${LIGHT}; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite); sidecar_pcb_xl (PCBWay, REV 6d0de9f6, 2026-12-07); 800XL; the lead-in suite since 2026-12-11 (FLIP before)
+"3") tools/boot.sh -sc  -p ${PV_STORM} ;;   # the variant storm as .1 since 2026-12-24 ~16:30; before: -t 20000 ${XL600SOAK}, SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .1 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 ~18:50 UTC; before: LONG with the A15_PULLUP coin flip (FLIP before that: 0 flips in 133k holds)
+"4") tools/boot.sh -sc  -p ${PV_STORM} ;;   # the variant storm as .1 since 2026-12-24 ~16:30; before: -t 20000 ${XL600SOAK}, SDX_XL soak since 2026-12-13 (before: LIGHT + a HALT_DEDIC coin); board v2; 600XL; LIGHT since 2026-12-12 ~19:40 UTC (before: the lead-in suite sweep as .3 (config x DMA x HALT_DEDIC, no analyzer) since 2026-12-11 21:20 UTC; before: drawn-out holds 50 ms / 200 ms / 1 s (1 s: A9 drifted at ~30 ms)
 "5") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE
 "6") tools/boot.sh -sc  -p -t 20000 -bc SDX_AUTO -DBOARD_VERSION=2 ${SOAK} ;;   # board v1 + Sidecar; 130XE; SDX_AUTO (x.bat/cmphalt) again since 2026-12-17: 3 of the pool's 4 genuine compare failures were .6's (2026-12-03/05); before: the quick-pick stress soak from 2026-12-12 (QUICKPICK_XE: the Sidecar's quickpick_xe.bat, warm restarts through 5 configurations and 3 quick picks, looping; the picks' images in this checkout's spiffs/, untracked, from ~/atari-testdisks); before: SDX_AUTO
 "7") tools/boot.sh      -p -t 20000 -bc SDX_AUTO ${SOAK} ;;   # 130XE (new 2026-11-30)
