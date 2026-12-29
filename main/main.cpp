@@ -4439,6 +4439,7 @@ void IFLASH_ATTR threadFunc(void *) {
         LOG("SWAP_HALT: #%u: halt %u at $%04x held %u us, held address $%04x:%s (%u s)\n", (unsigned)(i + 1),
             (unsigned)h.idx, h.haltAddr, (unsigned)h.us, h.held, kinds, (unsigned)h.sec);
     }
+    sioRingReport(exitFlag < 0);   // the ring itself only at a failure (pbi.h)
     if (haltLongCount)
         LOG("HALT_LONG: the last: halt at $%04x held up to %s%u us: unseen %u us (core 0 then in %s %04x), handled %u us (%u s)\n",
             haltLongLast.haltAddr, haltLongLast.approx ? ">=" : "", (unsigned)haltLongLast.us,
