@@ -126,7 +126,7 @@ case "${HW_TYPE}" in
 # Still at that rate (LINK_FAST): a main can't change its link rate by OTA, so
 # the default (468,750) takes a by-hand "-sc --bringup" (serial flash) first.
 # What the Ataris' soaks hardly reach:
-"9") tools/boot.sh -sc  -p -t 7200 -bc BENCH_DATA ${BARE} ;;   # data: verified writes and reads, bank switches, PSRAM evictions (no HOT_CACHE_TRAP: FAKE_SIO keeps its native RAM in PSRAM and trips it)
+"9") tools/boot.sh -p -t 20000 -net testpool9.local -DBOARD_VERSION=3 -DLINK_FAST=1 -bc SDX_AUTO ;;
 "10") tools/bench_recovery.sh ${BARE} ;;   # main crashed on purpose, then a healthy run: stash/bench_recovery.summary
 "11") tools/boot.sh -sc  -p -t 3460 -bc BENCH_LOCK ${BARE} ;;   # the link's lock broken ~20 times a second under that traffic (bench_lock.bat; -t: in its quiet gap)
 esac
